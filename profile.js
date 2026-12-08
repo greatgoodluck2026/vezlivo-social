@@ -5,6 +5,8 @@ import {
   requireUserAccess,
   saveUserAccount
 } from "./auth.js";
+import { stopAllHomeVideos } from "./home.js";
+import { stopAllReelPlayback } from "./playback.js";
 import { mountSettings } from "./settings.js";
 import { openCreateModal } from "./create.js";
 import {
@@ -12,14 +14,42 @@ import {
   renderBookmarkSvg,
   triggerFavoriteCycle
 } from "./favorites.js";
-import { getGatewayUrl, safeReadJson, safeWriteJson } from "./platform.js";
+import { fetchWithTimeout, getGatewayUrl, safeReadJson, safeWriteJson } from "./platform.js";
 
-const GATEWAY_URL = getGatewayUrl(3000);
 const PROFILE_KEY = "vezlivo_profile";
 const FOLLOWS_KEY = "vezlivo_followed_creators";
 const POSTS_KEY = "vezlivo_home_posts";
 const VIDEOS_KEY = "vezlivo_short_videos";
 const DRAFTS_KEY = "vezlivo_create_drafts";
+
+let profileMountSeq = 0;
+
+function stopBackgroundMediaForProfile() {
+  try {
+    stopAllHomeVideos();
+  } catch (_) {}
+  try {
+    stopAllReelPlayback("video.reel-video-el", { unload: true });
+  } catch (_) {}
+  document.querySelectorAll("video, audio").forEach((el) => {
+    try {
+      el.muted = true;
+      el.volume = 0;
+      if (!el.paused) {
+        el.pause();
+      }
+      if (el.hasAttribute("src")) {
+        el.removeAttribute("src");
+        if ("preload" in el) el.preload = "none";
+        el.load();
+      }
+    } catch (_) {}
+  });
+}
+
+function resolveGatewayUrl() {
+  return getGatewayUrl(3000);
+}
 
 function escapeHtml(val) {
   return String(val ?? "")
@@ -27,6 +57,13 @@ function escapeHtml(val) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function resolveAvatarUrl(src) {
+  const raw = String(src || "").trim();
+  if (!raw) return "";
+  if (raw.startsWith("/uploads/")) return `${resolveGatewayUrl()}${raw}`;
+  return raw;
 }
 
 function isOwnedByUser(item, user, savedProfile) {
@@ -48,6 +85,23 @@ function isOwnedByUser(item, user, savedProfile) {
   return false;
 }
 
+function isItemLikedByUser(item, user) {
+  if (Boolean(item?.liked)) return true;
+  const likedIds = Array.isArray(user?.likedIds) ? user.likedIds.map(String) : [];
+  if (item?.id != null && likedIds.includes(String(item.id))) return true;
+  const userKey = String(user?.email || user?.handle || user?.uid || "").trim().toLowerCase();
+  if (userKey && Array.isArray(item?.likedBy)) {
+    return item.likedBy.some((entry) => String(entry || "").trim().toLowerCase() === userKey);
+  }
+  return false;
+}
+
+function isItemFavoritedByUser(item, user) {
+  if (Boolean(item?.favorited)) return true;
+  const favoritedIds = Array.isArray(user?.favoritedIds) ? user.favoritedIds.map(String) : [];
+  return item?.id != null && favoritedIds.includes(String(item.id));
+}
+
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -55,6 +109,44 @@ function fileToDataUrl(file) {
     reader.onerror = () => reject(new Error("Could not read image"));
     reader.readAsDataURL(file);
   });
+}
+
+async function uploadAvatarToGateway(user, { file = null, dataUrl = "" } = {}) {
+  const gatewayUrl = resolveGatewayUrl();
+  const email = String(user?.email || "").trim().toLowerCase();
+  const phone = String(user?.phone || "").trim();
+  const handle = String(user?.handle || "").trim();
+
+  if (file instanceof File && file.size > 0) {
+    const formData = new FormData();
+    if (email) formData.append("email", email);
+    if (phone) formData.append("phone", phone);
+    if (handle) formData.append("handle", handle);
+    formData.append("avatar", file, file.name || "avatar.jpg");
+
+    const res = await fetchWithTimeout(`${gatewayUrl}/identity/avatar`, {
+      method: "POST",
+      body: formData
+    }, 5000);
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.ok && data.avatar) {
+      return resolveAvatarUrl(data.avatar);
+    }
+  }
+
+  if (dataUrl && dataUrl.startsWith("data:image/")) {
+    const res = await fetchWithTimeout(`${gatewayUrl}/identity/avatar`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, phone, handle, dataUrl })
+    }, 5000);
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.ok && data.avatar) {
+      return resolveAvatarUrl(data.avatar);
+    }
+  }
+
+  return resolveAvatarUrl(dataUrl || "");
 }
 
 function renderGridTile(item) {
@@ -71,7 +163,7 @@ function renderGridTile(item) {
         <video
           class="vz-profile-tile-media"
           src="${escapeHtml(item.src)}#t=0.3"
-          preload="metadata"
+          preload="none"
           muted
           playsinline
         ></video>
@@ -83,7 +175,7 @@ function renderGridTile(item) {
   if (item.src && item.mediaType === "image") {
     return `
       <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}">
-        <img class="vz-profile-tile-media" src="${escapeHtml(item.src)}" alt="${escapeHtml(label)}" />
+        <img class="vz-profile-tile-media" src="${escapeHtml(item.src)}" alt="${escapeHtml(label)}" loading="lazy" />
         <span class="vz-profile-tile-badge">♥ ${formatFavoriteCount(viewsOrLikes)}</span>
       </article>
     `;
@@ -111,6 +203,14 @@ function renderGridTile(item) {
 export function mountProfile(container, options = {}) {
   if (!container) return;
 
+  stopBackgroundMediaForProfile();
+
+  const mySeq = ++profileMountSeq;
+  const isProfileStillActive = () =>
+    mySeq === profileMountSeq &&
+    container.isConnected &&
+    Boolean(container.querySelector("[data-vz-profile-root='1']"));
+
   const activeTab = options.activeTab || "videos";
   const onNavigate = typeof options.onNavigate === "function" ? options.onNavigate : null;
   const user = getCurrentUser();
@@ -131,9 +231,9 @@ export function mountProfile(container, options = {}) {
   const displayBio =
     user?.bio ?? savedProfile?.bio ?? "Welcome to my Vezlivo profile.";
   const initials = getInitials(displayName);
-  const avatarSrc = user?.avatar || savedProfile?.avatar || "";
+  const rawAvatar = user ? user.avatar || "" : savedProfile?.avatar || "";
+  const avatarSrc = resolveAvatarUrl(rawAvatar);
 
-  // Only items owned by this user count toward "Likes" on the profile
   const myPosts = savedPosts.filter((p) => isOwnedByUser(p, user, savedProfile));
   const myClips = savedClips.filter((c) => isOwnedByUser(c, user, savedProfile));
 
@@ -171,7 +271,7 @@ export function mountProfile(container, options = {}) {
   const ageLabel = user?.age ? `Age ${user.age}` : "";
 
   const favPosts = savedPosts
-    .filter((p) => Boolean(p.favorited))
+    .filter((p) => isItemFavoritedByUser(p, user))
     .map((p) => ({
       kind: "post",
       id: p.id,
@@ -185,7 +285,7 @@ export function mountProfile(container, options = {}) {
     }));
 
   const favClips = savedClips
-    .filter((c) => Boolean(c.favorited))
+    .filter((c) => isItemFavoritedByUser(c, user))
     .map((c) => ({
       kind: "video",
       id: c.id,
@@ -203,7 +303,7 @@ export function mountProfile(container, options = {}) {
 
   const likedItems = [
     ...savedClips
-      .filter((c) => Boolean(c.liked))
+      .filter((c) => isItemLikedByUser(c, user))
       .map((c) => ({
         kind: "video",
         id: c.id,
@@ -216,7 +316,7 @@ export function mountProfile(container, options = {}) {
         likes: Number(c.likes || 0)
       })),
     ...savedPosts
-      .filter((p) => Boolean(p.liked))
+      .filter((p) => isItemLikedByUser(p, user))
       .map((p) => ({
         kind: "post",
         id: p.id,
@@ -358,7 +458,7 @@ export function mountProfile(container, options = {}) {
   };
 
   container.innerHTML = `
-    <div style="background:#ffffff;color:#111827;min-height:100%;">
+    <div data-vz-profile-root="1" style="background:#ffffff;color:#111827;min-height:100%;">
       <header style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:#ffffff;color:#111827;border-bottom:1px solid #e5e7eb;">
         <button
           id="profile-back-btn"
@@ -400,7 +500,7 @@ export function mountProfile(container, options = {}) {
         <div style="width:98px;height:98px;border-radius:999px;margin:0 auto 12px;background:#6d28d9;color:#ffffff;font-size:32px;font-weight:800;display:flex;align-items:center;justify-content:center;overflow:hidden;border:2px solid #e5e7eb;">
           ${
             avatarSrc
-              ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" style="width:100%;height:100%;object-fit:cover;display:block;" />`
+              ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`
               : escapeHtml(initials)
           }
         </div>
@@ -482,7 +582,6 @@ export function mountProfile(container, options = {}) {
         ${renderTabContent()}
       </section>
 
-      <!-- Standard Social Edit Profile Sheet/Modal -->
       <div
         id="vz-edit-profile-modal"
         class="hidden"
@@ -517,7 +616,7 @@ export function mountProfile(container, options = {}) {
             >
               ${
                 avatarSrc
-                  ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" style="width:100%;height:100%;object-fit:cover;display:block;" />`
+                  ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`
                   : escapeHtml(initials)
               }
             </div>
@@ -578,15 +677,38 @@ export function mountProfile(container, options = {}) {
     </div>
   `;
 
-  // Sync latest profile/avatar from gateway in the background without re-mounting in a loop
-  if (user && (user.email || user.handle)) {
-    fetchRemoteProfile({ email: user.email, handle: user.handle }).then((remote) => {
-      if (!remote || !container.isConnected) return;
+  const onHydrated = () => {
+    if (!isProfileStillActive()) {
+      window.removeEventListener("vezlivo:account-hydrated", onHydrated);
+      return;
+    }
+    const nextUser = getCurrentUser();
+    const nextAvatar = resolveAvatarUrl(nextUser?.avatar || "");
+    const changed =
+      nextAvatar !== avatarSrc ||
+      (nextUser?.name && nextUser.name !== displayName) ||
+      (nextUser?.bio != null && nextUser.bio !== displayBio);
+    if (!changed) return;
+    window.removeEventListener("vezlivo:account-hydrated", onHydrated);
+    stopBackgroundMediaForProfile();
+    mountProfile(container, { ...options, activeTab });
+  };
+  window.addEventListener("vezlivo:account-hydrated", onHydrated, { once: true });
+
+  const cleanupProfileListeners = () => {
+    window.removeEventListener("vezlivo:account-hydrated", onHydrated);
+  };
+
+  if (user && (user.email || user.phone || user.handle)) {
+    fetchRemoteProfile({ email: user.email, phone: user.phone, handle: user.handle }).then((remote) => {
+      if (!remote || !isProfileStillActive()) return;
+      const resolvedRemoteAvatar = resolveAvatarUrl(remote.avatar || "");
       const changed =
-        remote.avatar !== avatarSrc ||
+        resolvedRemoteAvatar !== avatarSrc ||
         remote.name !== displayName ||
         remote.bio !== displayBio;
       if (changed) {
+        cleanupProfileListeners();
         mountProfile(container, { ...options, activeTab });
       }
     });
@@ -594,12 +716,17 @@ export function mountProfile(container, options = {}) {
 
   const backBtn = container.querySelector("#profile-back-btn");
   if (backBtn && onNavigate) {
-    backBtn.addEventListener("click", () => onNavigate("home"));
+    backBtn.addEventListener("click", () => {
+      cleanupProfileListeners();
+      stopBackgroundMediaForProfile();
+      onNavigate("home");
+    });
   }
 
   container.querySelectorAll(".vz-profile-tab").forEach((tabBtn) => {
     tabBtn.addEventListener("click", () => {
       const nextTab = tabBtn.getAttribute("data-profile-tab") || "videos";
+      cleanupProfileListeners();
       mountProfile(container, { ...options, activeTab: nextTab });
     });
   });
@@ -607,7 +734,7 @@ export function mountProfile(container, options = {}) {
   container.querySelectorAll(".favorite-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const activeUser = await requireUserAccess();
-      if (!activeUser) return;
+      if (!activeUser || !isProfileStillActive()) return;
 
       triggerFavoriteCycle(btn);
 
@@ -632,13 +759,19 @@ export function mountProfile(container, options = {}) {
         safeWriteJson(POSTS_KEY, savedPosts);
       }
 
-      setTimeout(() => mountProfile(container, { ...options, activeTab }), 650);
+      setTimeout(() => {
+        if (!isProfileStillActive()) return;
+        cleanupProfileListeners();
+        mountProfile(container, { ...options, activeTab });
+      }, 650);
     });
   });
 
   const openSettingsBtn = container.querySelector("#open-settings-btn");
   if (openSettingsBtn) {
     openSettingsBtn.addEventListener("click", () => {
+      cleanupProfileListeners();
+      stopBackgroundMediaForProfile();
       mountSettings(container, {
         onBack: () => mountProfile(container, { ...options, activeTab }),
         onAuthChange: () => mountProfile(container, { ...options, activeTab })
@@ -651,12 +784,14 @@ export function mountProfile(container, options = {}) {
   const cancelEditBtn = container.querySelector("#cancel-edit-profile-btn");
   const avatarFileInput = container.querySelector("#profile-avatar-file");
   const avatarPreviewEl = container.querySelector("#edit-avatar-preview");
+  let pendingAvatarFile = null;
   let pendingAvatarSrc = avatarSrc;
 
   const openEditModal = async () => {
     const activeUser = await requireUserAccess();
-    if (!activeUser) return;
-    pendingAvatarSrc = activeUser.avatar || savedProfile?.avatar || "";
+    if (!activeUser || !isProfileStillActive()) return;
+    pendingAvatarFile = null;
+    pendingAvatarSrc = resolveAvatarUrl(activeUser.avatar || "");
     editModal?.classList.remove("hidden");
   };
 
@@ -673,10 +808,11 @@ export function mountProfile(container, options = {}) {
   avatarFileInput?.addEventListener("change", async () => {
     const file = avatarFileInput.files?.[0];
     if (!file) return;
+    pendingAvatarFile = file;
     try {
       const dataUrl = await fileToDataUrl(file);
       pendingAvatarSrc = dataUrl;
-      if (avatarPreviewEl) {
+      if (avatarPreviewEl && isProfileStillActive()) {
         avatarPreviewEl.innerHTML = `<img src="${escapeHtml(dataUrl)}" alt="Preview" style="width:100%;height:100%;object-fit:cover;display:block;" />`;
       }
     } catch (_) {}
@@ -684,10 +820,15 @@ export function mountProfile(container, options = {}) {
 
   const openStudioFromProfile = async () => {
     const activeUser = await requireUserAccess();
-    if (!activeUser) return;
+    if (!activeUser || !isProfileStillActive()) return;
     closeEditModal();
+    stopBackgroundMediaForProfile();
     openCreateModal({
-      onCreated: () => mountProfile(container, { ...options, activeTab })
+      onCreated: () => {
+        if (!isProfileStillActive()) return;
+        cleanupProfileListeners();
+        mountProfile(container, { ...options, activeTab });
+      }
     });
   };
 
@@ -696,22 +837,33 @@ export function mountProfile(container, options = {}) {
 
   container.querySelector("#save-profile-btn")?.addEventListener("click", async () => {
     const activeUser = await requireUserAccess();
-    if (!activeUser) return;
+    if (!activeUser || !isProfileStillActive()) return;
 
     const newName = container.querySelector("#profile-name-input").value.trim();
     const newBio = container.querySelector("#profile-bio-input").value.trim();
     const finalName = newName || activeUser.name;
-    const finalAvatar = pendingAvatarSrc || activeUser.avatar || "";
+
+    const uploadedOrResolvedAvatar =
+      pendingAvatarFile || (pendingAvatarSrc && pendingAvatarSrc.startsWith("data:image/"))
+        ? await uploadAvatarToGateway(activeUser, {
+            file: pendingAvatarFile,
+            dataUrl: pendingAvatarSrc
+          })
+        : pendingAvatarSrc || resolveAvatarUrl(activeUser.avatar || "");
+
+    const finalAvatar = uploadedOrResolvedAvatar || resolveAvatarUrl(activeUser.avatar || "");
 
     const updated = saveUserAccount({
       name: finalName,
       email: activeUser.email,
+      phone: activeUser.phone,
       age: activeUser.age,
       month: activeUser.month,
       day: activeUser.day,
       year: activeUser.year,
       bio: newBio,
-      avatar: finalAvatar
+      avatar: finalAvatar,
+      clearAvatar: !finalAvatar
     });
 
     safeWriteJson(PROFILE_KEY, {
@@ -723,14 +875,16 @@ export function mountProfile(container, options = {}) {
     });
 
     closeEditModal();
+    if (!isProfileStillActive()) return;
+    cleanupProfileListeners();
     mountProfile(container, { ...options, activeTab });
 
     try {
-      await fetch(`${GATEWAY_URL}/identity/sync`, {
+      await fetchWithTimeout(`${resolveGatewayUrl()}/identity/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updated)
-      });
+      }, 4500);
     } catch (_) {}
   });
 }

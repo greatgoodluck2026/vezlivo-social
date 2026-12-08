@@ -1,11 +1,18 @@
 import { requireUserAccess } from "./auth.js";
 import { getGatewayUrl, safeReadJson, safeWriteJson } from "./platform.js";
 
-const GATEWAY_URL = getGatewayUrl(3000);
 const POSTS_KEY = "vezlivo_home_posts";
 const VIDEOS_KEY = "vezlivo_short_videos";
 const DRAFTS_KEY = "vezlivo_create_drafts";
 const MAX_INLINE_DATA_URL_BYTES = 8 * 1024 * 1024;
+const MAX_VIDEO_SIZE_BYTES = 500 * 1024 * 1024;
+const MAX_VIDEO_SIZE_MESSAGE = "This video is more than 500 MB. Please choose a video up to 500 MB.";
+const MAX_VIDEO_DURATION_SECONDS = 30 * 60;
+const MAX_VIDEO_DURATION_MESSAGE = "This video is longer than 30 minutes. Please choose a video up to 30 minutes long.";
+
+function resolveGatewayUrl() {
+  return getGatewayUrl(3000);
+}
 
 const STUDIO_EFFECTS = [
   { id: "none", label: "Normal", css: "none" },
@@ -64,6 +71,62 @@ function fileToDataUrl(file) {
   });
 }
 
+function getVideoDurationSeconds(fileOrUrl) {
+  return new Promise((resolve) => {
+    const tempVideo = document.createElement("video");
+    tempVideo.preload = "metadata";
+    tempVideo.muted = true;
+    tempVideo.playsInline = true;
+
+    let objectUrl = "";
+    const cleanup = (seconds) => {
+      tempVideo.removeAttribute("src");
+      tempVideo.load();
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+      resolve(seconds);
+    };
+
+    const timeoutId = setTimeout(() => cleanup(null), 5000);
+
+    tempVideo.onloadedmetadata = () => {
+      clearTimeout(timeoutId);
+      const dur = Number(tempVideo.duration);
+      cleanup(Number.isFinite(dur) && dur > 0 ? dur : null);
+    };
+
+    tempVideo.onerror = () => {
+      clearTimeout(timeoutId);
+      cleanup(null);
+    };
+
+    if (fileOrUrl instanceof File || fileOrUrl instanceof Blob) {
+      objectUrl = URL.createObjectURL(fileOrUrl);
+      tempVideo.src = objectUrl;
+    } else if (typeof fileOrUrl === "string" && fileOrUrl.trim()) {
+      tempVideo.src = fileOrUrl.trim();
+    } else {
+      clearTimeout(timeoutId);
+      resolve(null);
+    }
+  });
+}
+
+function describeCameraError(err) {
+  const name = err?.name || "";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return "Camera permission blocked. Allow Camera in browser site settings or pick from Gallery.";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return "No camera found on this device. Tap Gallery to choose a video or photo.";
+  }
+  if (name === "NotReadableError" || name === "TrackStartError") {
+    return "Camera is in use by another app or tab. Close other camera apps or pick from Gallery.";
+  }
+  return "Camera not active in browser. Tap Gallery or Retry Camera.";
+}
+
 function ensureCreateModal() {
   let backdrop = document.getElementById("create-sheet-backdrop");
   if (backdrop) return backdrop;
@@ -92,9 +155,10 @@ function ensureCreateModal() {
           <video id="create-preview-video" class="hidden" controls playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;"></video>
           <img id="create-preview-photo" class="hidden" alt="Preview" style="width:100%;height:100%;object-fit:cover;" />
 
-          <div id="create-cam-fallback" class="hidden" style="padding:24px;text-align:center;max-width:320px;">
-            <div style="font-size:15px;font-weight:700;color:#ffffff;margin-bottom:6px;">Camera not active in browser</div>
-            <p style="font-size:13px;color:#a3a3a3;line-height:1.45;margin-bottom:14px;">Tap <strong>Gallery</strong> below to choose a video or photo from your phone and preview it here.</p>
+          <div id="create-cam-fallback" class="hidden" style="padding:24px;text-align:center;max-width:340px;">
+            <div id="create-cam-fallback-title" style="font-size:15px;font-weight:700;color:#ffffff;margin-bottom:6px;">Camera not active in browser</div>
+            <p id="create-cam-fallback-msg" style="font-size:13px;color:#a3a3a3;line-height:1.45;margin-bottom:14px;">Tap <strong>Gallery</strong> below to choose a video or photo from your device and preview it here.</p>
+            <button type="button" id="create-retry-cam-btn" style="padding:8px 16px;border-radius:999px;border:1px solid #3f3f46;background:#18181b;color:#ffffff;font-size:12px;font-weight:700;cursor:pointer;">Retry Camera</button>
           </div>
 
           <span id="create-rec-timer" style="position:absolute;top:10px;left:14px;padding:4px 10px;border-radius:999px;background:rgba(0,0,0,0.65);color:#ffffff;font-size:11px;font-weight:700;">Ready</span>
@@ -117,7 +181,7 @@ function ensureCreateModal() {
           ).join("")}
         </div>
 
-        <div id="create-video-name" class="post-meta" style="padding:4px 14px;background:#000000;">Ready — record or pick from gallery</div>
+        <div id="create-video-name" class="post-meta" style="padding:4px 14px;background:#000000;">Ready — record or pick from gallery (max 500 MB, 30 min)</div>
 
         <!-- Bottom Studio Bar: Gallery | Record | Next -->
         <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px max(14px,env(safe-area-inset-bottom));background:#000000;border-top:1px solid #1c1c1c;gap:12px;">
@@ -203,6 +267,8 @@ function ensureCreateModal() {
               <input type="checkbox" id="create-allow-reuse" checked />
             </label>
           </div>
+
+          <div id="create-publish-status" style="min-height:18px;font-size:12px;color:#93c5fd;text-align:center;"></div>
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 14px max(14px,env(safe-area-inset-bottom));border-top:1px solid #1f1f1f;background:#000000;">
@@ -223,6 +289,7 @@ export async function openCreateModal(options = {}) {
 
   const { onCreated, initialSound = null } = options;
   const backdrop = ensureCreateModal();
+  const gatewayUrl = resolveGatewayUrl();
 
   const closeBtn = backdrop.querySelector("#close-create-sheet");
   const closePublishBtn = backdrop.querySelector("#close-create-publish-btn");
@@ -237,6 +304,8 @@ export async function openCreateModal(options = {}) {
   const previewVideo = backdrop.querySelector("#create-preview-video");
   const previewPhoto = backdrop.querySelector("#create-preview-photo");
   const camFallback = backdrop.querySelector("#create-cam-fallback");
+  const camFallbackMsg = backdrop.querySelector("#create-cam-fallback-msg");
+  const retryCamBtn = backdrop.querySelector("#create-retry-cam-btn");
   const typePills = Array.from(backdrop.querySelectorAll(".create-type-pill"));
   const fxPills = Array.from(backdrop.querySelectorAll(".create-fx-pill"));
   const galleryFileInput = backdrop.querySelector("#create-gallery-file");
@@ -263,6 +332,7 @@ export async function openCreateModal(options = {}) {
   const trimStartVal = backdrop.querySelector("#trim-start-val");
   const allowCommentsEl = backdrop.querySelector("#create-allow-comments");
   const allowReuseEl = backdrop.querySelector("#create-allow-reuse");
+  const publishStatusEl = backdrop.querySelector("#create-publish-status");
   const draftBtn = backdrop.querySelector("#save-create-draft-btn");
   const submitBtn = backdrop.querySelector("#submit-create-btn");
 
@@ -273,13 +343,39 @@ export async function openCreateModal(options = {}) {
   let recordedChunks = [];
   let recordTimer = null;
   let recordSec = 0;
+  let isSubmitting = false;
+  let activeTempObjectUrl = "";
 
   let activeFilterCss = "none";
   let activeBgCss = TEXT_BACKGROUNDS[0].css;
   let selectedMediaKind = "none";
   let selectedMediaSrc = "";
   let selectedMediaFile = null;
+  let selectedMediaDurationSec = null;
   let attachedSound = initialSound ? { ...initialSound } : null;
+
+  const revokeTempObjectUrl = () => {
+    if (activeTempObjectUrl) {
+      try {
+        URL.revokeObjectURL(activeTempObjectUrl);
+      } catch (_) {}
+      activeTempObjectUrl = "";
+    }
+  };
+
+  const setSubmitLocked = (locked, label = "Post") => {
+    isSubmitting = locked;
+    submitBtn.disabled = locked;
+    draftBtn.disabled = locked;
+    submitBtn.style.opacity = locked ? "0.6" : "1";
+    submitBtn.textContent = locked ? "Posting..." : label;
+  };
+
+  const setPublishError = (msg) => {
+    if (!publishStatusEl) return;
+    publishStatusEl.style.color = "#fca5a5";
+    publishStatusEl.textContent = msg;
+  };
 
   const stopCamera = () => {
     if (recordTimer) {
@@ -343,42 +439,100 @@ export async function openCreateModal(options = {}) {
     }
   };
 
+  const showCameraFallback = (message) => {
+    liveCamEl.classList.add("hidden");
+    camFallback.classList.remove("hidden");
+    if (camFallbackMsg) {
+      camFallbackMsg.textContent = message;
+    }
+    videoNameEl.textContent = message;
+    recTimerEl.textContent = "Camera off";
+  };
+
   const startCamera = async () => {
     stopCamera();
     previewVideo.classList.add("hidden");
     previewPhoto.classList.add("hidden");
     camFallback.classList.add("hidden");
     liveCamEl.classList.remove("hidden");
-    recTimerEl.textContent = "Ready";
+    liveCamEl.playsInline = true;
+    liveCamEl.muted = true;
+    recTimerEl.textContent = "Starting...";
     shutterBtn.textContent = "● Record";
 
-    if (!navigator.mediaDevices?.getUserMedia) {
-      liveCamEl.classList.add("hidden");
-      camFallback.classList.remove("hidden");
-      videoNameEl.textContent = "Tap Gallery below to choose a video or photo";
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+      showCameraFallback("Camera API unavailable here. Tap Gallery to choose a video or photo.");
       return;
     }
 
-    try {
-      cameraStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode, width: { ideal: 720 }, height: { ideal: 1280 } },
-        audio: true
-      });
-      liveCamEl.srcObject = cameraStream;
-      await liveCamEl.play().catch(() => {});
-      videoNameEl.textContent = "Live camera ready — record or pick from gallery";
-    } catch {
-      liveCamEl.classList.add("hidden");
-      camFallback.classList.remove("hidden");
-      videoNameEl.textContent = "Tap Gallery below to choose a video or photo";
+    const attempts = [
+      { video: { facingMode, width: { ideal: 720 }, height: { ideal: 1280 } }, audio: false },
+      { video: { facingMode }, audio: false },
+      { video: true, audio: false }
+    ];
+
+    let stream = null;
+    let lastError = null;
+
+    for (const constraints of attempts) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        if (stream) break;
+      } catch (err) {
+        lastError = err;
+      }
     }
+
+    if (!stream) {
+      showCameraFallback(describeCameraError(lastError));
+      return;
+    }
+
+    cameraStream = stream;
+    liveCamEl.srcObject = stream;
+    liveCamEl.style.filter = activeFilterCss;
+    try {
+      await liveCamEl.play();
+    } catch (_) {}
+
+    recTimerEl.textContent = "Ready";
+    videoNameEl.textContent = "Live camera ready — record or pick from gallery";
   };
 
   const handlePickedFile = async (file) => {
     if (!file) return;
+
+    const isVideoFile = !file.type.startsWith("image/");
+    if (isVideoFile && file.size > MAX_VIDEO_SIZE_BYTES) {
+      galleryFileInput.value = "";
+      videoNameEl.textContent = MAX_VIDEO_SIZE_MESSAGE;
+      setPublishError(MAX_VIDEO_SIZE_MESSAGE);
+      return;
+    }
+
+    let durationSec = null;
+    if (isVideoFile) {
+      videoNameEl.textContent = "Checking video length...";
+      durationSec = await getVideoDurationSeconds(file);
+      if (durationSec !== null && durationSec > MAX_VIDEO_DURATION_SECONDS) {
+        galleryFileInput.value = "";
+        selectedMediaFile = null;
+        selectedMediaSrc = "";
+        selectedMediaKind = "none";
+        selectedMediaDurationSec = null;
+        videoNameEl.textContent = MAX_VIDEO_DURATION_MESSAGE;
+        setPublishError(MAX_VIDEO_DURATION_MESSAGE);
+        return;
+      }
+    }
+
+    if (publishStatusEl) publishStatusEl.textContent = "";
     stopCamera();
+    revokeTempObjectUrl();
     selectedMediaFile = file;
+    selectedMediaDurationSec = durationSec;
     const tempUrl = URL.createObjectURL(file);
+    activeTempObjectUrl = tempUrl;
 
     liveCamEl.classList.add("hidden");
     camFallback.classList.add("hidden");
@@ -452,6 +606,7 @@ export async function openCreateModal(options = {}) {
       selectedMediaKind = "none";
       selectedMediaSrc = "";
       selectedMediaFile = null;
+      selectedMediaDurationSec = null;
       studioStage.style.display = "none";
       publishStage.classList.remove("hidden");
       syncCoverPreview();
@@ -466,23 +621,36 @@ export async function openCreateModal(options = {}) {
   };
 
   const resetAndClose = () => {
+    setSubmitLocked(false, "Post");
+    if (publishStatusEl) publishStatusEl.textContent = "";
     stopCamera();
+    revokeTempObjectUrl();
     backdrop.classList.add("hidden");
     publishStage.classList.add("hidden");
     studioStage.style.display = "flex";
     captionInput.value = "";
     galleryFileInput.value = "";
     audioFileInput.value = "";
-    videoNameEl.textContent = "Ready — record or pick from gallery";
+    videoNameEl.textContent = "Ready — record or pick from gallery (max 500 MB, 30 min)";
     trimStartInput.value = "0";
     trimStartVal.textContent = "0";
     previewVideo.removeAttribute("src");
+    previewVideo.load();
     previewPhoto.removeAttribute("src");
+    coverVideo.removeAttribute("src");
+    coverVideo.load();
+    coverImg.removeAttribute("src");
     selectedMediaKind = "none";
     selectedMediaSrc = "";
     selectedMediaFile = null;
+    selectedMediaDurationSec = null;
     applyFilter("none");
     applyTextBg(TEXT_BACKGROUNDS[0].css);
+    window.dispatchEvent(new Event("vezlivo:create-closed"));
+  };
+
+  retryCamBtn.onclick = async () => {
+    await startCamera();
   };
 
   typePills.forEach((pill) => {
@@ -542,9 +710,11 @@ export async function openCreateModal(options = {}) {
 
   flipCamBtn.onclick = async () => {
     facingMode = facingMode === "user" ? "environment" : "user";
+    revokeTempObjectUrl();
     selectedMediaSrc = "";
     selectedMediaFile = null;
     selectedMediaKind = "none";
+    selectedMediaDurationSec = null;
     await startCamera();
   };
 
@@ -560,9 +730,11 @@ export async function openCreateModal(options = {}) {
     }
     const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
     stopCamera();
+    revokeTempObjectUrl();
     selectedMediaKind = "image";
     selectedMediaSrc = dataUrl;
     selectedMediaFile = null;
+    selectedMediaDurationSec = null;
     liveCamEl.classList.add("hidden");
     previewVideo.classList.add("hidden");
     previewPhoto.src = dataUrl;
@@ -602,6 +774,9 @@ export async function openCreateModal(options = {}) {
       recordTimer = setInterval(() => {
         recordSec += 1;
         recTimerEl.textContent = `REC ${recordSec}s`;
+        if (recordSec >= MAX_VIDEO_DURATION_SECONDS && mediaRecorder && mediaRecorder.state !== "inactive") {
+          mediaRecorder.stop();
+        }
       }, 1000);
     } else {
       mediaRecorder.stop();
@@ -637,6 +812,7 @@ export async function openCreateModal(options = {}) {
   };
 
   draftBtn.onclick = () => {
+    if (isSubmitting) return;
     saveDraft({
       id: Date.now(),
       author: activeUser.name,
@@ -659,11 +835,34 @@ export async function openCreateModal(options = {}) {
   closePublishBtn.onclick = resetAndClose;
 
   submitBtn.onclick = async () => {
+    if (isSubmitting) return;
+
+    const isVideoPost = currentType !== "Post" && selectedMediaKind === "video";
+    if (isVideoPost && selectedMediaFile && selectedMediaFile.size > MAX_VIDEO_SIZE_BYTES) {
+      setPublishError(MAX_VIDEO_SIZE_MESSAGE);
+      return;
+    }
+
+    let resolvedDurationSec = selectedMediaDurationSec;
+    if (isVideoPost && resolvedDurationSec === null) {
+      resolvedDurationSec = await getVideoDurationSeconds(selectedMediaFile || selectedMediaSrc);
+    }
+    if (isVideoPost && resolvedDurationSec !== null && resolvedDurationSec > MAX_VIDEO_DURATION_SECONDS) {
+      setPublishError(MAX_VIDEO_DURATION_MESSAGE);
+      return;
+    }
+
     const text = captionInput.value.trim();
     const allowComments = Boolean(allowCommentsEl.checked);
     const allowReuse = Boolean(allowReuseEl.checked);
 
     if (currentType !== "Post" && selectedMediaKind !== "none" && (selectedMediaFile || selectedMediaSrc)) {
+      setSubmitLocked(true, "Posting...");
+      if (publishStatusEl) {
+        publishStatusEl.style.color = "#93c5fd";
+        publishStatusEl.textContent = `Uploading to ${gatewayUrl}/video...`;
+      }
+
       const postId = Date.now();
       const startSec = selectedMediaKind === "video" ? Math.max(0, Number(trimStartInput.value || 0)) : 0;
       const resolvedSoundId = attachedSound?.soundId || attachedSound?.soundKey || `original_clip_${postId}`;
@@ -678,12 +877,14 @@ export async function openCreateModal(options = {}) {
         mediaType: selectedMediaKind,
         author: activeUser.name,
         handle: activeUser.handle,
+        email: activeUser.email || "",
         avatar: activeUser.avatar || "",
         category: currentType === "Photo" ? "Reel" : currentType,
-        caption: text || (selectedMediaKind === "image" ? "Photo" : currentType),
+        caption: text,
         src: selectedMediaSrc,
         filterCss: activeFilterCss,
         startAt: startSec,
+        durationSeconds: resolvedDurationSec ?? undefined,
         fileName: selectedMediaFile?.name || "",
         soundId: resolvedSoundId,
         soundTitle: resolvedSoundTitle,
@@ -703,29 +904,67 @@ export async function openCreateModal(options = {}) {
         time: "Just now"
       };
 
+      let uploadedToServer = false;
+      let serverErrorMessage = "";
+
       try {
         if (selectedMediaFile) {
           const formData = new FormData();
           formData.append("clip", JSON.stringify({ ...newClip, src: "" }));
+          if (resolvedDurationSec !== null) {
+            formData.append("durationSeconds", String(resolvedDurationSec));
+          }
+          formData.append("ownerEmail", activeUser.email || "");
           formData.append("video", selectedMediaFile, selectedMediaFile.name);
-          const res = await fetch(`${GATEWAY_URL}/video`, {
+          const res = await fetch(`${gatewayUrl}/video`, {
             method: "POST",
             body: formData
           });
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.clip?.src) {
-              newClip = { ...newClip, src: data.clip.src };
-            }
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.clip?.src) {
+            newClip = { ...newClip, ...data.clip, src: data.clip.src };
+            uploadedToServer = true;
+          } else {
+            serverErrorMessage = data?.error || `Upload failed (HTTP ${res.status})`;
           }
         } else {
-          await fetch(`${GATEWAY_URL}/video`, {
+          const inlineSrc =
+            String(selectedMediaSrc || "").startsWith("data:") ? selectedMediaSrc : "";
+          const res = await fetch(`${gatewayUrl}/video`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "create_clip", clip: { ...newClip, src: "" } })
+            body: JSON.stringify({
+              action: "create_clip",
+              clip: { ...newClip, src: inlineSrc }
+            })
           });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            if (data?.clip && typeof data.clip === "object") {
+              newClip = {
+                ...newClip,
+                ...data.clip,
+                src: data.clip.src || newClip.src
+              };
+            }
+            uploadedToServer = true;
+          } else {
+            serverErrorMessage = data?.error || `Save failed (HTTP ${res.status})`;
+          }
         }
-      } catch (_) {}
+      } catch (err) {
+        serverErrorMessage = err?.message || `Cannot reach ${gatewayUrl}/video`;
+      }
+
+      if (selectedMediaFile && !uploadedToServer) {
+        setSubmitLocked(false, "Post");
+        setPublishError(serverErrorMessage || "Server upload did not complete.");
+        return;
+      }
+
+      if (String(newClip.src || "").startsWith("blob:")) {
+        newClip = { ...newClip, src: "" };
+      }
 
       const currentClips = readArray(VIDEOS_KEY);
       currentClips.unshift(newClip);
@@ -738,6 +977,8 @@ export async function openCreateModal(options = {}) {
 
     if (!text) return;
 
+    setSubmitLocked(true, "Posting...");
+
     const postId = Date.now();
     const resolvedSoundId = attachedSound?.soundId || attachedSound?.soundKey || `original_text_${postId}`;
     const resolvedSoundTitle = attachedSound?.soundTitle || `Original sound - ${activeUser.name}`;
@@ -745,13 +986,13 @@ export async function openCreateModal(options = {}) {
     const resolvedSoundHandle = attachedSound?.soundHandle || activeUser.handle;
     const resolvedSoundOwnerAvatar = attachedSound?.soundOwnerAvatar || activeUser.avatar || "";
 
-    // Save text creations as vertical video-layout reels with background color & sound
     const textReelClip = {
       id: postId,
       kind: "video",
       mediaType: "text-reel",
       author: activeUser.name,
       handle: activeUser.handle,
+      email: activeUser.email || "",
       avatar: activeUser.avatar || "",
       category: "Reel",
       caption: text,
@@ -788,6 +1029,7 @@ export async function openCreateModal(options = {}) {
       mediaType: "text-reel",
       author: activeUser.name,
       handle: activeUser.handle,
+      email: activeUser.email || "",
       avatar: activeUser.avatar || "",
       time: "Just now",
       text,
@@ -813,11 +1055,18 @@ export async function openCreateModal(options = {}) {
     resetAndClose();
 
     try {
-      await fetch(`${GATEWAY_URL}/database`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "create_post", post: newPost })
-      });
+      await Promise.all([
+        fetch(`${gatewayUrl}/database`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "create_post", post: newPost })
+        }).catch(() => null),
+        fetch(`${gatewayUrl}/video`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "create_clip", clip: textReelClip })
+        }).catch(() => null)
+      ]);
     } catch (_) {}
 
     if (typeof onCreated === "function") onCreated("video", textReelClip);

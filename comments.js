@@ -1,5 +1,9 @@
 import { requireUserAccess } from "./auth.js";
-import { isNativeApp } from "./platform.js";
+import { getGatewayUrl, isNativeApp } from "./platform.js";
+
+function resolveGatewayUrl() {
+  return getGatewayUrl(3000);
+}
 
 export function formatCommentCount(num) {
   const n = Number(num || 0);
@@ -93,6 +97,28 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
   `;
 }
 
+async function syncCommentToGateway(kind, itemId, commentObj) {
+  const gatewayUrl = resolveGatewayUrl();
+  const endpoint = kind === "video" ? `${gatewayUrl}/video` : `${gatewayUrl}/database`;
+  const payload =
+    kind === "video"
+      ? { action: "add_comment", clipId: itemId, id: itemId, comment: commentObj }
+      : { action: "add_comment", postId: itemId, id: itemId, comment: commentObj };
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return data?.comment && typeof data.comment === "object" ? data.comment : null;
+  } catch {
+    return null;
+  }
+}
+
 export function bindComments(rootEl, mutateItem, onAfterComment) {
   if (!rootEl) return;
 
@@ -100,7 +126,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment) {
     const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
     if (!panel) return;
     panel.classList.add("open");
-    const inputEl = panel.querySelector(".comment-input");
+    const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
     if (inputEl) {
       setTimeout(() => inputEl.focus(), 40);
     }
@@ -154,29 +180,58 @@ export function bindComments(rootEl, mutateItem, onAfterComment) {
     const activeUser = await requireUserAccess();
     if (!activeUser) return;
 
-    const id = Number(btn.getAttribute("data-id"));
-    const kind = btn.getAttribute("data-kind");
+    const rawId = btn.getAttribute("data-id");
+    const id = Number.isFinite(Number(rawId)) && String(rawId).trim() !== "" ? Number(rawId) : rawId;
+    const kind = btn.getAttribute("data-kind") === "video" ? "video" : "post";
     const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
-    const inputEl = panel?.querySelector(".comment-input");
+    const inputEl = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
     const text = inputEl?.value.trim();
     if (!text) return;
 
     const platformName = isNativeApp() ? "native" : "web";
+    const commentId = `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const newComment = {
+      id: commentId,
+      author: activeUser.name || "Member",
+      authorEmail: String(activeUser.email || "").trim().toLowerCase(),
+      authorHandle: String(activeUser.handle || "").trim(),
+      text,
+      platform: platformName,
+      createdAt: new Date().toISOString()
+    };
 
     mutateItem(kind, id, (item) => {
       const nextComments = [
         ...(Array.isArray(item.commentsList) ? item.commentsList : []),
-        {
-          author: activeUser.name || "Member",
-          text,
-          platform: platformName
-        }
+        newComment
       ];
       return { ...item, commentsList: nextComments };
     });
 
+    if (inputEl) inputEl.value = "";
+
     if (typeof onAfterComment === "function") {
       onAfterComment(kind, id);
+    }
+
+    window.dispatchEvent(
+      new CustomEvent("vezlivo:comments-changed", {
+        detail: { kind, itemId: id, comment: newComment }
+      })
+    );
+
+    const savedRemoteComment = await syncCommentToGateway(kind, id, newComment);
+    if (savedRemoteComment) {
+      mutateItem(kind, id, (item) => {
+        const list = Array.isArray(item.commentsList) ? item.commentsList : [];
+        const updatedList = list.map((c) =>
+          c?.id === commentId ? { ...c, ...savedRemoteComment } : c
+        );
+        return { ...item, commentsList: updatedList };
+      });
+      if (typeof onAfterComment === "function") {
+        onAfterComment(kind, id);
+      }
     }
 
     openPanel(kind, id);
