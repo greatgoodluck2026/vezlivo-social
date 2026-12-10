@@ -1,5 +1,5 @@
 import { requireUserAccess } from "./auth.js";
-import { getGatewayUrl, safeReadJson, safeWriteJson } from "./platform.js";
+import { getGatewayUrl, getMediaUrl, safeReadJson, safeWriteJson } from "./platform.js";
 
 const POSTS_KEY = "vezlivo_home_posts";
 const VIDEOS_KEY = "vezlivo_short_videos";
@@ -12,6 +12,13 @@ const MAX_VIDEO_DURATION_MESSAGE = "This video is longer than 30 minutes. Please
 
 function resolveGatewayUrl() {
   return getGatewayUrl(3000);
+}
+
+function resolveClipMediaSrc(rawSrc) {
+  const clean = String(rawSrc || "").trim();
+  if (!clean) return "";
+  if (clean.startsWith("blob:") || clean.startsWith("data:")) return clean;
+  return getMediaUrl ? getMediaUrl(clean) : clean;
 }
 
 const STUDIO_EFFECTS = [
@@ -922,7 +929,11 @@ export async function openCreateModal(options = {}) {
           });
           const data = await res.json().catch(() => ({}));
           if (res.ok && data?.clip?.src) {
-            newClip = { ...newClip, ...data.clip, src: data.clip.src };
+            newClip = {
+              ...newClip,
+              ...data.clip,
+              src: resolveClipMediaSrc(data.clip.src)
+            };
             uploadedToServer = true;
           } else {
             serverErrorMessage = data?.error || `Upload failed (HTTP ${res.status})`;
@@ -944,7 +955,7 @@ export async function openCreateModal(options = {}) {
               newClip = {
                 ...newClip,
                 ...data.clip,
-                src: data.clip.src || newClip.src
+                src: resolveClipMediaSrc(data.clip.src || newClip.src)
               };
             }
             uploadedToServer = true;

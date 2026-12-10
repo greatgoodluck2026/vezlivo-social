@@ -1,5 +1,5 @@
 // Put your live gateway URL here whenever it changes (e.g. "https://your-gateway-domain.com")
-const LIVE_GATEWAY_URL = "";
+const LIVE_GATEWAY_URL = "https://vezlivo-architecture.vezlivo-api.workers.dev";
 const GATEWAY_STORAGE_KEY = "vezlivo_gateway_url";
 const OFFLINE_QUOTA_KEY = "vezlivo_offline_watch_quota_v1";
 
@@ -10,6 +10,29 @@ let lastConnectivityCheck = { checkedAt: 0, online: true };
 
 function normalizeUrl(raw) {
   return String(raw || "").trim().replace(/\/+$/, "");
+}
+
+function normalizeMediaKey(keyOrUrl) {
+  const raw = String(keyOrUrl || "").trim();
+  if (!raw) return "";
+  if (raw.startsWith("blob:") || raw.startsWith("data:")) {
+    return raw;
+  }
+
+  let pathOnly = raw;
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      pathOnly = new URL(raw).pathname || "";
+    } catch {
+      pathOnly = raw;
+    }
+  }
+
+  return pathOnly
+    .replace(/^\/+/, "")
+    .replace(/^media\//i, "")
+    .replace(/^uploads?\//i, "")
+    .replace(/^\/+/, "");
 }
 
 export function isNativeApp() {
@@ -64,6 +87,31 @@ export function getGatewayUrl(port = 3000) {
   const protocol = window.location.protocol === "https:" ? "https:" : "http:";
   const hostname = window.location.hostname || "localhost";
   return `${protocol}//${hostname}:${port}`;
+}
+
+export function getMediaUrl(keyOrUrl, port = 3000) {
+  const normalized = normalizeMediaKey(keyOrUrl);
+  if (!normalized) return "";
+  if (normalized.startsWith("blob:") || normalized.startsWith("data:")) {
+    return normalized;
+  }
+  const encodedKey = normalized
+    .split("/")
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join("/");
+  return `${getGatewayUrl(port)}/media/${encodedKey}`;
+}
+
+export function getUploadUrl(keyOrName, port = 3000) {
+  const normalized = normalizeMediaKey(keyOrName);
+  if (!normalized) return "";
+  const encodedKey = normalized
+    .split("/")
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join("/");
+  return `${getGatewayUrl(port)}/upload/${encodedKey}`;
 }
 
 export function safeReadJson(key, fallback = null) {
