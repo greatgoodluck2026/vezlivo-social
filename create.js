@@ -9,6 +9,7 @@ const MAX_VIDEO_SIZE_BYTES = 500 * 1024 * 1024;
 const MAX_VIDEO_SIZE_MESSAGE = "This video is more than 500 MB. Please choose a video up to 500 MB.";
 const MAX_VIDEO_DURATION_SECONDS = 30 * 60;
 const MAX_VIDEO_DURATION_MESSAGE = "This video is longer than 30 minutes. Please choose a video up to 30 minutes long.";
+const UPLOAD_TIMEOUT_MS = 60000;
 
 function resolveGatewayUrl() {
   return getGatewayUrl(3000);
@@ -19,6 +20,48 @@ function resolveClipMediaSrc(rawSrc) {
   if (!clean) return "";
   if (clean.startsWith("blob:") || clean.startsWith("data:")) return clean;
   return getMediaUrl ? getMediaUrl(clean) : clean;
+}
+
+function uploadVideoWithProgress(url, formData, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url, true);
+    xhr.timeout = UPLOAD_TIMEOUT_MS;
+
+    xhr.upload.onprogress = (event) => {
+      if (typeof onProgress === "function") {
+        const pct =
+          event.lengthComputable && event.total > 0
+            ? Math.min(100, Math.round((event.loaded / event.total) * 100))
+            : null;
+        onProgress(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      let data = {};
+      try {
+        data = JSON.parse(xhr.responseText || "{}");
+      } catch (_) {
+        data = {};
+      }
+      resolve({
+        ok: xhr.status >= 200 && xhr.status < 300,
+        status: xhr.status,
+        data
+      });
+    };
+
+    xhr.onerror = () => {
+      reject(new Error("Network error while uploading"));
+    };
+
+    xhr.ontimeout = () => {
+      reject(new Error("Upload timed out"));
+    };
+
+    xhr.send(formData);
+  });
 }
 
 const STUDIO_EFFECTS = [
@@ -865,10 +908,22 @@ export async function openCreateModal(options = {}) {
 
     if (currentType !== "Post" && selectedMediaKind !== "none" && (selectedMediaFile || selectedMediaSrc)) {
       setSubmitLocked(true, "Posting...");
-      if (publishStatusEl) {
+      let elapsedSec = 0;
+      let latestPct = null;
+      const renderUploadCounter = () => {
+        if (!publishStatusEl) return;
         publishStatusEl.style.color = "#93c5fd";
-        publishStatusEl.textContent = "Uploading to Vezlivo...";
-      }
+        publishStatusEl.textContent =
+          latestPct !== null
+            ? `Uploading to Vezlivo... ${latestPct}% (${elapsedSec}s)`
+            : `Uploading to Vezlivo... (${elapsedSec}s)`;
+      };
+      renderUploadCounter();
+      const counterInterval = setInterval(() => {
+        elapsedSec += 1;
+        renderUploadCounter();
+      }, 1000);
+      const stopUploadCounter = () => clearInterval(counterInterval);
 
       const postId = Date.now();
       const startSec = selectedMediaKind === "video" ? Math.max(0, Number(trimStartInput.value || 0)) : 0;
@@ -923,11 +978,11 @@ export async function openCreateModal(options = {}) {
           }
           formData.append("ownerEmail", activeUser.email || "");
           formData.append("video", selectedMediaFile, selectedMediaFile.name);
-          const res = await fetch(`${gatewayUrl}/video`, {
-            method: "POST",
-            body: formData
+          const res = await uploadVideoWithProgress(`${gatewayUrl}/video`, formData, (pct) => {
+            latestPct = pct;
+            renderUploadCounter();
           });
-          const data = await res.json().catch(() => ({}));
+          const data = res.data || {};
           if (res.ok && data?.clip?.src) {
             newClip = {
               ...newClip,
@@ -964,7 +1019,9 @@ export async function openCreateModal(options = {}) {
           }
         }
       } catch (err) {
-        serverErrorMessage = err?.message || `Cannot reach ${gatewayUrl}/video`;
+        serverErrorMessage = err?.message || "Upload could not complete.";
+      } finally {
+        stopUploadCounter();
       }
 
       if (selectedMediaFile && !uploadedToServer) {
