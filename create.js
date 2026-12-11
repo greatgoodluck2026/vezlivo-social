@@ -867,7 +867,7 @@ export async function openCreateModal(options = {}) {
       setSubmitLocked(true, "Posting...");
       if (publishStatusEl) {
         publishStatusEl.style.color = "#93c5fd";
-        publishStatusEl.textContent = `Uploading to ${gatewayUrl}/video...`;
+        publishStatusEl.textContent = "Uploading to Vezlivo...";
       }
 
       const postId = Date.now();
