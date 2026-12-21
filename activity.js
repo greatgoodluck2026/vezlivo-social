@@ -1,11 +1,7 @@
 import { getCurrentUser } from "./auth.js";
 import { isItemLikedByUser } from "./likes.js";
-import { getGatewayUrl, safeReadJson, safeWriteJson } from "./platform.js";
 
-const GATEWAY_URL = getGatewayUrl(3000);
-const POSTS_KEY = "vezlivo_home_posts";
-const VIDEOS_KEY = "vezlivo_short_videos";
-const INBOX_KEY = "vezlivo_inbox_messages";
+let sessionInboxMessages = [];
 
 function escapeHtml(val) {
   return String(val ?? "")
@@ -220,12 +216,11 @@ function extractLikeActors(item, currentUser) {
 }
 
 export function getInboxMessages() {
-  const raw = safeReadJson(INBOX_KEY, []);
-  return Array.isArray(raw) ? raw : [];
+  return Array.isArray(sessionInboxMessages) ? [...sessionInboxMessages] : [];
 }
 
 export function saveInboxMessages(messages) {
-  safeWriteJson(INBOX_KEY, messages);
+  sessionInboxMessages = Array.isArray(messages) ? [...messages] : [];
 }
 
 export function mergeInboxMessages(localList, remoteList) {
@@ -246,39 +241,7 @@ export function mergeInboxMessages(localList, remoteList) {
   });
 }
 
-export async function syncInboxFromGateway() {
-  try {
-    const res = await fetch(`${GATEWAY_URL}/inbox`, { cache: "no-store" }).catch(() => null);
-    if (!res?.ok) return false;
-    const data = await res.json().catch(() => ({}));
-    if (!Array.isArray(data?.messages)) return false;
-    const currentMessages = getInboxMessages();
-    const merged = mergeInboxMessages(currentMessages, data.messages);
-    saveInboxMessages(merged);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function sendInboxMessageToGateway(message) {
-  try {
-    const res = await fetch(`${GATEWAY_URL}/inbox`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(message)
-    });
-    if (!res.ok) return null;
-    const data = await res.json().catch(() => ({}));
-    return data?.message || message;
-  } catch {
-    return null;
-  }
-}
-
-function collectLikesAndComments() {
-  const posts = safeReadJson(POSTS_KEY, []);
-  const clips = safeReadJson(VIDEOS_KEY, []);
+function collectLikesAndComments(posts = [], clips = []) {
   const currentUser = getCurrentUser();
   const items = [];
 
@@ -379,11 +342,11 @@ function isUserTypingInContainer(container) {
   return active.tagName === "INPUT" || active.tagName === "TEXTAREA";
 }
 
-export function renderActivityList(container, { preserveDraft = false } = {}) {
+export function renderActivityList(container, { preserveDraft = false, posts = [], clips = [] } = {}) {
   if (!container) return;
 
   const messages = getInboxMessages();
-  const activityItems = collectLikesAndComments();
+  const activityItems = collectLikesAndComments(posts, clips);
 
   if (preserveDraft && isUserTypingInContainer(container)) {
     const threadsEl = container.querySelector("#vz-inbox-threads");
@@ -466,7 +429,7 @@ export function renderActivityList(container, { preserveDraft = false } = {}) {
   const textInput = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-inbox-text"));
   const sendBtn = /** @type {HTMLButtonElement | null} */ (container.querySelector("#vz-inbox-send-btn"));
 
-  const handleSendMessage = async () => {
+  const handleSendMessage = () => {
     const recipient = String(toInput?.value || "").trim() || "Member";
     const text = String(textInput?.value || "").trim();
     if (!text) return;
@@ -485,16 +448,7 @@ export function renderActivityList(container, { preserveDraft = false } = {}) {
     const nextList = [newMsg, ...getInboxMessages()];
     saveInboxMessages(nextList);
     if (textInput) textInput.value = "";
-    renderActivityList(container);
-
-    const savedRemote = await sendInboxMessageToGateway(newMsg);
-    if (savedRemote) {
-      const updatedList = mergeInboxMessages(getInboxMessages(), [savedRemote]);
-      saveInboxMessages(updatedList);
-      if (container.isConnected) {
-        renderActivityList(container, { preserveDraft: true });
-      }
-    }
+    renderActivityList(container, { posts, clips });
   };
 
   sendBtn?.addEventListener("click", handleSendMessage);
@@ -506,9 +460,9 @@ export function renderActivityList(container, { preserveDraft = false } = {}) {
   });
 }
 
-export async function mountActivity(container, onSyncFeed) {
+export async function mountActivity(container, onSyncFeed, ctx = {}) {
   if (!container) return;
-  renderActivityList(container);
+  renderActivityList(container, { posts: ctx.posts || [], clips: ctx.clips || [] });
 
   const onHydrated = (event) => {
     if (!container.isConnected) return;
@@ -516,14 +470,22 @@ export async function mountActivity(container, onSyncFeed) {
     if (Array.isArray(detail.messages) && detail.messages.length) {
       saveInboxMessages(mergeInboxMessages(getInboxMessages(), detail.messages));
     }
-    renderActivityList(container, { preserveDraft: true });
+    renderActivityList(container, {
+      preserveDraft: true,
+      posts: detail.posts || ctx.posts || [],
+      clips: detail.clips || ctx.clips || []
+    });
   };
   window.addEventListener("vezlivo:account-hydrated", onHydrated);
 
   if (typeof onSyncFeed === "function") {
     const synced = await onSyncFeed();
     if (synced && container.isConnected) {
-      renderActivityList(container, { preserveDraft: true });
+      renderActivityList(container, {
+        preserveDraft: true,
+        posts: ctx.posts || [],
+        clips: ctx.clips || []
+      });
     }
   }
 }
