@@ -13,6 +13,40 @@ export function normalizeUrl(raw) {
   return String(raw || "").trim().replace(/\/+$/, "");
 }
 
+export function appendCacheBuster(url, version = Date.now()) {
+  const clean = String(url || "").trim();
+  if (!clean) return "";
+  if (clean.startsWith("data:") || clean.startsWith("blob:")) return clean;
+  try {
+    const parsed = new URL(clean);
+    parsed.searchParams.set("v", String(version));
+    return parsed.toString();
+  } catch {
+    const sep = clean.includes("?") ? "&" : "?";
+    return `${clean}${sep}v=${encodeURIComponent(String(version))}`;
+  }
+}
+
+export function extractAvatarUrl(payload) {
+  if (!payload) return "";
+  if (typeof payload === "string") return payload.trim();
+  const user = payload.user && typeof payload.user === "object" ? payload.user : payload;
+  const candidate =
+    payload.avatarUrl ||
+    payload.avatar_url ||
+    payload.photoURL ||
+    payload.photoUrl ||
+    user.avatarUrl ||
+    user.avatar_url ||
+    user.photoURL ||
+    user.photoUrl ||
+    user.avatar ||
+    user.picture ||
+    user.image ||
+    "";
+  return String(candidate || "").trim();
+}
+
 export function createTimeoutController(timeoutMs = 4500) {
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -54,19 +88,26 @@ export async function backendRequest(path, { method = "GET", body, uid, token, t
   }
 }
 
-export async function uploadAvatarFile(file, { uid = "demo-user", token, timeoutMs = 15000 } = {}) {
+export async function uploadAvatarFile(file, { uid, token, timeoutMs = 15000 } = {}) {
   if (!file) throw new Error("No image file selected");
+
+  const cleanUid = String(uid || "").trim();
+  if (!cleanUid || cleanUid === "demo-user") {
+    throw new Error("Missing signed-in user ID for avatar upload");
+  }
 
   const baseUrl = getBackendUrl();
   const contentType = file.type || "image/jpeg";
-  const headers = { "Content-Type": contentType };
+  const headers = {
+    "Content-Type": contentType,
+    "X-User-Id": cleanUid
+  };
 
-  if (uid) headers["X-User-Id"] = uid;
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
   const timeout = createTimeoutController(timeoutMs);
   try {
-    const res = await fetch(`${baseUrl}/profile/avatar?uid=${encodeURIComponent(uid)}`, {
+    const res = await fetch(`${baseUrl}/profile/avatar?uid=${encodeURIComponent(cleanUid)}`, {
       method: "PUT",
       headers,
       body: file,
@@ -76,8 +117,31 @@ export async function uploadAvatarFile(file, { uid = "demo-user", token, timeout
     if (!res.ok || data.ok === false) {
       throw new Error(data.error || `Avatar upload failed (${res.status})`);
     }
-    return data; // { ok: true, key, avatarUrl }
+
+    const rawUrl = extractAvatarUrl(data);
+    const version = data.updatedAt || Date.now();
+    const avatarUrl = rawUrl ? appendCacheBuster(rawUrl, version) : "";
+
+    return {
+      ...data,
+      key: data.key || data.objectKey || "",
+      avatarUrl,
+      rawAvatarUrl: rawUrl
+    };
   } finally {
     timeout.clear();
   }
+}
+
+export async function updateProfileBackend(patch, { uid, token, timeoutMs = 8000 } = {}) {
+  const cleanUid = String(uid || "").trim();
+  if (!cleanUid) throw new Error("Missing signed-in user ID for profile update");
+
+  return backendRequest(`/profile?uid=${encodeURIComponent(cleanUid)}`, {
+    method: "PATCH",
+    body: patch,
+    uid: cleanUid,
+    token,
+    timeoutMs
+  });
 }
