@@ -121,6 +121,49 @@ function fileToDataUrl(file) {
   });
 }
 
+function formatMemberSince(user, savedProfile) {
+  const raw = user?.joinedAt || user?.createdAt || savedProfile?.joinedAt || savedProfile?.createdAt;
+  if (raw) {
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) {
+      return `Member since ${d.toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric"
+      })}`;
+    }
+  }
+  return "Member since Dec 2026";
+}
+
+function renderEmptyVideoCard(title, subtitle) {
+  return `
+    <div class="vz-profile-empty-card">
+      <div class="vz-profile-empty-art" aria-hidden="true">
+        <svg width="84" height="72" viewBox="0 0 96 80" fill="none">
+          <defs>
+            <linearGradient id="vzClapperGrad" x1="16" y1="8" x2="82" y2="74" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#c084fc" />
+              <stop offset="55%" stop-color="#7c3aed" />
+              <stop offset="100%" stop-color="#3b0764" />
+            </linearGradient>
+          </defs>
+          <rect x="18" y="28" width="60" height="42" rx="10" fill="url(#vzClapperGrad)" stroke="#e9d5ff" stroke-opacity="0.45" stroke-width="1.5" />
+          <path d="M20 29L74 14L77 25L23 39Z" fill="#9333ea" stroke="#f3e8ff" stroke-opacity="0.5" stroke-width="1.5" />
+          <path d="M33 25L39 34M48 21L54 30M63 17L69 26" stroke="#f5f3ff" stroke-width="3" stroke-linecap="round" />
+          <path d="M43 42L60 51L43 60Z" fill="#ffffff" />
+          <path d="M10 38L16 39M9 50L15 50M86 38L80 39M87 50L81 50" stroke="#d8b4fe" stroke-width="3" stroke-linecap="round" />
+        </svg>
+      </div>
+      <div class="vz-profile-empty-title">${escapeHtml(title)}</div>
+      <div class="vz-profile-empty-sub">${escapeHtml(subtitle)}</div>
+      <button type="button" class="vz-profile-cta-btn" data-profile-create-video="1">
+        ▶ Create Video
+      </button>
+    </div>
+  `;
+}
+
 function renderGridTile(item) {
   const isVideo = item.kind === "video";
   const isTextReel = item.mediaType === "text-reel";
@@ -155,7 +198,7 @@ function renderGridTile(item) {
 
   if (isTextReel) {
     const bgStyle =
-      item.bgStyle || "linear-gradient(155deg, #2563eb 0%, #0284c7 55%, #0f172a 100%)";
+      item.bgStyle || "linear-gradient(155deg, #7c3aed 0%, #9333ea 55%, #16052b 100%)";
     return `
       <article class="vz-profile-tile vz-profile-tile-text" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}" style="background:${escapeHtml(bgStyle)};">
         <div class="vz-profile-tile-excerpt" style="font-weight:700;color:#ffffff;">${escapeHtml(label)}</div>
@@ -197,7 +240,12 @@ export function mountProfile(container, options = {}) {
 
   const displayName = user?.name || savedProfile?.name || "Member";
   const displayHandle = user?.handle || savedProfile?.handle || "@member";
-  const displayBio = user?.bio ?? savedProfile?.bio ?? "Welcome to my Vezlivo profile.";
+  const rawHandle = displayHandle.startsWith("@") ? displayHandle : `@${displayHandle}`;
+  const displayBio = user?.bio ?? savedProfile?.bio ?? "Connect with friends, watch amazing videos, and be part of something bigger.";
+  const locationLabel = String(user?.location || savedProfile?.location || "Nigeria").trim();
+  const websiteLabel = String(user?.website || savedProfile?.website || "Vezlivo.app").trim();
+  const memberSinceLabel = formatMemberSince(user, savedProfile);
+  const bannerUrl = resolveAvatarUrl(user?.banner || savedProfile?.banner || options.bannerUrl || "");
   const initials = getInitials(displayName);
   const rawAvatar = user ? user.avatar || "" : savedProfile?.avatar || "";
   const avatarSrc = resolveAvatarUrl(rawAvatar);
@@ -210,7 +258,7 @@ export function mountProfile(container, options = {}) {
       kind: "video",
       id: c.id,
       title: c.author || displayName,
-      meta: `${c.handle || displayHandle} • ${c.time || "Reel"}`,
+      meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
       body: c.caption || c.text || "Reel",
       src: c.src || "",
       mediaType: c.mediaType || "video",
@@ -224,7 +272,7 @@ export function mountProfile(container, options = {}) {
       kind: "post",
       id: p.id,
       title: p.author || displayName,
-      meta: `${p.handle || displayHandle} • ${p.time || "Post"}`,
+      meta: `${p.handle || rawHandle} • ${p.time || "Post"}`,
       body: p.text || "",
       src: p.src || "",
       mediaType: p.mediaType || "text",
@@ -236,7 +284,7 @@ export function mountProfile(container, options = {}) {
   ].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
 
   const totalLikesCount = allMyItems.reduce((sum, item) => sum + Number(item.likes || 0), 0);
-  const ageLabel = user?.age ? `Age ${user.age}` : "";
+  const ageLabel = user?.age ? ` • Age ${user.age}` : "";
 
   const favPosts = savedPosts
     .filter((p) => isItemFavoritedByUser(p, user))
@@ -303,21 +351,21 @@ export function mountProfile(container, options = {}) {
   const renderTabContent = () => {
     if (activeTab === "drafts") {
       if (!savedDrafts.length) {
-        return `<div class="empty-state" style="color:#4b5563;">No drafts saved yet.</div>`;
+        return renderEmptyVideoCard("No drafts yet", "Save a video draft to finish editing later.");
       }
       return `
         <div class="feed-list">
           ${savedDrafts
             .map(
               (d) => `
-            <article class="post-card" style="background:#ffffff;color:#111827;border-color:#e5e7eb;">
+            <article class="post-card vz-profile-card-dark">
               <div class="post-header">
                 <div>
-                  <div class="post-author" style="color:#111827;">${escapeHtml(d.author || displayName)}</div>
-                  <div class="post-meta" style="color:#6b7280;">${escapeHtml(d.mediaKind || "draft")}${d.soundTitle ? ` • ♪ ${escapeHtml(d.soundTitle)}` : ""}</div>
+                  <div class="post-author">${escapeHtml(d.author || displayName)}</div>
+                  <div class="post-meta">${escapeHtml(d.mediaKind || "draft")}${d.soundTitle ? ` • ♪ ${escapeHtml(d.soundTitle)}` : ""}</div>
                 </div>
               </div>
-              <p class="post-body" style="color:#1f2937;">${escapeHtml(d.caption || "Untitled draft")}</p>
+              <p class="post-body">${escapeHtml(d.caption || "Untitled draft")}</p>
             </article>
           `
             )
@@ -328,7 +376,7 @@ export function mountProfile(container, options = {}) {
 
     if (activeTab === "favorites") {
       if (!favoriteItems.length) {
-        return `<div class="empty-state" style="color:#4b5563;">No favorites yet. Tap Favorite on any reel or post to save it here.</div>`;
+        return renderEmptyVideoCard("No favorites yet", "Bookmark reels or posts to keep them handy.");
       }
 
       const mediaFavs = favoriteItems.filter(isGridItem);
@@ -342,11 +390,11 @@ export function mountProfile(container, options = {}) {
                 ${textFavs
                   .map(
                     (fav) => `
-                  <article class="post-card" style="background:#ffffff;color:#111827;border-color:#e5e7eb;">
+                  <article class="post-card vz-profile-card-dark">
                     <div class="post-header">
                       <div>
-                        <div class="post-author" style="color:#111827;">${escapeHtml(fav.title)}</div>
-                        <div class="post-meta" style="color:#6b7280;">${escapeHtml(fav.meta)}</div>
+                        <div class="post-author">${escapeHtml(fav.title)}</div>
+                        <div class="post-meta">${escapeHtml(fav.meta)}</div>
                       </div>
                       <button
                         type="button"
@@ -359,7 +407,7 @@ export function mountProfile(container, options = {}) {
                         <span>Saved</span>
                       </button>
                     </div>
-                    <p class="post-body" style="color:#1f2937;">${escapeHtml(fav.body)}</p>
+                    <p class="post-body">${escapeHtml(fav.body)}</p>
                   </article>
                 `
                   )
@@ -372,22 +420,22 @@ export function mountProfile(container, options = {}) {
 
     if (activeTab === "likes") {
       if (!likedItems.length) {
-        return `<div class="empty-state" style="color:#4b5563;">No liked posts or reels yet.</div>`;
+        return renderEmptyVideoCard("No liked videos yet", "Videos and posts you like will show up here.");
       }
       return `
         <div class="feed-list">
           ${likedItems
             .map(
               (item) => `
-            <article class="post-card" style="background:#ffffff;color:#111827;border-color:#e5e7eb;">
+            <article class="post-card vz-profile-card-dark">
               <div class="post-header">
                 <div>
-                  <div class="post-author" style="color:#111827;">${escapeHtml(item.title)}</div>
-                  <div class="post-meta" style="color:#6b7280;">${escapeHtml(item.meta)}</div>
+                  <div class="post-author">${escapeHtml(item.title)}</div>
+                  <div class="post-meta">${escapeHtml(item.meta)}</div>
                 </div>
-                <span class="post-meta" style="color:#6b7280;">♥ ${formatFavoriteCount(item.likes)}</span>
+                <span class="post-meta">♥ ${formatFavoriteCount(item.likes)}</span>
               </div>
-              <p class="post-body" style="color:#1f2937;">${escapeHtml(item.body)}</p>
+              <p class="post-body">${escapeHtml(item.body)}</p>
             </article>
           `
             )
@@ -397,7 +445,7 @@ export function mountProfile(container, options = {}) {
     }
 
     if (!allMyItems.length) {
-      return `<div class="empty-state" style="color:#4b5563;">No videos or posts yet.</div>`;
+      return renderEmptyVideoCard("No videos yet", "Start creating and share your moments!");
     }
 
     const mediaPosts = allMyItems.filter(isGridItem);
@@ -411,10 +459,10 @@ export function mountProfile(container, options = {}) {
               ${textOnlyPosts
                 .map(
                   (p) => `
-                <article class="post-card" style="background:#ffffff;color:#111827;border-color:#e5e7eb;">
-                  <div class="post-meta" style="color:#6b7280;">${escapeHtml(p.time || "")}</div>
-                  <p class="post-body" style="color:#1f2937;">${escapeHtml(p.body || "")}</p>
-                  <div class="post-stats" style="color:#6b7280;"><span>♥ ${formatFavoriteCount(p.likes)} Likes</span></div>
+                <article class="post-card vz-profile-card-dark">
+                  <div class="post-meta">${escapeHtml(p.time || "")}</div>
+                  <p class="post-body">${escapeHtml(p.body || "")}</p>
+                  <div class="post-stats"><span>♥ ${formatFavoriteCount(p.likes)} Likes</span></div>
                 </article>
               `
                 )
@@ -426,218 +474,146 @@ export function mountProfile(container, options = {}) {
   };
 
   container.innerHTML = `
-    <div data-vz-profile-root="1" style="background:#ffffff;color:#111827;min-height:100%;">
-      <header style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:#ffffff;color:#111827;border-bottom:1px solid #e5e7eb;">
-        <button
-          id="profile-back-btn"
-          type="button"
-          aria-label="Back"
-          title="Back"
-          style="width:36px;height:36px;border-radius:999px;background:#f3f4f6;color:#111827;border:1px solid #e5e7eb;font-size:17px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;"
-        >
-          ←
-        </button>
-
-        <span style="font-size:16px;font-weight:800;color:#111827;letter-spacing:-0.01em;">Profile</span>
-
-        <div style="display:flex;align-items:center;gap:8px;">
-          <button
-            id="open-settings-btn"
-            type="button"
-            aria-label="Settings"
-            title="Settings"
-            style="width:36px;height:36px;border-radius:999px;background:#f3f4f6;color:#111827;border:1px solid #e5e7eb;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;"
-          >
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
+    <div data-vz-profile-root="1" class="vz-profile-v2">
+      <div class="vz-profile-banner" style="${bannerUrl ? `background-image:url('${escapeHtml(bannerUrl)}');` : ""}">
+        <div class="vz-profile-banner-overlay"></div>
+        <header class="vz-profile-topbar">
+          <button id="profile-back-btn" type="button" class="vz-profile-circle-btn" aria-label="Back" title="Back">
+            ←
           </button>
 
-          <button
-            id="toggle-edit-btn"
-            type="button"
-            style="padding:8px 15px;border-radius:999px;font-size:12px;font-weight:700;background:#111827;color:#ffffff;border:none;cursor:pointer;"
-          >
-            Edit Profile
-          </button>
-        </div>
-      </header>
-
-      <section style="padding:20px 16px 14px;background:#ffffff;color:#111827;text-align:center;">
-        <div style="width:98px;height:98px;border-radius:999px;margin:0 auto 12px;background:#6d28d9;color:#ffffff;font-size:32px;font-weight:800;display:flex;align-items:center;justify-content:center;overflow:hidden;border:2px solid #e5e7eb;">
-          ${
-            avatarSrc
-              ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`
-              : escapeHtml(initials)
-          }
-        </div>
-
-        <h2 class="profile-name" style="color:#111827;margin:0;font-size:20px;font-weight:800;">
-          ${escapeHtml(displayName)} ${user ? `<span class="verified-badge">✓</span>` : ""}
-        </h2>
-        <div class="profile-handle" style="color:#6b7280;margin-top:3px;font-size:13px;">
-          ${escapeHtml(displayHandle)}${ageLabel ? ` • ${escapeHtml(ageLabel)}` : ""}
-        </div>
-        ${
-          displayBio
-            ? `<p class="profile-bio" style="color:#1f2937;margin:10px auto 0;max-width:360px;font-size:14px;line-height:1.45;">${escapeHtml(displayBio)}</p>`
-            : ""
-        }
-        <div class="post-meta" style="margin-top:8px;color:#4b5563;font-size:12px;">🌐 Public account</div>
-
-        <div class="profile-stats" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid #e5e7eb;">
-          <div class="stat-box">
-            <strong style="color:#111827;font-size:16px;">${Array.isArray(followedCreators) ? followedCreators.length : 0}</strong>
-            <span style="color:#6b7280;font-size:12px;">Following</span>
+          <div class="vz-profile-banner-brand">
+            <span class="vz-profile-banner-logo">Vezlivo</span>
+            <span class="vz-profile-banner-tag">Connect • Create • Share</span>
           </div>
-          <div class="stat-box">
-            <strong style="color:#111827;font-size:16px;">0</strong>
-            <span style="color:#6b7280;font-size:12px;">Followers</span>
+
+          <div class="vz-profile-topbar-actions">
+            <button id="profile-search-btn" type="button" class="vz-profile-circle-btn" aria-label="Search" title="Search">
+              🔍
+            </button>
+            <button id="open-settings-btn" type="button" class="vz-profile-circle-btn" aria-label="Settings" title="Settings">
+              ⋮
+            </button>
           </div>
+        </header>
+      </div>
+
+      <section class="vz-profile-hero">
+        <div class="vz-profile-hero-row">
+          <div class="vz-profile-avatar-wrap">
+            <div class="vz-profile-avatar">
+              ${
+                avatarSrc
+                  ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" onerror="this.remove();" />`
+                  : escapeHtml(initials)
+              }
+            </div>
+            <button id="profile-avatar-quick-btn" type="button" class="vz-profile-cam-badge" aria-label="Change photo" title="Change photo">
+              📷
+            </button>
+          </div>
+
+          <div class="vz-profile-hero-actions">
+            <button id="toggle-edit-btn" type="button" class="vz-profile-edit-btn">
+              ✎ Edit Profile
+            </button>
+            <button id="profile-share-btn" type="button" class="vz-profile-circle-btn vz-profile-share-btn" aria-label="Share profile" title="Share profile">
+              ↗
+            </button>
+          </div>
+        </div>
+
+        <div class="vz-profile-identity">
+          <h2 class="profile-name">
+            ${escapeHtml(displayName)}
+            ${user ? `<span class="vz-profile-verified" aria-label="Verified">✓</span>` : ""}
+          </h2>
+          <div class="profile-handle">${escapeHtml(rawHandle)}${escapeHtml(ageLabel)}</div>
+          <div class="vz-profile-joined">📅 ${escapeHtml(memberSinceLabel)}</div>
+          ${displayBio ? `<p class="profile-bio">${escapeHtml(displayBio)}</p>` : ""}
+
+          <div class="vz-profile-pills">
+            <span class="vz-profile-pill">📍 ${escapeHtml(locationLabel)}</span>
+            <span class="vz-profile-pill vz-profile-pill-link">🔗 ${escapeHtml(websiteLabel)}</span>
+          </div>
+        </div>
+
+        <div class="vz-profile-stats">
           <div class="stat-box">
-            <strong style="color:#111827;font-size:16px;">${formatFavoriteCount(totalLikesCount)}</strong>
-            <span style="color:#6b7280;font-size:12px;">Likes</span>
+            <strong>${Array.isArray(followedCreators) ? followedCreators.length : 0}</strong>
+            <span>Following</span>
+          </div>
+          <div class="vz-profile-stat-divider"></div>
+          <div class="stat-box">
+            <strong>0</strong>
+            <span>Followers</span>
+          </div>
+          <div class="vz-profile-stat-divider"></div>
+          <div class="stat-box">
+            <strong>${formatFavoriteCount(totalLikesCount)}</strong>
+            <span>Likes</span>
           </div>
         </div>
       </section>
 
-      <div class="vz-profile-tabs" role="tablist" aria-label="Profile sections" style="display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid #e5e7eb;margin:0 12px 10px;background:#ffffff;">
-        <button
-          type="button"
-          class="vz-profile-tab ${activeTab === "videos" ? "active" : ""}"
-          data-profile-tab="videos"
-          aria-label="Videos"
-          style="padding:11px;background:none;border:none;border-bottom:2px solid ${activeTab === "videos" ? "#111827" : "transparent"};color:${activeTab === "videos" ? "#111827" : "#6b7280"};display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;"
-        >
-          <span>▦ Videos (${allMyItems.length})</span>
+      <div class="vz-profile-tabs-v2" role="tablist" aria-label="Profile sections">
+        <button type="button" class="vz-profile-tab-v2 ${activeTab === "videos" ? "active" : ""}" data-profile-tab="videos">
+          <span>▶ Videos</span>
         </button>
-
-        <button
-          type="button"
-          class="vz-profile-tab ${activeTab === "drafts" ? "active" : ""}"
-          data-profile-tab="drafts"
-          aria-label="Drafts"
-          style="padding:11px;background:none;border:none;border-bottom:2px solid ${activeTab === "drafts" ? "#111827" : "transparent"};color:${activeTab === "drafts" ? "#111827" : "#6b7280"};display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;"
-        >
-          <span>✎ Drafts (${savedDrafts.length})</span>
+        <button type="button" class="vz-profile-tab-v2 ${activeTab === "drafts" ? "active" : ""}" data-profile-tab="drafts">
+          <span>📄 Drafts</span>
         </button>
-
-        <button
-          type="button"
-          class="vz-profile-tab ${activeTab === "likes" ? "active" : ""}"
-          data-profile-tab="likes"
-          aria-label="Liked"
-          style="padding:11px;background:none;border:none;border-bottom:2px solid ${activeTab === "likes" ? "#111827" : "transparent"};color:${activeTab === "likes" ? "#111827" : "#6b7280"};display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;"
-        >
-          <span>♡ Liked (${likedItems.length})</span>
+        <button type="button" class="vz-profile-tab-v2 ${activeTab === "likes" ? "active" : ""}" data-profile-tab="likes">
+          <span>♡ Liked</span>
+        </button>
+        <button type="button" class="vz-profile-tab-v2 ${activeTab === "favorites" ? "active" : ""}" data-profile-tab="favorites">
+          <span>🔖 Favorites</span>
         </button>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;margin:0 12px 8px;">
-        <button
-          type="button"
-          class="vz-profile-tab chip"
-          data-profile-tab="favorites"
-          style="display:inline-flex;align-items:center;gap:5px;background:#f3f4f6;color:#111827;border-color:#e5e7eb;"
-        >
-          ${renderBookmarkSvg(activeTab === "favorites", 13)}
-          <span>Favorites (${favoriteItems.length})</span>
-        </button>
-      </div>
-
-      <section class="profile-tab-panel" style="padding-bottom:16px;background:#ffffff;color:#111827;">
+      <section class="profile-tab-panel vz-profile-panel">
         ${renderTabContent()}
       </section>
 
       <div
         id="vz-edit-profile-modal"
-        class="hidden"
+        class="vz-edit-modal"
+        data-open="false"
         role="dialog"
         aria-modal="true"
         aria-label="Edit Profile"
-        style="position:fixed;inset:0;z-index:999;background:rgba(0,0,0,0.55);display:flex;align-items:flex-end;justify-content:center;"
       >
-        <div style="width:100%;max-width:560px;max-height:88dvh;overflow-y:auto;background:#ffffff;color:#111827;border-radius:20px 20px 0 0;padding:16px 18px 24px;box-shadow:0 -10px 30px rgba(0,0,0,0.2);">
-          <div style="display:flex;align-items:center;justify-content:space-between;padding-bottom:12px;border-bottom:1px solid #e5e7eb;">
-            <button
-              id="cancel-edit-profile-btn"
-              type="button"
-              style="background:none;border:none;color:#6b7280;font-size:14px;font-weight:600;cursor:pointer;"
-            >
-              Cancel
-            </button>
-            <span style="font-size:15px;font-weight:800;color:#111827;">Edit Profile</span>
-            <button
-              id="save-profile-btn"
-              type="button"
-              style="background:none;border:none;color:#2563eb;font-size:14px;font-weight:800;cursor:pointer;"
-            >
-              Save
-            </button>
+        <div class="vz-edit-sheet">
+          <div class="vz-edit-sheet-header">
+            <button id="cancel-edit-profile-btn" type="button" class="vz-edit-cancel">Cancel</button>
+            <span class="vz-edit-title">Edit Profile</span>
+            <button id="save-profile-btn" type="button" class="vz-edit-save">Save</button>
           </div>
 
-          <div style="display:flex;flex-direction:column;align-items:center;margin:16px 0 18px;gap:10px;">
-            <div
-              id="edit-avatar-preview"
-              style="width:96px;height:96px;border-radius:999px;background:#6d28d9;color:#ffffff;font-size:30px;font-weight:800;display:flex;align-items:center;justify-content:center;overflow:hidden;border:2px solid #e5e7eb;"
-            >
+          <div class="vz-edit-avatar-block">
+            <div id="edit-avatar-preview" class="vz-edit-avatar-preview">
               ${
                 avatarSrc
-                  ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`
+                  ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" />`
                   : escapeHtml(initials)
               }
             </div>
-            <label
-              for="profile-avatar-file"
-              style="padding:7px 14px;border-radius:999px;background:#f3f4f6;color:#111827;border:1px solid #d1d5db;font-size:12px;font-weight:700;cursor:pointer;"
-            >
-              Change Profile Photo
-            </label>
+            <label for="profile-avatar-file" class="vz-edit-photo-btn">Change Profile Photo</label>
             <input id="profile-avatar-file" type="file" accept="image/*" class="hidden" />
           </div>
 
-          <div style="display:flex;flex-direction:column;gap:12px;">
-            <div>
-              <label for="profile-name-input" style="display:block;font-size:12px;font-weight:700;color:#4b5563;margin-bottom:5px;">
-                Name
-              </label>
-              <input
-                id="profile-name-input"
-                type="text"
-                value="${escapeHtml(user ? displayName : "")}"
-                placeholder="Your name"
-                style="width:100%;box-sizing:border-box;background:#ffffff;color:#111827;border:1px solid #d1d5db;border-radius:10px;padding:10px 12px;font-size:14px;"
-              />
-            </div>
-
-            <div>
-              <label for="profile-bio-input" style="display:block;font-size:12px;font-weight:700;color:#4b5563;margin-bottom:5px;">
-                Bio
-              </label>
-              <textarea
-                id="profile-bio-input"
-                rows="3"
-                placeholder="Write a short bio..."
-                style="width:100%;box-sizing:border-box;background:#ffffff;color:#111827;border:1px solid #d1d5db;border-radius:10px;padding:10px 12px;font-size:14px;resize:vertical;"
-              >${escapeHtml(user ? displayBio : "")}</textarea>
-            </div>
-
-            <div style="display:flex;gap:10px;padding-top:4px;">
-              <button
-                id="edit-open-camera-btn"
-                type="button"
-                style="flex:1;padding:10px 12px;border-radius:10px;background:#f9fafb;color:#111827;border:1px solid #d1d5db;font-size:13px;font-weight:700;cursor:pointer;"
-              >
-                📷 Camera
-              </button>
-              <button
-                id="edit-open-sound-btn"
-                type="button"
-                style="flex:1;padding:10px 12px;border-radius:10px;background:#f9fafb;color:#111827;border:1px solid #d1d5db;font-size:13px;font-weight:700;cursor:pointer;"
-              >
-                ♪ Sound
-              </button>
+          <div class="vz-edit-fields">
+            <label>
+              <span>Name</span>
+              <input id="profile-name-input" type="text" value="${escapeHtml(user ? displayName : "")}" placeholder="Your name" />
+            </label>
+            <label>
+              <span>Bio</span>
+              <textarea id="profile-bio-input" rows="3" placeholder="Write a short bio...">${escapeHtml(user ? displayBio : "")}</textarea>
+            </label>
+            <div class="vz-edit-actions-row">
+              <button id="edit-open-camera-btn" type="button">📷 Camera</button>
+              <button id="edit-open-sound-btn" type="button">♪ Sound</button>
             </div>
           </div>
         </div>
@@ -662,16 +638,30 @@ export function mountProfile(container, options = {}) {
     window.removeEventListener("vezlivo:account-hydrated", onHydrated);
   };
 
-  const backBtn = container.querySelector("#profile-back-btn");
-  if (backBtn && onNavigate) {
-    backBtn.addEventListener("click", () => {
-      cleanupProfileListeners();
-      stopBackgroundMediaForProfile();
-      onNavigate("home");
-    });
-  }
+  container.querySelector("#profile-back-btn")?.addEventListener("click", () => {
+    cleanupProfileListeners();
+    stopBackgroundMediaForProfile();
+    if (onNavigate) onNavigate("home");
+  });
 
-  container.querySelectorAll(".vz-profile-tab").forEach((tabBtn) => {
+  container.querySelector("#profile-search-btn")?.addEventListener("click", () => {
+    cleanupProfileListeners();
+    stopBackgroundMediaForProfile();
+    if (onNavigate) onNavigate("discover");
+  });
+
+  container.querySelector("#profile-share-btn")?.addEventListener("click", async () => {
+    const shareUrl = window.location.href;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: `${displayName} on Vezlivo`, url: shareUrl });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(shareUrl);
+      }
+    } catch (_) {}
+  });
+
+  container.querySelectorAll("[data-profile-tab]").forEach((tabBtn) => {
     tabBtn.addEventListener("click", () => {
       const nextTab = tabBtn.getAttribute("data-profile-tab") || "videos";
       cleanupProfileListeners();
@@ -717,36 +707,38 @@ export function mountProfile(container, options = {}) {
     });
   });
 
-  const openSettingsBtn = container.querySelector("#open-settings-btn");
-  if (openSettingsBtn) {
-    openSettingsBtn.addEventListener("click", () => {
-      cleanupProfileListeners();
-      stopBackgroundMediaForProfile();
-      mountSettings(container, {
-        onBack: () => mountProfile(container, { ...options, activeTab }),
-        onAuthChange: () => mountProfile(container, { ...options, activeTab })
-      });
+  container.querySelector("#open-settings-btn")?.addEventListener("click", () => {
+    cleanupProfileListeners();
+    stopBackgroundMediaForProfile();
+    mountSettings(container, {
+      onBack: () => mountProfile(container, { ...options, activeTab }),
+      onAuthChange: () => mountProfile(container, { ...options, activeTab })
     });
-  }
+  });
 
   const editModal = container.querySelector("#vz-edit-profile-modal");
   const toggleBtn = container.querySelector("#toggle-edit-btn");
+  const quickPhotoBtn = container.querySelector("#profile-avatar-quick-btn");
   const cancelEditBtn = container.querySelector("#cancel-edit-profile-btn");
   const avatarFileInput = container.querySelector("#profile-avatar-file");
   const avatarPreviewEl = container.querySelector("#edit-avatar-preview");
   let pendingAvatarSrc = avatarSrc;
 
   const openEditModal = () => {
-    if (!isProfileStillActive()) return;
+    if (!isProfileStillActive() || !editModal) return;
     pendingAvatarSrc = resolveAvatarUrl(user?.avatar || savedProfile?.avatar || "");
-    editModal?.classList.remove("hidden");
+    editModal.setAttribute("data-open", "true");
   };
 
   const closeEditModal = () => {
-    editModal?.classList.add("hidden");
+    editModal?.setAttribute("data-open", "false");
   };
 
   toggleBtn?.addEventListener("click", openEditModal);
+  quickPhotoBtn?.addEventListener("click", () => {
+    openEditModal();
+    setTimeout(() => avatarFileInput?.click(), 60);
+  });
   cancelEditBtn?.addEventListener("click", closeEditModal);
   editModal?.addEventListener("click", (e) => {
     if (e.target === editModal) closeEditModal();
@@ -759,7 +751,7 @@ export function mountProfile(container, options = {}) {
       const dataUrl = await fileToDataUrl(file);
       pendingAvatarSrc = dataUrl;
       if (avatarPreviewEl && isProfileStillActive()) {
-        avatarPreviewEl.innerHTML = `<img src="${escapeHtml(dataUrl)}" alt="Preview" style="width:100%;height:100%;object-fit:cover;display:block;" />`;
+        avatarPreviewEl.innerHTML = `<img src="${escapeHtml(dataUrl)}" alt="Preview" />`;
       }
     } catch (_) {}
   });
@@ -769,7 +761,7 @@ export function mountProfile(container, options = {}) {
     closeEditModal();
     stopBackgroundMediaForProfile();
     openCreateModal({
-      currentUser: user || savedProfile || { name: "Member", handle: displayHandle, avatar: "" },
+      currentUser: user || savedProfile || { name: "Member", handle: rawHandle, avatar: "" },
       onCreated: (kind, createdItem) => {
         if (!isProfileStillActive()) return;
         if (kind === "video" || kind === "photo") {
@@ -790,6 +782,9 @@ export function mountProfile(container, options = {}) {
     });
   };
 
+  container.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
+    btn.addEventListener("click", openStudioFromProfile);
+  });
   container.querySelector("#edit-open-camera-btn")?.addEventListener("click", openStudioFromProfile);
   container.querySelector("#edit-open-sound-btn")?.addEventListener("click", openStudioFromProfile);
 
@@ -814,7 +809,7 @@ export function mountProfile(container, options = {}) {
     const nextProfile = {
       ...(savedProfile || {}),
       name: finalName,
-      handle: user?.handle || displayHandle,
+      handle: user?.handle || rawHandle,
       bio: newBio,
       avatar: finalAvatar
     };
