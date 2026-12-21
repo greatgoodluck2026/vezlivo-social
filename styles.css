@@ -2518,26 +2518,28 @@ select:focus {
   gap: 6px;
 }
 
-/* Centred Monochrome Profile (New Direction) */
+/* Centred Monochrome Profile (Satin Wave Backdrop + Flat Borderless UI) */
 .vz-profile-v2,
 .vz-profile-mono {
+  position: relative;
   min-height: 100%;
   padding-bottom: calc(96px + env(safe-area-inset-bottom));
   color: #ffffff;
   background:
-    radial-gradient(circle at 50% 10%, rgba(255, 255, 255, 0.14), transparent 46%),
-    linear-gradient(180deg, #111113 0%, #050506 55%, #000000 100%);
+    radial-gradient(120% 55% at 50% 0%, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.05) 45%, rgba(0, 0, 0, 0.96) 78%),
+    linear-gradient(180deg, #16161a 0%, #070709 48%, #000000 100%);
+  overflow-x: hidden;
 }
 
 .vz-profile-banner,
 .vz-profile-banner--centered {
   position: relative;
-  height: 152px;
+  height: 176px;
   background-size: cover;
   background-position: center;
-  background-image:
-    radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.18), transparent 58%),
-    linear-gradient(180deg, #18181b 0%, #09090b 100%);
+  background:
+    radial-gradient(95% 80% at 50% 15%, rgba(255, 255, 255, 0.24), transparent 72%),
+    linear-gradient(180deg, #1b1b20 0%, #09090b 100%);
   overflow: hidden;
 }
 
@@ -2545,10 +2547,13 @@ select:focus {
 .vz-profile-banner-overlay--mono {
   position: absolute;
   inset: 0;
-  background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 220' fill='none'%3E%3Cpath d='M-20 135 C120 42, 240 205, 400 92 C490 28, 560 72, 620 42' stroke='%23ffffff' stroke-opacity='0.36' stroke-width='2.6'/%3E%3Cpath d='M-30 175 C140 92, 260 220, 430 124 C510 80, 565 106, 620 84' stroke='%23e4e4e7' stroke-opacity='0.22' stroke-width='20' stroke-linecap='round'/%3E%3C/svg%3E")
-      center / cover no-repeat,
-    linear-gradient(180deg, rgba(0, 0, 0, 0.15) 0%, rgba(0, 0, 0, 0.92) 100%);
+  opacity: 0.72;
+  background-repeat: no-repeat;
+  background-position: center top;
+  background-size: cover;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 420' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g1' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff' stop-opacity='0.34'/%3E%3Cstop offset='50%25' stop-color='%23d4d4d8' stop-opacity='0.14'/%3E%3Cstop offset='100%25' stop-color='%23000000' stop-opacity='0'/%3E%3C/linearGradient%3E%3ClinearGradient id='g2' x1='100%25' y1='0%25' x2='0%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23e4e4e7' stop-opacity='0.24'/%3E%3Cstop offset='100%25' stop-color='%23000000' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M-60 95 C140 220, 310 15, 520 140 C660 220, 750 110, 860 65 L860 420 L-60 420 Z' fill='url(%23g1)'/%3E%3Cpath d='M-80 210 C120 70, 330 290, 560 165 C690 95, 770 190, 880 150 L880 420 L-80 420 Z' fill='url(%23g2)'/%3E%3Cpath d='M-40 120 C160 230, 340 35, 540 150 C670 225, 760 125, 840 90' fill='none' stroke='%23ffffff' stroke-opacity='0.28' stroke-width='3'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.94) 100%);
 }
 
 .vz-profile-topbar {
@@ -2731,16 +2736,15 @@ select:focus {
   align-items: center;
   margin-top: 12px;
   padding: 10px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.14);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  border: none;
+  background: transparent;
+  box-shadow: none;
   text-align: center;
 }
 
 .vz-profile-stat-divider,
 .vz-profile-stats--mono .vz-profile-stat-divider {
-  width: 1px;
-  height: 24px;
-  background: rgba(255, 255, 255, 0.18);
+  display: none;
 }
 
 .vz-profile-tabs-v2 {
@@ -2748,6 +2752,8 @@ select:focus {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   margin: 10px 12px;
+  background: transparent;
+  border: none;
 }
 
 .vz-profile-tab-v2,
@@ -2758,8 +2764,9 @@ select:focus {
   gap: 5px;
   padding: 8px 6px;
   border-radius: 999px;
-  background: #111113;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: transparent;
+  border: none;
+  box-shadow: none;
   color: #d4d4d8;
   font-size: 11px;
   font-weight: 700;
@@ -2771,9 +2778,8 @@ select:focus {
 
 .vz-profile-tab-v2.active,
 .vz-profile-tab-v2--mono.active {
-  background: #ffffff;
-  border-color: #ffffff;
-  color: #09090b;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
 }
 
 .vz-profile-empty-card,
@@ -2781,10 +2787,9 @@ select:focus {
   margin: 0 12px;
   padding: 18px 16px 22px;
   border-radius: 20px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background:
-    radial-gradient(circle at 50% 18%, rgba(255, 255, 255, 0.1), transparent 62%),
-    #0a0a0c;
+  border: none;
+  background: transparent;
+  box-shadow: none;
   text-align: center;
 }
 
@@ -2960,8 +2965,8 @@ select:focus {
 body.vz-purple-theme [data-vz-profile-root="1"],
 body.vz-purple-theme [data-vz-profile-root="1"].vz-profile-mono {
   background:
-    radial-gradient(circle at 50% 10%, rgba(255, 255, 255, 0.14), transparent 46%),
-    linear-gradient(180deg, #111113 0%, #050506 55%, #000000 100%) !important;
+    radial-gradient(120% 55% at 50% 0%, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.05) 45%, rgba(0, 0, 0, 0.96) 78%),
+    linear-gradient(180deg, #16161a 0%, #070709 48%, #000000 100%) !important;
   color: #ffffff !important;
   padding-bottom: calc(96px + env(safe-area-inset-bottom));
 }
@@ -2988,55 +2993,3 @@ body.vz-purple-theme [data-vz-profile-root="1"] #vz-edit-profile-modal textarea 
   color: #ffffff !important;
   border-color: rgba(255, 255, 255, 0.22) !important;
 }
-
-/* Flatten profile banner, stats, tabs, and empty card */
-.vz-profile-banner,
-.vz-profile-banner--centered {
-  background-image:
-    radial-gradient(ellipse 90% 65% at 50% 25%, rgba(255, 255, 255, 0.12), transparent 70%),
-    linear-gradient(180deg, #141417 0%, #09090b 100%) !important;
-}
-
-.vz-profile-banner-overlay,
-.vz-profile-banner-overlay--mono {
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.12) 0%, rgba(0, 0, 0, 0.96) 100%) !important;
-}
-
-.vz-profile-stats,
-.vz-profile-stats--mono {
-  border-top: none !important;
-  border-bottom: none !important;
-  background: transparent !important;
-}
-
-.vz-profile-stat-divider,
-.vz-profile-stats--mono .vz-profile-stat-divider {
-  display: none !important;
-}
-
-.vz-profile-tabs-v2 {
-  background: transparent !important;
-  border: none !important;
-}
-
-.vz-profile-tab-v2,
-.vz-profile-tab-v2--mono {
-  border: none !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
-.vz-profile-tab-v2.active,
-.vz-profile-tab-v2--mono.active {
-  background: rgba(255, 255, 255, 0.16) !important;
-  color: #ffffff !important;
-}
-
-.vz-profile-empty-card,
-.vz-profile-empty-card--mono {
-  border: none !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
-
