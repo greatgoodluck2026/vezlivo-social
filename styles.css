@@ -3142,3 +3142,40 @@ body.vz-purple-theme [data-vz-profile-root="1"].vz-profile-mono {
   margin-top: 8px;
   gap: 8px;
 }
+
+/* Silk-wave backdrop: let the waves show through the whole profile */
+.vz-profile-v2,
+.vz-profile-mono,
+body.vz-purple-theme [data-vz-profile-root="1"],
+body.vz-purple-theme [data-vz-profile-root="1"].vz-profile-mono {
+  position: relative;
+  background-color: #050507 !important;
+  background-image:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.12) 0%, rgba(0, 0, 0, 0.55) 68%, #000000 100%),
+    url("./assets/profile-silk.webp"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 1600' preserveAspectRatio='xMidYMin slice'%3E%3Cdefs%3E%3CradialGradient id='glow' cx='50%25' cy='18%25' r='65%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff' stop-opacity='0.34'/%3E%3Cstop offset='55%25' stop-color='%2371717a' stop-opacity='0.14'/%3E%3Cstop offset='100%25' stop-color='%23000000' stop-opacity='0'/%3E%3C/radialGradient%3E%3ClinearGradient id='silkA' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff' stop-opacity='0.30'/%3E%3Cstop offset='50%25' stop-color='%23a1a1aa' stop-opacity='0.10'/%3E%3Cstop offset='100%25' stop-color='%23000000' stop-opacity='0'/%3E%3C/linearGradient%3E%3ClinearGradient id='silkB' x1='100%25' y1='10%25' x2='0%25' y2='90%25'%3E%3Cstop offset='0%25' stop-color='%23e4e4e7' stop-opacity='0.24'/%3E%3Cstop offset='100%25' stop-color='%23000000' stop-opacity='0'/%3E%3C/linearGradient%3E%3Cfilter id='blur' x='-20%25' y='-20%25' width='140%25' height='140%25'%3E%3CfeGaussianBlur stdDeviation='26'/%3E%3C/filter%3E%3C/defs%3E%3Crect width='900' height='1600' fill='%23050507'/%3E%3Crect width='900' height='1600' fill='url(%23glow)'/%3E%3Cg filter='url(%23blur)'%3E%3Cpath d='M-120 260 C160 520, 380 80, 620 340 C760 490, 860 320, 1020 210 L1020 1600 L-120 1600 Z' fill='url(%23silkA)'/%3E%3Cpath d='M-140 540 C120 280, 390 760, 660 470 C790 330, 880 510, 1040 430 L1040 1600 L-140 1600 Z' fill='url(%23silkB)'/%3E%3Cpath d='M-100 1020 C190 840, 420 1240, 680 990 C800 875, 890 980, 1020 930 L1020 1600 L-100 1600 Z' fill='url(%23silkA)'/%3E%3C/g%3E%3C/svg%3E") !important;
+  background-size: 100% 100%, cover, cover !important;
+  background-position: center, center top, center top !important;
+  background-repeat: no-repeat !important;
+  overflow-x: hidden;
+}
+
+.vz-profile-banner,
+.vz-profile-banner--centered,
+.vz-profile-banner-overlay,
+.vz-profile-banner-overlay--mono {
+  background: transparent !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+
+/* Keep cards translucent so the cloth folds stay visible through them */
+.vz-profile-stats,
+.vz-profile-stats--mono,
+.vz-profile-empty-card,
+.vz-profile-empty-card--mono {
+  background: rgba(12, 12, 16, 0.34) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  backdrop-filter: blur(8px);
+}
+
