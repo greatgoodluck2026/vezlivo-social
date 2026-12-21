@@ -1,4 +1,3 @@
-import { getCurrentUser } from "./auth.js";
 import { isItemLikedByUser } from "./likes.js";
 
 let sessionInboxMessages = [];
@@ -241,8 +240,7 @@ export function mergeInboxMessages(localList, remoteList) {
   });
 }
 
-function collectLikesAndComments(posts = [], clips = []) {
-  const currentUser = getCurrentUser();
+function collectLikesAndComments(posts = [], clips = [], currentUser = null) {
   const items = [];
 
   for (const clip of Array.isArray(clips) ? clips : []) {
@@ -342,11 +340,11 @@ function isUserTypingInContainer(container) {
   return active.tagName === "INPUT" || active.tagName === "TEXTAREA";
 }
 
-export function renderActivityList(container, { preserveDraft = false, posts = [], clips = [] } = {}) {
+export function renderActivityList(container, { preserveDraft = false, posts = [], clips = [], currentUser = null } = {}) {
   if (!container) return;
 
   const messages = getInboxMessages();
-  const activityItems = collectLikesAndComments(posts, clips);
+  const activityItems = collectLikesAndComments(posts, clips, currentUser);
 
   if (preserveDraft && isUserTypingInContainer(container)) {
     const threadsEl = container.querySelector("#vz-inbox-threads");
@@ -434,7 +432,6 @@ export function renderActivityList(container, { preserveDraft = false, posts = [
     const text = String(textInput?.value || "").trim();
     if (!text) return;
 
-    const currentUser = getCurrentUser();
     const newMsg = {
       id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       sender: toCleanNickname(currentUser?.name || currentUser?.handle || "You"),
@@ -448,7 +445,7 @@ export function renderActivityList(container, { preserveDraft = false, posts = [
     const nextList = [newMsg, ...getInboxMessages()];
     saveInboxMessages(nextList);
     if (textInput) textInput.value = "";
-    renderActivityList(container, { posts, clips });
+    renderActivityList(container, { posts, clips, currentUser });
   };
 
   sendBtn?.addEventListener("click", handleSendMessage);
@@ -462,7 +459,11 @@ export function renderActivityList(container, { preserveDraft = false, posts = [
 
 export async function mountActivity(container, onSyncFeed, ctx = {}) {
   if (!container) return;
-  renderActivityList(container, { posts: ctx.posts || [], clips: ctx.clips || [] });
+  renderActivityList(container, {
+    posts: ctx.posts || [],
+    clips: ctx.clips || [],
+    currentUser: ctx.currentUser || null
+  });
 
   const onHydrated = (event) => {
     if (!container.isConnected) return;
@@ -473,7 +474,8 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     renderActivityList(container, {
       preserveDraft: true,
       posts: detail.posts || ctx.posts || [],
-      clips: detail.clips || ctx.clips || []
+      clips: detail.clips || ctx.clips || [],
+      currentUser: detail.user || ctx.currentUser || null
     });
   };
   window.addEventListener("vezlivo:account-hydrated", onHydrated);
@@ -484,7 +486,8 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
       renderActivityList(container, {
         preserveDraft: true,
         posts: ctx.posts || [],
-        clips: ctx.clips || []
+        clips: ctx.clips || [],
+        currentUser: ctx.currentUser || null
       });
     }
   }
