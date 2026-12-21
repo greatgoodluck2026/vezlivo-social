@@ -621,20 +621,20 @@ export function mountProfile(container, options = {}) {
     </div>
   `;
 
+  let cleanedUp = false;
   const onHydrated = (event) => {
-    if (!isProfileStillActive()) {
-      window.removeEventListener("vezlivo:account-hydrated", onHydrated);
-      return;
-    }
+    cleanupProfileListeners();
+    if (!isProfileStillActive()) return;
     const detail = event?.detail || {};
     setProfileSessionState(detail);
-    window.removeEventListener("vezlivo:account-hydrated", onHydrated);
     stopBackgroundMediaForProfile();
     mountProfile(container, { ...options, ...detail, activeTab });
   };
   window.addEventListener("vezlivo:account-hydrated", onHydrated, { once: true });
 
   const cleanupProfileListeners = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
     window.removeEventListener("vezlivo:account-hydrated", onHydrated);
   };
 
@@ -722,11 +722,21 @@ export function mountProfile(container, options = {}) {
   const cancelEditBtn = container.querySelector("#cancel-edit-profile-btn");
   const avatarFileInput = container.querySelector("#profile-avatar-file");
   const avatarPreviewEl = container.querySelector("#edit-avatar-preview");
+  const nameInputEl = /** @type {HTMLInputElement | null} */ (container.querySelector("#profile-name-input"));
+  const bioInputEl = /** @type {HTMLTextAreaElement | null} */ (container.querySelector("#profile-bio-input"));
   let pendingAvatarSrc = avatarSrc;
 
   const openEditModal = () => {
     if (!isProfileStillActive() || !editModal) return;
-    pendingAvatarSrc = resolveAvatarUrl(user?.avatar || savedProfile?.avatar || "");
+    const latestUser = sessionState.user || user;
+    const latestProfile = sessionState.profile || savedProfile;
+    pendingAvatarSrc = resolveAvatarUrl(latestUser?.avatar || latestProfile?.avatar || "");
+    if (nameInputEl) {
+      nameInputEl.value = latestUser ? (latestUser.name || displayName) : "";
+    }
+    if (bioInputEl) {
+      bioInputEl.value = latestUser ? (latestUser.bio ?? displayBio) : "";
+    }
     editModal.setAttribute("data-open", "true");
   };
 
@@ -791,12 +801,8 @@ export function mountProfile(container, options = {}) {
   container.querySelector("#save-profile-btn")?.addEventListener("click", () => {
     if (!isProfileStillActive()) return;
 
-    const newName = /** @type {HTMLInputElement | null} */ (
-      container.querySelector("#profile-name-input")
-    )?.value.trim() || "";
-    const newBio = /** @type {HTMLTextAreaElement | null} */ (
-      container.querySelector("#profile-bio-input")
-    )?.value.trim() || "";
+    const newName = nameInputEl?.value.trim() || "";
+    const newBio = bioInputEl?.value.trim() || "";
     const finalName = newName || displayName;
     const finalAvatar = pendingAvatarSrc || resolveAvatarUrl(user?.avatar || savedProfile?.avatar || "");
 
