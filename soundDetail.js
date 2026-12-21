@@ -1,26 +1,46 @@
-import { getCurrentUser, getInitials, requireUserAccess } from "./auth.js";
 import { openCreateModal } from "./create.js";
-import { getGatewayUrl, safeReadJson, safeWriteJson } from "./platform.js";
-
-const SAVED_SOUNDS_KEY = "vezlivo_saved_sounds";
-const PROFILE_KEY = "vezlivo_profile";
-const VIDEOS_KEY = "vezlivo_short_videos";
-const POSTS_KEY = "vezlivo_home_posts";
 
 let previewPlayer = null;
 let isPreviewPlaying = false;
 
-function resolveGatewayUrl() {
-  return getGatewayUrl(3000);
+let sessionState = {
+  user: null,
+  profile: null,
+  savedSounds: [],
+  videos: [],
+  posts: []
+};
+
+export function setSoundDetailSessionState(next = {}) {
+  sessionState = {
+    user: next.user !== undefined ? next.user : sessionState.user,
+    profile: next.profile !== undefined ? next.profile : sessionState.profile,
+    savedSounds: Array.isArray(next.savedSounds)
+      ? [...next.savedSounds]
+      : sessionState.savedSounds,
+    videos: Array.isArray(next.videos) ? [...next.videos] : sessionState.videos,
+    posts: Array.isArray(next.posts) ? [...next.posts] : sessionState.posts
+  };
+}
+
+function getInitials(name) {
+  const parts = String(name || "Creator").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "C";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 function readSavedSounds() {
-  const raw = safeReadJson(SAVED_SOUNDS_KEY, []);
-  return Array.isArray(raw) ? raw : [];
+  return Array.isArray(sessionState.savedSounds) ? [...sessionState.savedSounds] : [];
 }
 
 function writeSavedSounds(list) {
-  safeWriteJson(SAVED_SOUNDS_KEY, list);
+  sessionState.savedSounds = Array.isArray(list) ? [...list] : [];
+  window.dispatchEvent(
+    new CustomEvent("vezlivo:saved-sounds-changed", {
+      detail: { savedSounds: sessionState.savedSounds }
+    })
+  );
 }
 
 function normalizeHandle(h) {
@@ -36,9 +56,6 @@ function normalizeEmail(e) {
 function resolveMediaUrl(src) {
   const raw = String(src || "").trim();
   if (!raw || raw.startsWith("blob:")) return "";
-  if (raw.startsWith("/uploads/")) {
-    return `${resolveGatewayUrl()}${raw}`;
-  }
   return raw;
 }
 
@@ -63,9 +80,7 @@ function resolveSoundCreatorInfo(clip, originalSourceClip) {
   ) || "@member";
   let resolvedEmail = targetEmail;
 
-  const currentUser = getCurrentUser();
-  const savedProfile = safeReadJson(PROFILE_KEY, null);
-  const liveSources = [savedProfile, currentUser];
+  const liveSources = [sessionState.profile, sessionState.user];
 
   for (const srcObj of liveSources) {
     if (!srcObj || typeof srcObj !== "object") continue;
@@ -115,9 +130,7 @@ function resolveSoundOwnerAvatarSrc(clip, originalSourceClip, allClips = []) {
     .trim()
     .toLowerCase();
 
-  const currentUser = getCurrentUser();
-  const savedProfile = safeReadJson(PROFILE_KEY, null);
-  const liveSources = [savedProfile, currentUser];
+  const liveSources = [sessionState.profile, sessionState.user];
 
   for (const srcObj of liveSources) {
     if (!srcObj || typeof srcObj !== "object") continue;
@@ -136,8 +149,8 @@ function resolveSoundOwnerAvatarSrc(clip, originalSourceClip, allClips = []) {
 
   const pool = [
     ...(Array.isArray(allClips) ? allClips : []),
-    ...(Array.isArray(safeReadJson(VIDEOS_KEY, [])) ? safeReadJson(VIDEOS_KEY, []) : []),
-    ...(Array.isArray(safeReadJson(POSTS_KEY, [])) ? safeReadJson(POSTS_KEY, []) : [])
+    ...sessionState.videos,
+    ...sessionState.posts
   ];
 
   for (const item of pool) {
@@ -391,11 +404,13 @@ export function openSoundDetailSheet({ clip, allClips = [], onCreated, onSelectC
   if (backdrop._onProfileUpdated) {
     window.removeEventListener("vezlivo:profile-updated", backdrop._onProfileUpdated);
   }
-  backdrop._onProfileUpdated = () => {
+  backdrop._onProfileUpdated = (event) => {
     if (!backdrop.isConnected || backdrop.classList.contains("hidden")) {
       window.removeEventListener("vezlivo:profile-updated", backdrop._onProfileUpdated);
       return;
     }
+    const detail = event?.detail || {};
+    setSoundDetailSessionState({ user: detail.user, profile: detail.profile });
     renderCreatorAndCover();
   };
   window.addEventListener("vezlivo:profile-updated", backdrop._onProfileUpdated);
@@ -403,11 +418,13 @@ export function openSoundDetailSheet({ clip, allClips = [], onCreated, onSelectC
   if (backdrop._onAccountHydrated) {
     window.removeEventListener("vezlivo:account-hydrated", backdrop._onAccountHydrated);
   }
-  backdrop._onAccountHydrated = () => {
+  backdrop._onAccountHydrated = (event) => {
     if (!backdrop.isConnected || backdrop.classList.contains("hidden")) {
       window.removeEventListener("vezlivo:account-hydrated", backdrop._onAccountHydrated);
       return;
     }
+    const detail = event?.detail || {};
+    setSoundDetailSessionState(detail);
     savedSounds = readSavedSounds();
     renderCreatorAndCover();
   };
@@ -535,16 +552,23 @@ export function openSoundDetailSheet({ clip, allClips = [], onCreated, onSelectC
     };
   };
 
-  const launchCreateWithSound = async (mode = "Reel") => {
+  const launchCreateWithSound = (mode = "Reel") => {
     stopSoundPreview(backdrop);
     const payload = buildSoundPayload();
     window.dispatchEvent(
       new CustomEvent("vezlivo:usesound", { detail: { ...payload, mode } })
     );
-    const user = await requireUserAccess();
-    if (!user) return;
+    if (!sessionState.user) {
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:request-auth", {
+          detail: { reason: "use-sound", sound: { ...payload, mode } }
+        })
+      );
+      return;
+    }
     closeSheet();
     openCreateModal({
+      currentUser: sessionState.user,
       initialSound: { ...payload, mode },
       onCreated
     });
