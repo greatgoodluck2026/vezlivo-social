@@ -1,9 +1,4 @@
-import { requireUserAccess } from "./auth.js";
-import { getGatewayUrl, isNativeApp } from "./platform.js";
-
-function resolveGatewayUrl() {
-  return getGatewayUrl(3000);
-}
+import { isNativeApp } from "./platform.js";
 
 export function formatCommentCount(num) {
   const n = Number(num || 0);
@@ -97,29 +92,7 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
   `;
 }
 
-async function syncCommentToGateway(kind, itemId, commentObj) {
-  const gatewayUrl = resolveGatewayUrl();
-  const endpoint = kind === "video" ? `${gatewayUrl}/video` : `${gatewayUrl}/database`;
-  const payload =
-    kind === "video"
-      ? { action: "add_comment", clipId: itemId, id: itemId, comment: commentObj }
-      : { action: "add_comment", postId: itemId, id: itemId, comment: commentObj };
-
-  try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    if (!res.ok) return null;
-    const data = await res.json().catch(() => null);
-    return data?.comment && typeof data.comment === "object" ? data.comment : null;
-  } catch {
-    return null;
-  }
-}
-
-export function bindComments(rootEl, mutateItem, onAfterComment) {
+export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
   if (!rootEl) return;
 
   function openPanel(kind, id) {
@@ -140,11 +113,8 @@ export function bindComments(rootEl, mutateItem, onAfterComment) {
   }
 
   rootEl.querySelectorAll(".comment-toggle-btn").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
+    btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const activeUser = await requireUserAccess();
-      if (!activeUser) return;
-
       const id = btn.getAttribute("data-id");
       const kind = btn.getAttribute("data-kind");
       const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
@@ -176,9 +146,8 @@ export function bindComments(rootEl, mutateItem, onAfterComment) {
     });
   });
 
-  async function submitComment(btn) {
-    const activeUser = await requireUserAccess();
-    if (!activeUser) return;
+  function submitComment(btn) {
+    const activeUser = options?.currentUser || { name: "Member", email: "", handle: "" };
 
     const rawId = btn.getAttribute("data-id");
     const id = Number.isFinite(Number(rawId)) && String(rawId).trim() !== "" ? Number(rawId) : rawId;
@@ -220,38 +189,24 @@ export function bindComments(rootEl, mutateItem, onAfterComment) {
       })
     );
 
-    const savedRemoteComment = await syncCommentToGateway(kind, id, newComment);
-    if (savedRemoteComment) {
-      mutateItem(kind, id, (item) => {
-        const list = Array.isArray(item.commentsList) ? item.commentsList : [];
-        const updatedList = list.map((c) =>
-          c?.id === commentId ? { ...c, ...savedRemoteComment } : c
-        );
-        return { ...item, commentsList: updatedList };
-      });
-      if (typeof onAfterComment === "function") {
-        onAfterComment(kind, id);
-      }
-    }
-
     openPanel(kind, id);
   }
 
   rootEl.querySelectorAll(".comment-send-btn").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
+    btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      await submitComment(btn);
+      submitComment(btn);
     });
   });
 
   rootEl.querySelectorAll(".comment-input").forEach((inputEl) => {
     inputEl.addEventListener("click", (e) => e.stopPropagation());
-    inputEl.addEventListener("keydown", async (e) => {
+    inputEl.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
         const sendBtn = inputEl.closest(".vz-comments-sheet")?.querySelector(".comment-send-btn");
-        if (sendBtn) await submitComment(sendBtn);
+        if (sendBtn) submitComment(sendBtn);
       }
     });
   });
