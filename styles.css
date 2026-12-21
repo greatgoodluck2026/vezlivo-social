@@ -3095,3 +3095,50 @@ body.vz-purple-theme [data-vz-profile-root="1"].vz-profile-mono {
   overflow: hidden;
 }
 
+/* Push profile avatar up slightly & tighten bio/dropdown spacing */
+.vz-profile-banner,
+.vz-profile-banner--centered {
+  height: 144px;
+}
+
+.vz-profile-avatar-wrap,
+.vz-profile-avatar-wrap--centered {
+  margin-top: -66px;
+  width: 104px;
+  height: 104px;
+}
+
+.vz-profile-avatar,
+.vz-profile-avatar--mono {
+  width: 104px;
+  height: 104px;
+  font-size: 30px;
+}
+
+.vz-profile-identity,
+.vz-profile-identity--centered {
+  margin-top: 8px;
+}
+
+.vz-profile-identity .profile-bio,
+.vz-profile-identity--centered .profile-bio {
+  margin: 5px auto 0;
+  line-height: 1.32;
+}
+
+.vz-profile-hero-actions,
+.vz-profile-hero-actions--centered {
+  margin-top: 8px;
+}
+
+.vz-profile-stats,
+.vz-profile-stats--mono {
+  margin-top: 10px;
+  padding: 10px 6px;
+}
+
+.vz-profile-v2 .edit-drawer,
+.vz-profile-mono .edit-drawer {
+  margin-top: 8px;
+  gap: 8px;
+}
