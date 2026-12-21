@@ -2993,3 +2993,105 @@ body.vz-purple-theme [data-vz-profile-root="1"] #vz-edit-profile-modal textarea 
   color: #ffffff !important;
   border-color: rgba(255, 255, 255, 0.22) !important;
 }
+
+/* Target Profile Look: soft monochrome silk waves + contained stats/tabs/empty card */
+.vz-profile-v2,
+.vz-profile-mono,
+body.vz-purple-theme [data-vz-profile-root="1"],
+body.vz-purple-theme [data-vz-profile-root="1"].vz-profile-mono {
+  position: relative;
+  background:
+    radial-gradient(130% 42% at 50% 6%, rgba(255, 255, 255, 0.24), transparent 62%),
+    radial-gradient(95% 36% at 18% 22%, rgba(255, 255, 255, 0.14), transparent 65%),
+    radial-gradient(95% 36% at 85% 26%, rgba(255, 255, 255, 0.12), transparent 65%),
+    linear-gradient(180deg, #141418 0%, #050506 42%, #000000 100%) !important;
+  overflow-x: hidden;
+}
+
+.vz-profile-banner,
+.vz-profile-banner--centered {
+  height: 164px;
+  background: transparent !important;
+  overflow: visible;
+}
+
+/* Soft multi-band silk sheen instead of harsh SVG strokes */
+.vz-profile-banner-overlay,
+.vz-profile-banner-overlay--mono {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(140% 90% at 50% -10%, rgba(255, 255, 255, 0.30) 0%, rgba(255, 255, 255, 0.08) 45%, transparent 72%),
+    repeating-linear-gradient(
+      168deg,
+      rgba(255, 255, 255, 0.09) 0px,
+      rgba(255, 255, 255, 0.02) 26px,
+      rgba(0, 0, 0, 0.35) 54px,
+      rgba(255, 255, 255, 0.07) 82px
+    ),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.05) 0%, rgba(0, 0, 0, 0.92) 100%) !important;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 58%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 58%, transparent 100%);
+}
+
+/* Restore the dark glass card behind Following / Followers / Likes */
+.vz-profile-stats,
+.vz-profile-stats--mono {
+  width: calc(100% - 24px);
+  margin: 14px 12px 0;
+  padding: 12px 6px;
+  border-radius: 18px;
+  background: rgba(16, 16, 20, 0.82) !important;
+  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  backdrop-filter: blur(10px);
+}
+
+.vz-profile-stat-divider,
+.vz-profile-stats--mono .vz-profile-stat-divider {
+  display: block !important;
+  width: 1px;
+  height: 28px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* Restore the pill tabs */
+.vz-profile-tabs-v2 {
+  gap: 8px;
+  margin: 12px 12px;
+  background: transparent !important;
+  border: none !important;
+}
+
+.vz-profile-tab-v2,
+.vz-profile-tab-v2--mono {
+  padding: 9px 8px;
+  border-radius: 999px;
+  background: rgba(22, 22, 26, 0.88) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: #e4e4e7 !important;
+  box-shadow: none !important;
+}
+
+.vz-profile-tab-v2.active,
+.vz-profile-tab-v2--mono.active {
+  background: #ffffff !important;
+  border-color: #ffffff !important;
+  color: #09090b !important;
+}
+
+/* Restore the rounded empty-state card with subtle wave glow */
+.vz-profile-empty-card,
+.vz-profile-empty-card--mono {
+  position: relative;
+  margin: 0 12px;
+  padding: 24px 18px 26px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  background:
+    radial-gradient(120% 75% at 50% 10%, rgba(255, 255, 255, 0.14), transparent 65%),
+    linear-gradient(180deg, rgba(20, 20, 24, 0.86) 0%, rgba(6, 6, 8, 0.96) 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  overflow: hidden;
+}
+
