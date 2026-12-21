@@ -2989,3 +2989,54 @@ body.vz-purple-theme [data-vz-profile-root="1"] #vz-edit-profile-modal textarea 
   border-color: rgba(255, 255, 255, 0.22) !important;
 }
 
+/* Flatten profile banner, stats, tabs, and empty card */
+.vz-profile-banner,
+.vz-profile-banner--centered {
+  background-image:
+    radial-gradient(ellipse 90% 65% at 50% 25%, rgba(255, 255, 255, 0.12), transparent 70%),
+    linear-gradient(180deg, #141417 0%, #09090b 100%) !important;
+}
+
+.vz-profile-banner-overlay,
+.vz-profile-banner-overlay--mono {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.12) 0%, rgba(0, 0, 0, 0.96) 100%) !important;
+}
+
+.vz-profile-stats,
+.vz-profile-stats--mono {
+  border-top: none !important;
+  border-bottom: none !important;
+  background: transparent !important;
+}
+
+.vz-profile-stat-divider,
+.vz-profile-stats--mono .vz-profile-stat-divider {
+  display: none !important;
+}
+
+.vz-profile-tabs-v2 {
+  background: transparent !important;
+  border: none !important;
+}
+
+.vz-profile-tab-v2,
+.vz-profile-tab-v2--mono {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.vz-profile-tab-v2.active,
+.vz-profile-tab-v2--mono.active {
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
+}
+
+.vz-profile-empty-card,
+.vz-profile-empty-card--mono {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+
