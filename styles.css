@@ -2538,3 +2538,66 @@ select:focus {
   flex-direction: column;
   gap: 6px;
 }
+
+body.vz-purple-theme,
+body.vz-purple-theme .app-shell,
+body.vz-purple-theme .app-view {
+  background:
+    radial-gradient(circle at 80% 10%, rgba(168, 85, 247, 0.36), transparent 44%),
+    radial-gradient(circle at 15% 6%, rgba(109, 40, 217, 0.45), transparent 50%),
+    linear-gradient(180deg, #190736 0%, #0d041d 46%, #07020f 100%);
+  color: #f8fafc;
+}
+
+body.vz-purple-theme .app-view:has(.vz-settings-wrap) {
+  background: #ffffff;
+}
+
+body.vz-purple-theme .topbar,
+body.vz-purple-theme .bottom-nav {
+  background: rgba(13, 4, 28, 0.94);
+  border-color: rgba(168, 85, 247, 0.34);
+}
+
+body.vz-purple-theme .nav-btn {
+  color: #c4b5fd;
+}
+
+body.vz-purple-theme .nav-btn.active {
+  color: #ffffff;
+}
+
+body.vz-purple-theme #nav-create-btn .nav-icon {
+  background: linear-gradient(135deg, #7c3aed, #c084fc);
+  box-shadow: 0 3px 16px rgba(168, 85, 247, 0.65);
+  animation: none;
+}
+
+body.vz-purple-theme .composer-card,
+body.vz-purple-theme .post-card,
+body.vz-purple-theme .profile-card,
+body.vz-purple-theme .empty-state,
+body.vz-purple-theme .plus-menu,
+body.vz-purple-theme .auth-modal-card {
+  background: rgba(24, 10, 46, 0.9);
+  border-color: rgba(168, 85, 247, 0.32);
+}
+
+body.vz-purple-theme .primary-btn,
+body.vz-purple-theme .create-type-pill.active,
+body.vz-purple-theme .vz-sound-use-btn {
+  background: linear-gradient(135deg, #6d28d9, #9333ea);
+  border-color: #c084fc;
+}
+
+body.vz-purple-theme .chip:hover,
+body.vz-purple-theme .chip.following {
+  border-color: #a855f7;
+  background: rgba(124, 58, 237, 0.28);
+}
+
+body.vz-purple-theme .home-feed-tab.active::after,
+body.vz-purple-theme .reel-seek-input {
+  accent-color: #c084fc;
+}
+
