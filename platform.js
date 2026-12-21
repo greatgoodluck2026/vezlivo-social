@@ -53,3 +53,31 @@ export async function backendRequest(path, { method = "GET", body, uid, token, t
     timeout.clear();
   }
 }
+
+export async function uploadAvatarFile(file, { uid = "demo-user", token, timeoutMs = 15000 } = {}) {
+  if (!file) throw new Error("No image file selected");
+
+  const baseUrl = getBackendUrl();
+  const contentType = file.type || "image/jpeg";
+  const headers = { "Content-Type": contentType };
+
+  if (uid) headers["X-User-Id"] = uid;
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+
+  const timeout = createTimeoutController(timeoutMs);
+  try {
+    const res = await fetch(`${baseUrl}/profile/avatar?uid=${encodeURIComponent(uid)}`, {
+      method: "PUT",
+      headers,
+      body: file,
+      signal: timeout.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || `Avatar upload failed (${res.status})`);
+    }
+    return data; // { ok: true, key, avatarUrl }
+  } finally {
+    timeout.clear();
+  }
+}
