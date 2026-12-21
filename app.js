@@ -9,11 +9,6 @@ import {
   saveInboxMessages,
   mergeInboxMessages
 } from "./activity.js";
-import {
-  getCurrentUser,
-  isLoggedIn,
-  requireUserAccess
-} from "./auth.js";
 import { openCreateModal } from "./create.js";
 import { isNativeApp } from "./platform.js";
 
@@ -157,19 +152,6 @@ document.addEventListener("DOMContentLoaded", () => {
       stopActiveVideos(viewContainer, { unload: true });
     } else {
       stopActiveVideos(viewContainer, { unload: false });
-    }
-
-    if (page === "profile" && !isLoggedIn(getCurrentUser())) {
-      const user = await requireUserAccess();
-      stopActiveVideos(viewContainer, { unload: true });
-      if (seq !== navigationSeq) {
-        renderPageNow(activePage, navigationSeq);
-        return;
-      }
-      if (!user) {
-        renderPageNow("home", seq);
-        return;
-      }
     }
 
     if (seq !== navigationSeq) {
