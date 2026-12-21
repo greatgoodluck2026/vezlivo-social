@@ -1,10 +1,6 @@
-import { getInitials, requireUserAccess } from "./auth.js";
 import { isItemFavoritedByUser, toggleItemFavorite } from "./favorites.js";
 import { stopAllHomeVideos } from "./home.js";
 import { stopAllReelPlayback } from "./playback.js";
-import { getGatewayUrl, safeReadJson, safeWriteJson } from "./platform.js";
-
-const POSTS_KEY = "vezlivo_home_posts";
 
 const FEATURED_TOPICS = [
   { tag: "#Vezlivo", label: "Sovereign Tech" },
@@ -13,8 +9,10 @@ const FEATURED_TOPICS = [
   { tag: "#Nigeria", label: "Community Pulse" }
 ];
 
-function resolveGatewayUrl() {
-  return getGatewayUrl(3000);
+let sessionDiscoverPosts = [];
+
+export function setDiscoverPosts(posts) {
+  sessionDiscoverPosts = Array.isArray(posts) ? [...posts] : [];
 }
 
 function escapeHtml(val) {
@@ -23,6 +21,13 @@ function escapeHtml(val) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function getInitials(name) {
+  const parts = String(name || "Member").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "M";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 function renderBookmarkIcon(active) {
@@ -46,7 +51,7 @@ function mergePostsById(localList, remoteList) {
   return Array.from(map.values()).sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
 }
 
-export function mountDiscover(container) {
+export function mountDiscover(container, ctx = {}) {
   if (!container) return;
 
   try {
@@ -56,13 +61,8 @@ export function mountDiscover(container) {
     stopAllReelPlayback("video.reel-video-el", { unload: true });
   } catch (_) {}
 
-  const loadStoredPosts = () => {
-    const parsedPosts = safeReadJson(POSTS_KEY, []);
-    return Array.isArray(parsedPosts) ? parsedPosts : [];
-  };
-
-  let savedPosts = loadStoredPosts();
-  let searchSeq = 0;
+  let savedPosts = Array.isArray(ctx?.posts) ? [...ctx.posts] : [...sessionDiscoverPosts];
+  let activeUser = ctx?.currentUser || null;
 
   container.innerHTML = `
     <section class="composer-card">
@@ -116,7 +116,7 @@ export function mountDiscover(container) {
 
     resultsEl.innerHTML = items
       .map((post) => {
-        const isFav = isItemFavoritedByUser(post);
+        const isFav = isItemFavoritedByUser(post, activeUser);
         const favCount = Number(post.favorites ?? (isFav ? 1 : 0));
         const bodyText = String(post.text || post.caption || "");
         return `
@@ -154,21 +154,26 @@ export function mountDiscover(container) {
     resultsEl.querySelectorAll(".favorite-btn").forEach((btn) => {
       btn.addEventListener("click", async (e) => {
         e.stopPropagation();
-        const activeUser = await requireUserAccess();
-        if (!activeUser || !container.isConnected) return;
+        if (!container.isConnected) return;
 
         btn.classList.remove("fav-cycling");
         void /** @type {HTMLElement} */ (btn).offsetWidth;
         btn.classList.add("fav-cycling");
 
         const postId = String(btn.getAttribute("data-id") || "");
-        savedPosts = savedPosts.map((item) => {
-          if (String(item.id) !== postId) return item;
-          return toggleItemFavorite(item, activeUser);
-        });
+        const nextPosts = [];
+        for (const item of savedPosts) {
+          if (String(item.id) !== postId) {
+            nextPosts.push(item);
+            continue;
+          }
+          const res = await toggleItemFavorite(item, { user: activeUser, requireAuth: false });
+          activeUser = res.user || activeUser;
+          nextPosts.push(res.item);
+        }
+        savedPosts = nextPosts;
+        sessionDiscoverPosts = [...savedPosts];
 
-        safeWriteJson(POSTS_KEY, savedPosts);
-        window.dispatchEvent(new CustomEvent("vezlivo:favorites-changed"));
         setTimeout(() => {
           if (container.isConnected) {
             runSearch(input?.value || "");
@@ -178,36 +183,22 @@ export function mountDiscover(container) {
     });
   }
 
-  async function runSearch(queryText = "") {
+  function runSearch(queryText = "") {
     const q = queryText.trim().toLowerCase();
-    const mySeq = ++searchSeq;
     renderResults(filterLocalPosts(q), q);
-
-    if (q) {
-      try {
-        const res = await fetch(`${resolveGatewayUrl()}/search?q=${encodeURIComponent(q)}`, {
-          cache: "no-store"
-        });
-        if (!container.isConnected || mySeq !== searchSeq) return;
-        if (res?.ok) {
-          const data = await res.json().catch(() => null);
-          if (!container.isConnected || mySeq !== searchSeq) return;
-          if (Array.isArray(data?.posts) && data.posts.length) {
-            savedPosts = mergePostsById(savedPosts, data.posts);
-            safeWriteJson(POSTS_KEY, savedPosts);
-            renderResults(filterLocalPosts(q), q);
-          }
-        }
-      } catch (_) {}
-    }
   }
 
-  const onAccountHydrated = () => {
+  const onAccountHydrated = (event) => {
     if (!container.isConnected) {
       window.removeEventListener("vezlivo:account-hydrated", onAccountHydrated);
       return;
     }
-    savedPosts = loadStoredPosts();
+    const detail = event?.detail || {};
+    if (detail.user) activeUser = detail.user;
+    if (Array.isArray(detail.posts) && detail.posts.length) {
+      savedPosts = mergePostsById(savedPosts, detail.posts);
+      sessionDiscoverPosts = [...savedPosts];
+    }
     renderResults(filterLocalPosts(input?.value || ""), (input?.value || "").trim().toLowerCase());
   };
   window.addEventListener("vezlivo:account-hydrated", onAccountHydrated);
