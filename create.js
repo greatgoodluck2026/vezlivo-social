@@ -1,67 +1,28 @@
-import { requireUserAccess } from "./auth.js";
-import { getGatewayUrl, getMediaUrl, safeReadJson, safeWriteJson } from "./platform.js";
-
-const POSTS_KEY = "vezlivo_home_posts";
-const VIDEOS_KEY = "vezlivo_short_videos";
-const DRAFTS_KEY = "vezlivo_create_drafts";
 const MAX_INLINE_DATA_URL_BYTES = 8 * 1024 * 1024;
 const MAX_VIDEO_SIZE_BYTES = 500 * 1024 * 1024;
 const MAX_VIDEO_SIZE_MESSAGE = "This video is more than 500 MB. Please choose a video up to 500 MB.";
 const MAX_VIDEO_DURATION_SECONDS = 30 * 60;
 const MAX_VIDEO_DURATION_MESSAGE = "This video is longer than 30 minutes. Please choose a video up to 30 minutes long.";
-const UPLOAD_TIMEOUT_MS = 60000;
 
-function resolveGatewayUrl() {
-  return getGatewayUrl(3000);
+let sessionPosts = [];
+let sessionClips = [];
+let sessionDrafts = [];
+
+export function getSessionPosts() {
+  return [...sessionPosts];
 }
 
-function resolveClipMediaSrc(rawSrc) {
-  const clean = String(rawSrc || "").trim();
-  if (!clean) return "";
-  if (clean.startsWith("blob:") || clean.startsWith("data:")) return clean;
-  return getMediaUrl ? getMediaUrl(clean) : clean;
+export function getSessionClips() {
+  return [...sessionClips];
 }
 
-function uploadVideoWithProgress(url, formData, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", url, true);
-    xhr.timeout = UPLOAD_TIMEOUT_MS;
+export function getSessionDrafts() {
+  return [...sessionDrafts];
+}
 
-    xhr.upload.onprogress = (event) => {
-      if (typeof onProgress === "function") {
-        const pct =
-          event.lengthComputable && event.total > 0
-            ? Math.min(100, Math.round((event.loaded / event.total) * 100))
-            : null;
-        onProgress(pct);
-      }
-    };
-
-    xhr.onload = () => {
-      let data = {};
-      try {
-        data = JSON.parse(xhr.responseText || "{}");
-      } catch (_) {
-        data = {};
-      }
-      resolve({
-        ok: xhr.status >= 200 && xhr.status < 300,
-        status: xhr.status,
-        data
-      });
-    };
-
-    xhr.onerror = () => {
-      reject(new Error("Network error while uploading"));
-    };
-
-    xhr.ontimeout = () => {
-      reject(new Error("Upload timed out"));
-    };
-
-    xhr.send(formData);
-  });
+function saveDraft(draft) {
+  sessionDrafts.unshift(draft);
+  sessionDrafts = sessionDrafts.slice(0, 15);
 }
 
 const STUDIO_EFFECTS = [
@@ -88,29 +49,6 @@ const QUICK_SOUNDS = [
   { soundId: "vz_sound_energy", soundTitle: "Upbeat Drive - Clean Beat", soundAuthor: "Vezlivo Beats" },
   { soundId: "vz_sound_calm", soundTitle: "Soft Rain & Keys - Ambient", soundAuthor: "Vezlivo Ambient" }
 ];
-
-function readArray(key) {
-  const raw = safeReadJson(key, []);
-  return Array.isArray(raw) ? raw : [];
-}
-
-function writePosts(posts) {
-  safeWriteJson(POSTS_KEY, posts);
-}
-
-function writeClips(clips) {
-  if (safeWriteJson(VIDEOS_KEY, clips)) return;
-  const trimmed = clips.map((c, idx) =>
-    idx > 1 && String(c.src || "").startsWith("data:") ? { ...c, src: "" } : c
-  );
-  safeWriteJson(VIDEOS_KEY, trimmed);
-}
-
-function saveDraft(draft) {
-  const existing = readArray(DRAFTS_KEY);
-  existing.unshift(draft);
-  safeWriteJson(DRAFTS_KEY, existing.slice(0, 15));
-}
 
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -187,7 +125,6 @@ function ensureCreateModal() {
   backdrop.style.padding = "0";
   backdrop.innerHTML = `
     <div id="vz-studio-shell" role="dialog" aria-modal="true" aria-label="Create" style="width:100%;max-width:560px;height:100dvh;background:#000000;color:#ffffff;display:flex;flex-direction:column;overflow:hidden;position:relative;">
-      <!-- STUDIO VIEW -->
       <div id="create-stage-studio" style="display:flex;flex-direction:column;height:100%;position:relative;">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;z-index:10;background:linear-gradient(180deg,rgba(0,0,0,0.75),rgba(0,0,0,0));">
           <button type="button" id="close-create-sheet" aria-label="Close" style="width:36px;height:36px;border-radius:999px;border:none;background:rgba(255,255,255,0.12);color:#ffffff;font-size:18px;cursor:pointer;">✕</button>
@@ -215,7 +152,6 @@ function ensureCreateModal() {
           <button type="button" id="create-snap-photo-btn" style="position:absolute;top:10px;right:14px;padding:5px 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:rgba(0,0,0,0.65);color:#ffffff;font-size:11px;font-weight:700;cursor:pointer;">Snap Photo</button>
         </div>
 
-        <!-- Mode Switcher (Camera / Photo / Church / Text) -->
         <div class="create-type-pills" role="tablist" aria-label="Create type" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:8px 14px 4px;margin-bottom:0;background:#0a0a0a;">
           <button type="button" class="create-type-pill active" data-type="Reel">Camera</button>
           <button type="button" class="create-type-pill" data-type="Photo">Photo</button>
@@ -223,7 +159,6 @@ function ensureCreateModal() {
           <button type="button" class="create-type-pill" data-type="Post">Text</button>
         </div>
 
-        <!-- Clean Filter Strip -->
         <div style="display:flex;gap:8px;overflow-x:auto;padding:8px 14px;background:#0a0a0a;border-top:1px solid #1c1c1c;">
           ${STUDIO_EFFECTS.map(
             (fx, i) =>
@@ -233,7 +168,6 @@ function ensureCreateModal() {
 
         <div id="create-video-name" class="post-meta" style="padding:4px 14px;background:#000000;">Ready — record or pick from gallery (max 500 MB, 30 min)</div>
 
-        <!-- Bottom Studio Bar: Gallery | Record | Next -->
         <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px max(14px,env(safe-area-inset-bottom));background:#000000;border-top:1px solid #1c1c1c;gap:12px;">
           <label for="create-gallery-file" style="display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:10px;background:#141414;border:1px solid #262626;color:#ffffff;font-size:13px;font-weight:700;cursor:pointer;">
             <span>Gallery</span>
@@ -246,7 +180,6 @@ function ensureCreateModal() {
         </div>
       </div>
 
-      <!-- POST / TEXT-REEL SCREEN -->
       <div id="create-stage-publish" class="hidden" style="display:flex;flex-direction:column;height:100%;background:#000000;">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid #1f1f1f;">
           <button type="button" id="back-create-studio-btn" style="background:none;border:none;color:#ffffff;font-size:20px;cursor:pointer;">←</button>
@@ -265,7 +198,6 @@ function ensureCreateModal() {
             </div>
           </div>
 
-          <!-- Background Color Picker for Text Video Layout -->
           <div id="text-bg-picker-wrap" style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:#0a0a0a;border:1px solid #262626;">
             <div style="font-size:12px;font-weight:700;color:#d4d4d4;">Background Color</div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -284,7 +216,6 @@ function ensureCreateModal() {
             </div>
           </div>
 
-          <!-- Sound Selector for Text & Video Posts -->
           <div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:#0a0a0a;border:1px solid #262626;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
               <label for="create-sound-select" style="font-size:12px;font-weight:700;color:#d4d4d4;">♪ Sound</label>
@@ -334,12 +265,15 @@ function ensureCreateModal() {
 }
 
 export async function openCreateModal(options = {}) {
-  const activeUser = await requireUserAccess();
-  if (!activeUser) return;
+  const activeUser = options?.currentUser || {
+    name: "Member",
+    handle: "",
+    email: "",
+    avatar: ""
+  };
 
   const { onCreated, initialSound = null } = options;
   const backdrop = ensureCreateModal();
-  const gatewayUrl = resolveGatewayUrl();
 
   const closeBtn = backdrop.querySelector("#close-create-sheet");
   const closePublishBtn = backdrop.querySelector("#close-create-publish-btn");
@@ -613,7 +547,7 @@ export async function openCreateModal(options = {}) {
       }
     } else {
       selectedMediaSrc = tempUrl;
-      videoNameEl.textContent = `${file.name} (will upload to server)`;
+      videoNameEl.textContent = `${file.name} (ready in session)`;
     }
   };
 
@@ -908,22 +842,6 @@ export async function openCreateModal(options = {}) {
 
     if (currentType !== "Post" && selectedMediaKind !== "none" && (selectedMediaFile || selectedMediaSrc)) {
       setSubmitLocked(true, "Posting...");
-      let elapsedSec = 0;
-      let latestPct = null;
-      const renderUploadCounter = () => {
-        if (!publishStatusEl) return;
-        publishStatusEl.style.color = "#93c5fd";
-        publishStatusEl.textContent =
-          latestPct !== null
-            ? `Uploading to Vezlivo... ${latestPct}% (${elapsedSec}s)`
-            : `Uploading to Vezlivo... (${elapsedSec}s)`;
-      };
-      renderUploadCounter();
-      const counterInterval = setInterval(() => {
-        elapsedSec += 1;
-        renderUploadCounter();
-      }, 1000);
-      const stopUploadCounter = () => clearInterval(counterInterval);
 
       const postId = Date.now();
       const startSec = selectedMediaKind === "video" ? Math.max(0, Number(trimStartInput.value || 0)) : 0;
@@ -933,7 +851,7 @@ export async function openCreateModal(options = {}) {
       const resolvedSoundHandle = attachedSound?.soundHandle || activeUser.handle;
       const resolvedSoundOwnerAvatar = attachedSound?.soundOwnerAvatar || activeUser.avatar || "";
 
-      let newClip = {
+      const newClip = {
         id: postId,
         kind: selectedMediaKind === "image" ? "photo" : "video",
         mediaType: selectedMediaKind,
@@ -943,7 +861,7 @@ export async function openCreateModal(options = {}) {
         avatar: activeUser.avatar || "",
         category: currentType === "Photo" ? "Reel" : currentType,
         caption: text,
-        src: selectedMediaSrc,
+        src: String(selectedMediaSrc || "").startsWith("blob:") ? "" : selectedMediaSrc,
         filterCss: activeFilterCss,
         startAt: startSec,
         durationSeconds: resolvedDurationSec ?? undefined,
@@ -966,77 +884,7 @@ export async function openCreateModal(options = {}) {
         time: "Just now"
       };
 
-      let uploadedToServer = false;
-      let serverErrorMessage = "";
-
-      try {
-        if (selectedMediaFile) {
-          const formData = new FormData();
-          formData.append("clip", JSON.stringify({ ...newClip, src: "" }));
-          if (resolvedDurationSec !== null) {
-            formData.append("durationSeconds", String(resolvedDurationSec));
-          }
-          formData.append("ownerEmail", activeUser.email || "");
-          formData.append("video", selectedMediaFile, selectedMediaFile.name);
-          const res = await uploadVideoWithProgress(`${gatewayUrl}/video`, formData, (pct) => {
-            latestPct = pct;
-            renderUploadCounter();
-          });
-          const data = res.data || {};
-          if (res.ok && data?.clip?.src) {
-            newClip = {
-              ...newClip,
-              ...data.clip,
-              src: resolveClipMediaSrc(data.clip.src)
-            };
-            uploadedToServer = true;
-          } else {
-            serverErrorMessage = data?.error || `Upload failed (HTTP ${res.status})`;
-          }
-        } else {
-          const inlineSrc =
-            String(selectedMediaSrc || "").startsWith("data:") ? selectedMediaSrc : "";
-          const res = await fetch(`${gatewayUrl}/video`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              action: "create_clip",
-              clip: { ...newClip, src: inlineSrc }
-            })
-          });
-          const data = await res.json().catch(() => ({}));
-          if (res.ok) {
-            if (data?.clip && typeof data.clip === "object") {
-              newClip = {
-                ...newClip,
-                ...data.clip,
-                src: resolveClipMediaSrc(data.clip.src || newClip.src)
-              };
-            }
-            uploadedToServer = true;
-          } else {
-            serverErrorMessage = data?.error || `Save failed (HTTP ${res.status})`;
-          }
-        }
-      } catch (err) {
-        serverErrorMessage = err?.message || "Upload could not complete.";
-      } finally {
-        stopUploadCounter();
-      }
-
-      if (selectedMediaFile && !uploadedToServer) {
-        setSubmitLocked(false, "Post");
-        setPublishError(serverErrorMessage || "Server upload did not complete.");
-        return;
-      }
-
-      if (String(newClip.src || "").startsWith("blob:")) {
-        newClip = { ...newClip, src: "" };
-      }
-
-      const currentClips = readArray(VIDEOS_KEY);
-      currentClips.unshift(newClip);
-      writeClips(currentClips);
+      sessionClips.unshift(newClip);
       resetAndClose();
 
       if (typeof onCreated === "function") onCreated(newClip.kind, newClip);
@@ -1087,9 +935,7 @@ export async function openCreateModal(options = {}) {
       time: "Just now"
     };
 
-    const currentClips = readArray(VIDEOS_KEY);
-    currentClips.unshift(textReelClip);
-    writeClips(currentClips);
+    sessionClips.unshift(textReelClip);
 
     const newPost = {
       id: postId,
@@ -1117,25 +963,8 @@ export async function openCreateModal(options = {}) {
       favorites: 0
     };
 
-    const currentPosts = readArray(POSTS_KEY);
-    currentPosts.unshift(newPost);
-    writePosts(currentPosts);
+    sessionPosts.unshift(newPost);
     resetAndClose();
-
-    try {
-      await Promise.all([
-        fetch(`${gatewayUrl}/database`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "create_post", post: newPost })
-        }).catch(() => null),
-        fetch(`${gatewayUrl}/video`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "create_clip", clip: textReelClip })
-        }).catch(() => null)
-      ]);
-    } catch (_) {}
 
     if (typeof onCreated === "function") onCreated("video", textReelClip);
   };
