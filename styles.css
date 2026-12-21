@@ -2601,3 +2601,56 @@ body.vz-purple-theme .reel-seek-input {
   accent-color: #c084fc;
 }
 
+/* Override inline white backgrounds in profile.js */
+body.vz-purple-theme [data-vz-profile-root="1"],
+body.vz-purple-theme [data-vz-profile-root="1"] > header,
+body.vz-purple-theme [data-vz-profile-root="1"] > section,
+body.vz-purple-theme [data-vz-profile-root="1"] .vz-profile-tabs,
+body.vz-purple-theme [data-vz-profile-root="1"] .profile-tab-panel {
+  background: transparent !important;
+  color: #f8fafc !important;
+  border-color: rgba(168, 85, 247, 0.28) !important;
+}
+
+body.vz-purple-theme [data-vz-profile-root="1"] {
+  background:
+    radial-gradient(circle at 78% 8%, rgba(168, 85, 247, 0.48), transparent 44%),
+    radial-gradient(circle at 18% 4%, rgba(109, 40, 217, 0.55), transparent 50%),
+    linear-gradient(180deg, #24094c 0%, #100524 45%, #07020f 100%) !important;
+  padding-bottom: 84px;
+}
+
+body.vz-purple-theme [data-vz-profile-root="1"] .profile-name,
+body.vz-purple-theme [data-vz-profile-root="1"] .stat-box strong {
+  color: #ffffff !important;
+}
+
+body.vz-purple-theme [data-vz-profile-root="1"] .profile-handle,
+body.vz-purple-theme [data-vz-profile-root="1"] .stat-box span,
+body.vz-purple-theme [data-vz-profile-root="1"] .post-meta {
+  color: #d8b4fe !important;
+}
+
+body.vz-purple-theme [data-vz-profile-root="1"] .profile-bio,
+body.vz-purple-theme [data-vz-profile-root="1"] .empty-state {
+  color: #f3e8ff !important;
+}
+
+body.vz-purple-theme [data-vz-profile-root="1"] .vz-profile-tab.active {
+  background: linear-gradient(135deg, #7c3aed, #9333ea) !important;
+  color: #ffffff !important;
+  border-radius: 10px;
+}
+
+body.vz-purple-theme [data-vz-profile-root="1"] #vz-edit-profile-modal > div {
+  background: #17082e !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(192, 132, 252, 0.35);
+}
+
+body.vz-purple-theme [data-vz-profile-root="1"] #vz-edit-profile-modal input,
+body.vz-purple-theme [data-vz-profile-root="1"] #vz-edit-profile-modal textarea {
+  background: #261047 !important;
+  color: #ffffff !important;
+  border-color: rgba(192, 132, 252, 0.4) !important;
+}
