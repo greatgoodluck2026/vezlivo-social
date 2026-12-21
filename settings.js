@@ -1,25 +1,7 @@
-import {
-  fetchRemoteProfile,
-  getCurrentUser,
-  getInitials,
-  isLoggedIn,
-  isOwnerUser,
-  logoutUser,
-  openOwnerUsersModal,
-  requireUserAccess
-} from "./auth.js";
-import { getGatewayUrl, isNativeApp, safeReadJson, safeWriteJson } from "./platform.js";
+import { isNativeApp } from "./platform.js";
 
-const GATEWAY_URL = getGatewayUrl(3000);
-const SETTINGS_KEY = "vezlivo_user_settings";
-const RESEND_TIMER_STORAGE_KEY = "vezlivo_otp_resend_timers";
+const OWNER_EMAIL = "greatgoodluckp@gmail.com";
 const INITIAL_RESEND_SECONDS = 59 * 60 + 59; // 59:59
-const SESSION_USER_KEYS = [
-  "vezlivo_current_user",
-  "vezlivo_user",
-  "vezlivo_session_user",
-  "currentUser"
-];
 
 const DEFAULT_SETTINGS = {
   autoplayFeed: true,
@@ -197,6 +179,43 @@ const CONTENT_PROTECTION_SECTIONS = [
   }
 ];
 
+let sessionUser = null;
+let sessionSettings = { ...DEFAULT_SETTINGS };
+const sessionResendTimers = new Map();
+let sessionCounts = { posts: 0, clips: 0, inbox: 0 };
+
+export function setSettingsSessionState({ user, settings, counts } = {}) {
+  if (user !== undefined) sessionUser = user;
+  if (settings && typeof settings === "object") {
+    sessionSettings = {
+      ...DEFAULT_SETTINGS,
+      ...sessionSettings,
+      ...settings,
+      blockedUsers: Array.isArray(settings.blockedUsers)
+        ? [...settings.blockedUsers]
+        : sessionSettings.blockedUsers
+    };
+  }
+  if (counts && typeof counts === "object") {
+    sessionCounts = { ...sessionCounts, ...counts };
+  }
+}
+
+function getInitials(name) {
+  const parts = String(name || "U").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "U";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function isUserLoggedIn(user = sessionUser) {
+  return Boolean(user && (user.name || user.handle || user.email || user.uid));
+}
+
+function isUserOwner(user = sessionUser) {
+  return String(user?.email || "").trim().toLowerCase() === OWNER_EMAIL;
+}
+
 function escapeHtml(val) {
   return String(val ?? "")
     .replace(/&/g, "&amp;")
@@ -208,7 +227,6 @@ function escapeHtml(val) {
 function resolveAvatarUrl(src) {
   const raw = String(src || "").trim();
   if (!raw || raw.startsWith("blob:")) return "";
-  if (raw.startsWith("/uploads/")) return `${GATEWAY_URL}${raw}`;
   return raw;
 }
 
@@ -265,34 +283,22 @@ function getTimerKey(mode, target) {
 function startResendTimer(mode, target) {
   const key = getTimerKey(mode, target);
   if (!key) return;
-  const timers = safeReadJson(RESEND_TIMER_STORAGE_KEY, {});
-  const nextTimers = timers && typeof timers === "object" ? { ...timers } : {};
-  nextTimers[key] = Date.now() + INITIAL_RESEND_SECONDS * 1000;
-  safeWriteJson(RESEND_TIMER_STORAGE_KEY, nextTimers);
+  sessionResendTimers.set(key, Date.now() + INITIAL_RESEND_SECONDS * 1000);
 }
 
 function clearResendTimer(mode, target) {
   const key = getTimerKey(mode, target);
-  if (!key) return;
-  const timers = safeReadJson(RESEND_TIMER_STORAGE_KEY, {});
-  if (!timers || typeof timers !== "object" || !Object.prototype.hasOwnProperty.call(timers, key)) {
-    return;
-  }
-  const nextTimers = { ...timers };
-  delete nextTimers[key];
-  safeWriteJson(RESEND_TIMER_STORAGE_KEY, nextTimers);
+  if (key) sessionResendTimers.delete(key);
 }
 
 function getRemainingResendSeconds(mode, target) {
   const key = getTimerKey(mode, target);
   if (!key) return 0;
-  const timers = safeReadJson(RESEND_TIMER_STORAGE_KEY, {});
-  if (!timers || typeof timers !== "object") return 0;
-  const expiresAt = Number(timers[key] || 0);
+  const expiresAt = Number(sessionResendTimers.get(key) || 0);
   if (!expiresAt) return 0;
   const diffSec = Math.ceil((expiresAt - Date.now()) / 1000);
   if (diffSec <= 0) {
-    clearResendTimer(mode, target);
+    sessionResendTimers.delete(key);
     return 0;
   }
   return Math.min(diffSec, INITIAL_RESEND_SECONDS);
@@ -305,78 +311,24 @@ function formatCountdown(totalSeconds) {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-function persistLocalUserUpdates(updatedFields) {
-  for (const key of SESSION_USER_KEYS) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const merged = { ...parsed, ...updatedFields };
-        if (updatedFields.avatar && !merged.avatar) merged.avatar = updatedFields.avatar;
-        if (merged.avatar && !merged.photoURL) merged.photoURL = merged.avatar;
-        localStorage.setItem(key, JSON.stringify(merged));
-      }
-    } catch (_) {}
-  }
-}
-
-function applyRemoteSettings(remoteSettings) {
-  if (!remoteSettings || typeof remoteSettings !== "object") return null;
-  const current = safeReadJson(SETTINGS_KEY, {});
-  const merged = {
-    ...DEFAULT_SETTINGS,
-    ...(current && typeof current === "object" ? current : {}),
-    ...remoteSettings,
-    blockedUsers: Array.isArray(remoteSettings.blockedUsers)
-      ? remoteSettings.blockedUsers
-      : Array.isArray(current?.blockedUsers)
-      ? current.blockedUsers
-      : []
-  };
-  safeWriteJson(SETTINGS_KEY, merged);
-  return merged;
-}
-
 export function getUserSettings() {
-  const saved = safeReadJson(SETTINGS_KEY, {});
-  const user = getCurrentUser();
   const userSettings =
-    user?.settings && typeof user.settings === "object" ? user.settings : {};
-  const merged = {
-    ...DEFAULT_SETTINGS,
-    ...(saved && typeof saved === "object" ? saved : {}),
-    ...userSettings
-  };
+    sessionUser?.settings && typeof sessionUser.settings === "object"
+      ? sessionUser.settings
+      : {};
+  const merged = { ...DEFAULT_SETTINGS, ...sessionSettings, ...userSettings };
   return {
     ...merged,
     blockedUsers: Array.isArray(merged.blockedUsers) ? merged.blockedUsers : []
   };
 }
 
-async function syncSettingsToGateway(nextSettings) {
-  const user = getCurrentUser();
-  if (!user || (!user.email && !user.phone)) return;
-  try {
-    await fetch(`${GATEWAY_URL}/identity/sync`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        email: user.email || "",
-        phone: user.phone || "",
-        handle: user.handle || "",
-        name: user.name || "",
-        settings: nextSettings
-      })
-    });
-  } catch (_) {}
-}
-
 export function saveUserSettings(next) {
-  const merged = { ...getUserSettings(), ...next };
-  safeWriteJson(SETTINGS_KEY, merged);
-  syncSettingsToGateway(merged);
-  return merged;
+  sessionSettings = { ...getUserSettings(), ...next };
+  window.dispatchEvent(
+    new CustomEvent("vezlivo:settings-changed", { detail: { settings: sessionSettings } })
+  );
+  return sessionSettings;
 }
 
 const SECTIONS = [
@@ -430,6 +382,9 @@ export function mountSettings(container, options = {}) {
   if (!container) return;
 
   const { onAuthChange, onBack } = options;
+  if (options.user !== undefined) sessionUser = options.user;
+  if (options.counts) sessionCounts = { ...sessionCounts, ...options.counts };
+
   let activeTopicId = null;
   let statusMessage = "";
   let remoteAvatarOverride = "";
@@ -715,9 +670,8 @@ export function mountSettings(container, options = {}) {
   };
 
   const renderDetail = (topicId, pref, user, runtimeLabel) => {
-    const posts = safeReadJson("vezlivo_home_posts", []).length;
-    const clips = safeReadJson("vezlivo_short_videos", []).length;
-    const inbox = safeReadJson("vezlivo_inbox_messages", []).length;
+    const totalMedia = Number(sessionCounts.clips || 0) + Number(sessionCounts.posts || 0);
+    const inbox = Number(sessionCounts.inbox || 0);
 
     switch (topicId) {
       case "account_info":
@@ -737,7 +691,7 @@ export function mountSettings(container, options = {}) {
         return toggleRow("dataSaver", "Data saver (lighter preload)", pref);
       case "free_up_space":
         return `
-          <div class="vz-settings-control-row"><span class="vz-settings-row-desc">Cached videos &amp; posts</span><span>${clips + posts}</span></div>
+          <div class="vz-settings-control-row"><span class="vz-settings-row-desc">Cached videos &amp; posts</span><span>${totalMedia}</span></div>
           <div class="vz-settings-control-row"><span class="vz-settings-row-desc">Cached inbox items</span><span>${inbox}</span></div>
           <button type="button" class="primary-btn" id="vz-clear-cache-btn" style="align-self:flex-start;">Clear Cached Feed &amp; Inbox</button>
         `;
@@ -790,12 +744,12 @@ export function mountSettings(container, options = {}) {
         return `
           <div class="vz-settings-control-row"><span class="vz-settings-row-desc">App</span><span>Vezlivo</span></div>
           <div class="vz-settings-control-row"><span class="vz-settings-row-desc">Environment</span><span>${escapeHtml(runtimeLabel)}</span></div>
-          <div class="vz-settings-control-row"><span class="vz-settings-row-desc">Data storage</span><span>Local device + gateway</span></div>
+          <div class="vz-settings-control-row"><span class="vz-settings-row-desc">Data storage</span><span>Session (Workers pending)</span></div>
         `;
     }
   };
 
-  const handleSendContactCode = async (user) => {
+  const handleSendContactCode = (user) => {
     const inputEl = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-contact-input"));
     const rawVal = String(inputEl?.value ?? contactDraftValue ?? "").trim();
     contactDraftValue = rawVal;
@@ -812,29 +766,11 @@ export function mountSettings(container, options = {}) {
         render();
         return;
       }
-      contactBusy = true;
+      contactOtpSent = true;
+      contactOtpCode = "";
+      startResendTimer("email", nextEmail);
+      statusMessage = `Verification code queued for ${nextEmail} (connect Workers OTP endpoint).`;
       render();
-      try {
-        const res = await fetch(`${GATEWAY_URL}/identity/send-code`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: nextEmail, purpose: "update_email" })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.ok === false) {
-          statusMessage = data.error || "Could not send verification code.";
-        } else {
-          contactOtpSent = true;
-          contactOtpCode = "";
-          startResendTimer("email", nextEmail);
-          statusMessage = `Verification code sent to ${nextEmail}. Enter the code below.`;
-        }
-      } catch (err) {
-        statusMessage = err.message || "Network error sending code.";
-      } finally {
-        contactBusy = false;
-        render();
-      }
       return;
     }
 
@@ -845,37 +781,15 @@ export function mountSettings(container, options = {}) {
         render();
         return;
       }
-      contactBusy = true;
+      contactOtpSent = true;
+      contactOtpCode = "";
+      startResendTimer("phone", nextPhone);
+      statusMessage = `Verification code queued for ${nextPhone} (connect Workers OTP endpoint).`;
       render();
-      try {
-        const res = await fetch(`${GATEWAY_URL}/identity/send-code`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            email: user?.email || "",
-            phone: nextPhone,
-            purpose: "add_phone"
-          })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.ok === false) {
-          statusMessage = data.error || "Could not send SMS code.";
-        } else {
-          contactOtpSent = true;
-          contactOtpCode = "";
-          startResendTimer("phone", nextPhone);
-          statusMessage = `Verification code sent to ${nextPhone}. Enter the code below.`;
-        }
-      } catch (err) {
-        statusMessage = err.message || "Network error sending code.";
-      } finally {
-        contactBusy = false;
-        render();
-      }
     }
   };
 
-  const handleSaveContact = async (user) => {
+  const handleSaveContact = (user) => {
     if (!user) return;
     const inputEl = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-contact-input"));
     const otpEl = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-contact-otp-input"));
@@ -899,59 +813,17 @@ export function mountSettings(container, options = {}) {
         render();
         return;
       }
-
-      contactBusy = true;
+      clearResendTimer("email", nextEmail);
+      const mergedUser = {
+        ...user,
+        email: nextEmail,
+        ...(preservedAvatar ? { avatar: preservedAvatar } : {})
+      };
+      sessionUser = mergedUser;
+      resetContactEditor();
+      statusMessage = "Email updated in session (sync with Workers on backend).";
       render();
-      try {
-        const vRes = await fetch(`${GATEWAY_URL}/identity/verify-code`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: nextEmail, code: codeVal })
-        });
-        const vData = await vRes.json().catch(() => ({}));
-        if (!vRes.ok || vData.ok === false || !vData.verified) {
-          statusMessage = vData.error || "Verification code is invalid or expired.";
-          contactBusy = false;
-          render();
-          return;
-        }
-
-        const res = await fetch(`${GATEWAY_URL}/identity/sync`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            uid: user.uid,
-            previousEmail: user.email || "",
-            email: nextEmail,
-            phone: user.phone || "",
-            handle: user.handle || "",
-            name: user.name || "",
-            ...(preservedAvatar ? { avatar: preservedAvatar } : {}),
-            verifiedCode: codeVal
-          })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.ok === false) {
-          statusMessage = data.error || "Could not update email.";
-        } else {
-          clearResendTimer("email", nextEmail);
-          const mergedUser = {
-            ...user,
-            ...(data.user || {}),
-            email: nextEmail,
-            ...(preservedAvatar ? { avatar: data.user?.avatar || preservedAvatar } : {})
-          };
-          persistLocalUserUpdates(mergedUser);
-          resetContactEditor();
-          statusMessage = "Email verified and updated.";
-          if (typeof onAuthChange === "function") onAuthChange(mergedUser);
-        }
-      } catch (err) {
-        statusMessage = err.message || "Error updating email.";
-      } finally {
-        contactBusy = false;
-        render();
-      }
+      if (typeof onAuthChange === "function") onAuthChange(mergedUser);
       return;
     }
 
@@ -962,69 +834,24 @@ export function mountSettings(container, options = {}) {
         render();
         return;
       }
-
-      contactBusy = true;
+      clearResendTimer("phone", nextPhone);
+      const mergedUser = {
+        ...user,
+        phone: nextPhone,
+        ...(preservedAvatar ? { avatar: preservedAvatar } : {})
+      };
+      sessionUser = mergedUser;
+      resetContactEditor();
+      statusMessage = "Phone updated in session (sync with Workers on backend).";
       render();
-      try {
-        const vRes = await fetch(`${GATEWAY_URL}/identity/verify-code`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            email: user.email || "",
-            phone: nextPhone,
-            code: codeVal
-          })
-        });
-        const vData = await vRes.json().catch(() => ({}));
-        if (!vRes.ok || vData.ok === false || !vData.verified) {
-          statusMessage = vData.error || "Verification code is invalid or expired.";
-          contactBusy = false;
-          render();
-          return;
-        }
-
-        const res = await fetch(`${GATEWAY_URL}/identity/sync`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            uid: user.uid,
-            email: user.email || "",
-            phone: nextPhone,
-            handle: user.handle || "",
-            name: user.name || "",
-            ...(preservedAvatar ? { avatar: preservedAvatar } : {}),
-            verifiedCode: codeVal
-          })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.ok === false) {
-          statusMessage = data.error || "Could not save phone number.";
-        } else {
-          clearResendTimer("phone", nextPhone);
-          const mergedUser = {
-            ...user,
-            ...(data.user || {}),
-            phone: nextPhone,
-            ...(preservedAvatar ? { avatar: data.user?.avatar || preservedAvatar } : {})
-          };
-          persistLocalUserUpdates(mergedUser);
-          resetContactEditor();
-          statusMessage = "Phone number verified and added.";
-          if (typeof onAuthChange === "function") onAuthChange(mergedUser);
-        }
-      } catch (err) {
-        statusMessage = err.message || "Error saving phone number.";
-      } finally {
-        contactBusy = false;
-        render();
-      }
+      if (typeof onAuthChange === "function") onAuthChange(mergedUser);
     }
   };
 
   const render = () => {
-    const user = getCurrentUser();
-    const loggedIn = isLoggedIn(user);
-    const isOwner = loggedIn && isOwnerUser(user);
+    const user = sessionUser;
+    const loggedIn = isUserLoggedIn(user);
+    const isOwner = loggedIn && isUserOwner(user);
     const runtimeLabel = isNativeApp() ? "Native Mobile" : "Web Preview";
     const pref = getUserSettings();
 
@@ -1126,14 +953,9 @@ export function mountSettings(container, options = {}) {
       });
 
       container.querySelector("#vz-clear-cache-btn")?.addEventListener("click", () => {
-        try {
-          localStorage.removeItem("vezlivo_home_posts");
-          localStorage.removeItem("vezlivo_short_videos");
-          localStorage.removeItem("vezlivo_inbox_messages");
-          statusMessage = "Cached feed and inbox cleared.";
-        } catch {
-          statusMessage = "Could not clear cache.";
-        }
+        sessionCounts = { posts: 0, clips: 0, inbox: 0 };
+        window.dispatchEvent(new CustomEvent("vezlivo:clear-session-cache"));
+        statusMessage = "Session feed and inbox cache cleared.";
         render();
       });
 
@@ -1145,11 +967,8 @@ export function mountSettings(container, options = {}) {
         document.querySelector("#nav-profile-btn")?.dispatchEvent(new Event("click", { bubbles: true }));
       });
 
-      container.querySelector("#vz-detail-login-btn")?.addEventListener("click", async () => {
-        const activeUser = await requireUserAccess();
-        statusMessage = "";
-        render();
-        if (activeUser && typeof onAuthChange === "function") onAuthChange(activeUser);
+      container.querySelector("#vz-detail-login-btn")?.addEventListener("click", () => {
+        window.dispatchEvent(new CustomEvent("vezlivo:request-auth"));
       });
 
       container.querySelector("#vz-block-add-btn")?.addEventListener("click", () => {
@@ -1289,26 +1108,23 @@ export function mountSettings(container, options = {}) {
 
     const ownerBtn = container.querySelector("#settings-owner-users-btn");
     if (ownerBtn) {
-      ownerBtn.addEventListener("click", async () => {
-        await openOwnerUsersModal();
-        render();
+      ownerBtn.addEventListener("click", () => {
+        window.dispatchEvent(new CustomEvent("vezlivo:open-owner-users"));
       });
     }
 
-    container.querySelector("#settings-switch-btn")?.addEventListener("click", async () => {
-      logoutUser();
+    container.querySelector("#settings-switch-btn")?.addEventListener("click", () => {
+      sessionUser = null;
       remoteAvatarOverride = "";
       if (typeof onAuthChange === "function") onAuthChange(null);
-      const nextUser = await requireUserAccess();
-      statusMessage = nextUser ? `Switched to ${nextUser.name}.` : "Signed out.";
+      window.dispatchEvent(new CustomEvent("vezlivo:request-auth", { detail: { mode: "switch" } }));
       render();
-      if (nextUser && typeof onAuthChange === "function") onAuthChange(nextUser);
     });
 
     const logoutBtn = container.querySelector("#settings-logout-btn");
     if (logoutBtn) {
       logoutBtn.addEventListener("click", () => {
-        logoutUser();
+        sessionUser = null;
         remoteAvatarOverride = "";
         statusMessage = "";
         render();
@@ -1320,13 +1136,8 @@ export function mountSettings(container, options = {}) {
 
     const loginBtn = container.querySelector("#settings-login-btn");
     if (loginBtn) {
-      loginBtn.addEventListener("click", async () => {
-        const activeUser = await requireUserAccess();
-        statusMessage = "";
-        render();
-        if (activeUser && typeof onAuthChange === "function") {
-          onAuthChange(activeUser);
-        }
+      loginBtn.addEventListener("click", () => {
+        window.dispatchEvent(new CustomEvent("vezlivo:request-auth"));
       });
     }
   };
@@ -1335,9 +1146,11 @@ export function mountSettings(container, options = {}) {
 
   const onHydrated = (event) => {
     if (!container.isConnected) return;
-    const hydratedUser = event?.detail?.user;
+    const detail = event?.detail || {};
+    const hydratedUser = detail.user;
+    if (hydratedUser) sessionUser = hydratedUser;
     if (hydratedUser?.settings && typeof hydratedUser.settings === "object") {
-      applyRemoteSettings(hydratedUser.settings);
+      sessionSettings = { ...DEFAULT_SETTINGS, ...sessionSettings, ...hydratedUser.settings };
     }
     const resolved = resolveAvatarUrl(hydratedUser?.avatar || "");
     if (resolved) {
@@ -1346,19 +1159,4 @@ export function mountSettings(container, options = {}) {
     render();
   };
   window.addEventListener("vezlivo:account-hydrated", onHydrated);
-
-  const currentUser = getCurrentUser();
-  if (currentUser && (currentUser.email || currentUser.handle)) {
-    fetchRemoteProfile({ email: currentUser.email, handle: currentUser.handle }).then((remote) => {
-      if (!remote || !container.isConnected) return;
-      if (remote.settings && typeof remote.settings === "object") {
-        applyRemoteSettings(remote.settings);
-      }
-      const resolved = resolveAvatarUrl(remote.avatar || "");
-      if (resolved && resolved !== remoteAvatarOverride) {
-        remoteAvatarOverride = resolved;
-      }
-      render();
-    });
-  }
 }
