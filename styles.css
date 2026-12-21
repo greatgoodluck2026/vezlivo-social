@@ -1264,7 +1264,7 @@ select:focus {
   transform: translateX(-50%);
   width: 100%;
   max-width: 560px;
-  background: rgba(0, 0, 0, 0.92);
+  background: rgba(0, 0, 0, 0.94);
   backdrop-filter: blur(12px);
   border-top: 1px solid #1f1f1f;
   display: flex;
@@ -1302,47 +1302,27 @@ select:focus {
   color: #ffffff;
 }
 
-/* MP Light Spectrum Cycle + Springy Bounce on Create Button */
-@keyframes vzMpLightCycle {
-  0% {
-    background: linear-gradient(135deg, #ec4899, #a855f7);
-    box-shadow: 0 3px 14px rgba(236, 72, 153, 0.5);
-    transform: translateY(0) scale(1);
-  }
-  20% {
-    background: linear-gradient(135deg, #f97316, #eab308);
-    box-shadow: 0 4px 14px rgba(249, 115, 22, 0.45);
-    transform: translateY(-2px) scale(1.05);
-  }
-  40% {
-    background: linear-gradient(135deg, #22c55e, #10b981);
-    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.45);
-    transform: translateY(0) scale(0.98);
-  }
-  60% {
-    background: linear-gradient(135deg, #06b6d4, #38bdf8);
-    box-shadow: 0 5px 16px rgba(56, 189, 248, 0.55);
-    transform: translateY(-2.5px) scale(1.06);
-  }
-  80% {
-    background: linear-gradient(135deg, #2563eb, #3b82f6);
-    box-shadow: 0 4px 15px rgba(37, 99, 235, 0.55);
-    transform: translateY(0) scale(1);
-  }
-  100% {
-    background: linear-gradient(135deg, #ec4899, #a855f7);
-    box-shadow: 0 3px 14px rgba(236, 72, 153, 0.5);
-    transform: translateY(0) scale(1);
-  }
+/* Monochrome Create Button Pill */
+#nav-create-btn .nav-icon,
+.bottom-nav .nav-create-pill {
+  width: 42px;
+  height: 34px;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #09090b;
+  box-shadow: 0 4px 16px rgba(255, 255, 255, 0.22);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: none;
 }
 
-#nav-create-btn .nav-icon {
-  width: 40px;
-  height: 28px;
-  border-radius: 9px;
+.bottom-nav .nav-btn[data-page="profile"].active .nav-profile-svg {
+  fill: currentColor;
+}
+
+.bottom-nav .nav-btn[data-page="profile"].active {
   color: #ffffff;
-  animation: vzMpLightCycle 6s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
-  will-change: transform, box-shadow;
 }
 
 /* Full-Bleed Home Vertical Video Stage */
@@ -1517,7 +1497,6 @@ select:focus {
   letter-spacing: 0.4px;
 }
 
-/* Clean Floating Center Transport Controls (Reels Style) */
 .reel-center-transport {
   position: absolute;
   left: 50%;
@@ -2539,95 +2518,37 @@ select:focus {
   gap: 6px;
 }
 
-body.vz-purple-theme,
-body.vz-purple-theme .app-shell,
-body.vz-purple-theme .app-view {
-  background:
-    radial-gradient(circle at 80% 10%, rgba(168, 85, 247, 0.36), transparent 44%),
-    radial-gradient(circle at 15% 6%, rgba(109, 40, 217, 0.45), transparent 50%),
-    linear-gradient(180deg, #190736 0%, #0d041d 46%, #07020f 100%);
-  color: #f8fafc;
-}
-
-body.vz-purple-theme .app-view:has(.vz-settings-wrap) {
-  background: #ffffff;
-}
-
-body.vz-purple-theme .topbar,
-body.vz-purple-theme .bottom-nav {
-  background: rgba(13, 4, 28, 0.94);
-  border-color: rgba(168, 85, 247, 0.34);
-}
-
-body.vz-purple-theme .nav-btn {
-  color: #c4b5fd;
-}
-
-body.vz-purple-theme .nav-btn.active {
-  color: #ffffff;
-}
-
-body.vz-purple-theme #nav-create-btn .nav-icon {
-  background: linear-gradient(135deg, #7c3aed, #c084fc);
-  box-shadow: 0 3px 16px rgba(168, 85, 247, 0.65);
-  animation: none;
-}
-
-body.vz-purple-theme .composer-card,
-body.vz-purple-theme .post-card,
-body.vz-purple-theme .profile-card,
-body.vz-purple-theme .empty-state,
-body.vz-purple-theme .plus-menu,
-body.vz-purple-theme .auth-modal-card {
-  background: rgba(24, 10, 46, 0.9);
-  border-color: rgba(168, 85, 247, 0.32);
-}
-
-body.vz-purple-theme .primary-btn,
-body.vz-purple-theme .create-type-pill.active,
-body.vz-purple-theme .vz-sound-use-btn {
-  background: linear-gradient(135deg, #6d28d9, #9333ea);
-  border-color: #c084fc;
-}
-
-body.vz-purple-theme .chip:hover,
-body.vz-purple-theme .chip.following {
-  border-color: #a855f7;
-  background: rgba(124, 58, 237, 0.28);
-}
-
-body.vz-purple-theme .home-feed-tab.active::after,
-body.vz-purple-theme .reel-seek-input {
-  accent-color: #c084fc;
-}
-
-/* Profile V2 Layout & Modal Fix */
-.vz-profile-v2 {
+/* Centred Monochrome Profile (New Direction) */
+.vz-profile-v2,
+.vz-profile-mono {
   min-height: 100%;
   padding-bottom: 84px;
-  color: #f8fafc;
+  color: #ffffff;
   background:
-    radial-gradient(circle at 82% 8%, rgba(192, 38, 211, 0.34), transparent 44%),
-    radial-gradient(circle at 18% 12%, rgba(109, 40, 217, 0.46), transparent 52%),
-    linear-gradient(180deg, #1a0636 0%, #0b0318 48%, #05010d 100%);
+    radial-gradient(circle at 50% 10%, rgba(255, 255, 255, 0.14), transparent 46%),
+    linear-gradient(180deg, #111113 0%, #050506 55%, #000000 100%);
 }
 
-.vz-profile-banner {
+.vz-profile-banner,
+.vz-profile-banner--centered {
   position: relative;
-  height: 170px;
+  height: 190px;
   background-size: cover;
   background-position: center;
   background-image:
-    radial-gradient(circle at 80% 30%, rgba(217, 70, 239, 0.55), transparent 52%),
-    radial-gradient(circle at 22% 25%, rgba(124, 58, 237, 0.72), transparent 58%),
-    linear-gradient(135deg, #2e0b5e 0%, #120426 60%, #090214 100%);
+    radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.18), transparent 58%),
+    linear-gradient(180deg, #18181b 0%, #09090b 100%);
   overflow: hidden;
 }
 
-.vz-profile-banner-overlay {
+.vz-profile-banner-overlay,
+.vz-profile-banner-overlay--mono {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(6, 2, 14, 0.35) 0%, rgba(11, 3, 24, 0.92) 100%);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 220' fill='none'%3E%3Cpath d='M-20 135 C120 42, 240 205, 400 92 C490 28, 560 72, 620 42' stroke='%23ffffff' stroke-opacity='0.22' stroke-width='2.2'/%3E%3Cpath d='M-30 175 C140 92, 260 220, 430 124 C510 80, 565 106, 620 84' stroke='%23e4e4e7' stroke-opacity='0.14' stroke-width='18' stroke-linecap='round'/%3E%3C/svg%3E")
+      center / cover no-repeat,
+    linear-gradient(180deg, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.94) 100%);
 }
 
 .vz-profile-topbar {
@@ -2648,8 +2569,8 @@ body.vz-purple-theme .reel-seek-input {
   width: 38px;
   height: 38px;
   border-radius: 999px;
-  border: 1px solid rgba(233, 213, 255, 0.25);
-  background: rgba(15, 5, 30, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 15, 18, 0.72);
   color: #ffffff;
   font-size: 16px;
   display: inline-flex;
@@ -2659,61 +2580,40 @@ body.vz-purple-theme .reel-seek-input {
   backdrop-filter: blur(8px);
 }
 
-.vz-profile-banner-brand {
+.vz-profile-hero,
+.vz-profile-hero--centered {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
+  padding: 0 16px 12px;
 }
 
-.vz-profile-banner-logo {
-  font-size: 22px;
-  font-weight: 900;
-  letter-spacing: 0.4px;
-  color: #ffffff;
-  text-shadow: 0 2px 14px rgba(192, 132, 252, 0.55);
-}
-
-.vz-profile-banner-tag {
-  font-size: 10px;
-  color: #e9d5ff;
-  letter-spacing: 0.5px;
-}
-
-.vz-profile-hero {
-  padding: 0 14px 12px;
-}
-
-.vz-profile-hero-row {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-top: -46px;
+.vz-profile-avatar-wrap,
+.vz-profile-avatar-wrap--centered {
+  margin-top: -64px;
   position: relative;
   z-index: 3;
-}
-
-.vz-profile-avatar-wrap {
-  position: relative;
-  width: 96px;
-  height: 96px;
+  width: 116px;
+  height: 116px;
   flex-shrink: 0;
 }
 
-.vz-profile-avatar {
-  width: 96px;
-  height: 96px;
+.vz-profile-avatar,
+.vz-profile-avatar--mono {
+  width: 116px;
+  height: 116px;
   border-radius: 999px;
-  border: 3px solid #d8b4fe;
-  background: linear-gradient(135deg, #7c3aed, #c026d3);
+  border: 3px solid #ffffff;
+  background: #18181b;
   color: #ffffff;
-  font-size: 30px;
+  font-size: 34px;
   font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
 }
 
 .vz-profile-avatar img {
@@ -2723,51 +2623,37 @@ body.vz-purple-theme .reel-seek-input {
   display: block;
 }
 
-.vz-profile-cam-badge {
+.vz-profile-cam-badge,
+.vz-profile-cam-badge--mono {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 30px;
-  height: 30px;
+  right: 2px;
+  bottom: 2px;
+  width: 34px;
+  height: 34px;
   border-radius: 999px;
-  border: 2px solid #16052b;
-  background: #24094c;
+  background: #18181b;
+  border: 2px solid #ffffff;
   color: #ffffff;
-  font-size: 13px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
 }
 
-.vz-profile-hero-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-bottom: 6px;
+.vz-profile-identity,
+.vz-profile-identity--centered {
+  text-align: center;
+  margin-top: 12px;
+  width: 100%;
 }
 
-.vz-profile-edit-btn {
-  padding: 9px 16px;
-  border-radius: 999px;
-  border: 1px solid rgba(233, 213, 255, 0.35);
-  background: linear-gradient(135deg, #6d28d9, #9333ea);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.vz-profile-identity {
-  margin-top: 10px;
-  text-align: left;
-}
-
-.vz-profile-identity .profile-name {
+.vz-profile-identity .profile-name,
+.vz-profile-identity--centered .profile-name {
   display: inline-flex;
+  justify-content: center;
   align-items: center;
   gap: 6px;
-  font-size: 21px;
+  font-size: 24px;
   font-weight: 800;
   color: #ffffff;
 }
@@ -2776,7 +2662,7 @@ body.vz-purple-theme .reel-seek-input {
   width: 18px;
   height: 18px;
   border-radius: 999px;
-  background: #3b82f6;
+  background: #2563eb;
   color: #ffffff;
   font-size: 11px;
   display: inline-flex;
@@ -2784,60 +2670,77 @@ body.vz-purple-theme .reel-seek-input {
   justify-content: center;
 }
 
-.vz-profile-identity .profile-handle {
+.vz-profile-identity .profile-handle,
+.vz-profile-identity--centered .profile-handle {
   font-size: 13px;
-  color: #d8b4fe;
+  color: #a1a1aa;
   margin-top: 2px;
 }
 
-.vz-profile-joined {
+.vz-profile-joined,
+.vz-profile-joined--centered {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
-  color: #e9d5ff;
-  margin-top: 6px;
-}
-
-.vz-profile-identity .profile-bio {
-  font-size: 14px;
-  line-height: 1.42;
-  color: #f5f3ff;
+  color: #d4d4d8;
   margin-top: 8px;
 }
 
-.vz-profile-pills {
+.vz-profile-identity .profile-bio,
+.vz-profile-identity--centered .profile-bio {
+  max-width: 420px;
+  margin: 10px auto 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #f4f4f5;
+}
+
+.vz-profile-hero-actions,
+.vz-profile-hero-actions--centered {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding-bottom: 0;
 }
 
-.vz-profile-pill {
-  padding: 5px 11px;
+.vz-profile-edit-btn,
+.vz-profile-edit-btn--mono {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: #ffffff;
+  color: #09090b;
+  border: 1px solid #ffffff;
   border-radius: 999px;
-  font-size: 12px;
-  color: #f3e8ff;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(192, 132, 252, 0.28);
+  padding: 10px 22px;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
 }
 
-.vz-profile-pill-link {
-  color: #67e8f9;
-}
-
-.vz-profile-stats {
+.vz-profile-stats,
+.vz-profile-stats--mono {
+  width: 100%;
   display: grid;
   grid-template-columns: 1fr auto 1fr auto 1fr;
   align-items: center;
-  margin-top: 14px;
+  margin-top: 16px;
   padding: 12px 0;
-  border-top: 1px solid rgba(192, 132, 252, 0.2);
-  border-bottom: 1px solid rgba(192, 132, 252, 0.2);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   text-align: center;
 }
 
-.vz-profile-stat-divider {
+.vz-profile-stat-divider,
+.vz-profile-stats--mono .vz-profile-stat-divider {
   width: 1px;
   height: 26px;
-  background: rgba(192, 132, 252, 0.25);
+  background: rgba(255, 255, 255, 0.18);
 }
 
 .vz-profile-tabs-v2 {
@@ -2847,12 +2750,17 @@ body.vz-purple-theme .reel-seek-input {
   margin: 12px;
 }
 
-.vz-profile-tab-v2 {
+.vz-profile-tab-v2,
+.vz-profile-tab-v2--mono {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   padding: 9px 6px;
   border-radius: 999px;
-  border: 1px solid rgba(192, 132, 252, 0.24);
-  background: rgba(255, 255, 255, 0.06);
-  color: #e9d5ff;
+  background: #111113;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #d4d4d8;
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
@@ -2861,20 +2769,22 @@ body.vz-purple-theme .reel-seek-input {
   cursor: pointer;
 }
 
-.vz-profile-tab-v2.active {
-  background: linear-gradient(135deg, #7c3aed, #9333ea);
-  border-color: rgba(243, 232, 255, 0.55);
-  color: #ffffff;
+.vz-profile-tab-v2.active,
+.vz-profile-tab-v2--mono.active {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #09090b;
 }
 
-.vz-profile-empty-card {
+.vz-profile-empty-card,
+.vz-profile-empty-card--mono {
   margin: 0 12px;
   padding: 28px 18px;
   border-radius: 20px;
-  border: 1px solid rgba(192, 132, 252, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   background:
-    radial-gradient(circle at 50% 18%, rgba(147, 51, 234, 0.28), transparent 62%),
-    rgba(20, 7, 42, 0.86);
+    radial-gradient(circle at 50% 18%, rgba(255, 255, 255, 0.1), transparent 62%),
+    #0a0a0c;
   text-align: center;
 }
 
@@ -2887,27 +2797,33 @@ body.vz-purple-theme .reel-seek-input {
 
 .vz-profile-empty-sub {
   font-size: 13px;
-  color: #d8b4fe;
+  color: #a1a1aa;
   margin-top: 4px;
 }
 
-.vz-profile-cta-btn {
+.vz-profile-cta-btn,
+.vz-profile-cta-btn--mono {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   margin-top: 16px;
   padding: 11px 24px;
   border-radius: 999px;
   border: none;
-  background: linear-gradient(135deg, #7c3aed, #9333ea);
-  color: #ffffff;
+  background: #ffffff;
+  color: #09090b;
   font-size: 14px;
   font-weight: 800;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(124, 58, 237, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
 }
 
+.vz-profile-card-mono,
 .vz-profile-card-dark {
-  background: rgba(24, 9, 48, 0.9) !important;
-  color: #f8fafc !important;
-  border-color: rgba(192, 132, 252, 0.28) !important;
+  background: #0d0d10 !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
 }
 
 .vz-edit-modal {
@@ -2915,7 +2831,7 @@ body.vz-purple-theme .reel-seek-input {
   position: fixed;
   inset: 0;
   z-index: 999;
-  background: rgba(0, 0, 0, 0.65);
+  background: rgba(0, 0, 0, 0.72);
   align-items: flex-end;
   justify-content: center;
 }
@@ -2924,14 +2840,15 @@ body.vz-purple-theme .reel-seek-input {
   display: flex;
 }
 
-.vz-edit-sheet {
+.vz-edit-sheet,
+.vz-edit-sheet--mono {
   width: 100%;
   max-width: 560px;
   max-height: 88dvh;
   overflow-y: auto;
-  background: #17082e;
-  color: #f8fafc;
-  border-top: 1px solid rgba(192, 132, 252, 0.35);
+  background: #0c0c0e;
+  color: #ffffff;
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 20px 20px 0 0;
   padding: 16px 18px 24px;
 }
@@ -2941,13 +2858,13 @@ body.vz-purple-theme .reel-seek-input {
   align-items: center;
   justify-content: space-between;
   padding-bottom: 12px;
-  border-bottom: 1px solid rgba(192, 132, 252, 0.22);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .vz-edit-cancel {
   background: none;
   border: none;
-  color: #d8b4fe;
+  color: #a1a1aa;
   font-weight: 600;
   cursor: pointer;
 }
@@ -2960,7 +2877,7 @@ body.vz-purple-theme .reel-seek-input {
 .vz-edit-save {
   background: none;
   border: none;
-  color: #c084fc;
+  color: #ffffff;
   font-weight: 800;
   cursor: pointer;
 }
@@ -2973,18 +2890,19 @@ body.vz-purple-theme .reel-seek-input {
   margin: 16px 0;
 }
 
-.vz-edit-avatar-preview {
+.vz-edit-avatar-preview,
+.vz-edit-avatar-preview--mono {
   width: 92px;
   height: 92px;
   border-radius: 999px;
-  background: linear-gradient(135deg, #7c3aed, #c026d3);
+  background: #18181b;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 28px;
   font-weight: 800;
   overflow: hidden;
-  border: 2px solid #d8b4fe;
+  border: 2px solid #ffffff;
 }
 
 .vz-edit-avatar-preview img {
@@ -2996,8 +2914,9 @@ body.vz-purple-theme .reel-seek-input {
 .vz-edit-photo-btn {
   padding: 7px 14px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(192, 132, 252, 0.35);
+  background: #18181b;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
@@ -3013,7 +2932,7 @@ body.vz-purple-theme .reel-seek-input {
   display: block;
   font-size: 12px;
   font-weight: 700;
-  color: #d8b4fe;
+  color: #a1a1aa;
   margin-bottom: 5px;
 }
 
@@ -3024,31 +2943,26 @@ body.vz-purple-theme .reel-seek-input {
 
 .vz-edit-actions-row button {
   flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 10px 12px;
   border-radius: 10px;
-  border: 1px solid rgba(192, 132, 252, 0.35);
-  background: #261047;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #18181b;
   color: #ffffff;
   font-weight: 700;
   cursor: pointer;
 }
 
-/* Override inline white backgrounds in profile.js */
-body.vz-purple-theme [data-vz-profile-root="1"]:not(.vz-profile-v2),
-body.vz-purple-theme [data-vz-profile-root="1"]:not(.vz-profile-v2) > header,
-body.vz-purple-theme [data-vz-profile-root="1"]:not(.vz-profile-v2) > section,
-body.vz-purple-theme [data-vz-profile-root="1"] .vz-profile-tabs,
-body.vz-purple-theme [data-vz-profile-root="1"] .profile-tab-panel {
-  background: transparent !important;
-  color: #f8fafc !important;
-  border-color: rgba(168, 85, 247, 0.28) !important;
-}
-
-body.vz-purple-theme [data-vz-profile-root="1"]:not(.vz-profile-v2) {
+/* Keep Profile strictly monochrome even if body has vz-purple-theme */
+body.vz-purple-theme [data-vz-profile-root="1"],
+body.vz-purple-theme [data-vz-profile-root="1"].vz-profile-mono {
   background:
-    radial-gradient(circle at 78% 8%, rgba(168, 85, 247, 0.48), transparent 44%),
-    radial-gradient(circle at 18% 4%, rgba(109, 40, 217, 0.55), transparent 50%),
-    linear-gradient(180deg, #24094c 0%, #100524 45%, #07020f 100%) !important;
+    radial-gradient(circle at 50% 10%, rgba(255, 255, 255, 0.14), transparent 46%),
+    linear-gradient(180deg, #111113 0%, #050506 55%, #000000 100%) !important;
+  color: #ffffff !important;
   padding-bottom: 84px;
 }
 
@@ -3059,94 +2973,18 @@ body.vz-purple-theme [data-vz-profile-root="1"] .stat-box strong {
 
 body.vz-purple-theme [data-vz-profile-root="1"] .profile-handle,
 body.vz-purple-theme [data-vz-profile-root="1"] .stat-box span,
-body.vz-purple-theme [data-vz-profile-root="1"] .post-meta {
-  color: #d8b4fe !important;
+body.vz-purple-theme [data-vz-profile-root="1"] .post-meta,
+body.vz-purple-theme [data-vz-profile-root="1"] .vz-profile-empty-sub {
+  color: #a1a1aa !important;
 }
 
-body.vz-purple-theme [data-vz-profile-root="1"] .profile-bio,
-body.vz-purple-theme [data-vz-profile-root="1"] .empty-state {
-  color: #f3e8ff !important;
-}
-
-body.vz-purple-theme [data-vz-profile-root="1"] .vz-profile-tab.active {
-  background: linear-gradient(135deg, #7c3aed, #9333ea) !important;
-  color: #ffffff !important;
-  border-radius: 10px;
-}
-
-body.vz-purple-theme [data-vz-profile-root="1"]:not(.vz-profile-v2) #vz-edit-profile-modal > div {
-  background: #17082e !important;
-  color: #f8fafc !important;
-  border: 1px solid rgba(192, 132, 252, 0.35);
+body.vz-purple-theme [data-vz-profile-root="1"] .profile-bio {
+  color: #f4f4f5 !important;
 }
 
 body.vz-purple-theme [data-vz-profile-root="1"] #vz-edit-profile-modal input,
 body.vz-purple-theme [data-vz-profile-root="1"] #vz-edit-profile-modal textarea {
-  background: #261047 !important;
+  background: #141417 !important;
   color: #ffffff !important;
-  border-color: rgba(192, 132, 252, 0.4) !important;
-}
-
-/* Target-aligned dark purple polish for Profile */
-body.vz-purple-theme [data-vz-profile-root="1"]:not(.vz-profile-v2) {
-  background:
-    radial-gradient(circle at 82% 10%, rgba(192, 38, 211, 0.28), transparent 42%),
-    radial-gradient(circle at 18% 18%, rgba(109, 40, 217, 0.36), transparent 52%),
-    linear-gradient(180deg, #16052b 0%, #0b0318 48%, #05010c 100%) !important;
-}
-
-body.vz-purple-theme [data-vz-profile-root="1"]:not(.vz-profile-v2) > header {
-  background: rgba(14, 4, 29, 0.72) !important;
-  backdrop-filter: blur(10px);
-}
-
-body.vz-purple-theme [data-vz-profile-root="1"]:not(.vz-profile-v2) #profile-back-btn,
-body.vz-purple-theme [data-vz-profile-root="1"]:not(.vz-profile-v2) #open-settings-btn {
-  background: rgba(255, 255, 255, 0.08) !important;
-  color: #f5f3ff !important;
-  border-color: rgba(216, 180, 254, 0.25) !important;
-}
-
-body.vz-purple-theme [data-vz-profile-root="1"]:not(.vz-profile-v2) #toggle-edit-btn {
-  background: linear-gradient(135deg, #6d28d9, #9333ea) !important;
-  color: #ffffff !important;
-  border: 1px solid rgba(233, 213, 255, 0.35) !important;
-}
-
-body.vz-purple-theme [data-vz-profile-root="1"] .vz-profile-tabs {
-  display: grid !important;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-  gap: 6px !important;
-  border-bottom: none !important;
-  margin: 0 12px 10px !important;
-}
-
-body.vz-purple-theme [data-vz-profile-root="1"] .vz-profile-tab {
-  min-width: 0 !important;
-  padding: 9px 6px !important;
-  border-radius: 999px !important;
-  border: 1px solid rgba(192, 132, 252, 0.22) !important;
-  background: rgba(255, 255, 255, 0.06) !important;
-  color: #e9d5ff !important;
-  font-size: 11px !important;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-body.vz-purple-theme [data-vz-profile-root="1"] .vz-profile-tab.active {
-  background: linear-gradient(135deg, #7c3aed, #9333ea) !important;
-  border-color: rgba(243, 232, 255, 0.5) !important;
-  color: #ffffff !important;
-}
-
-body.vz-purple-theme [data-vz-profile-root="1"]:not(.vz-profile-v2) > div[style*="justify-content:flex-end"] {
-  display: none !important;
-}
-
-body.vz-purple-theme [data-vz-profile-root="1"] .empty-state {
-  background: rgba(26, 9, 51, 0.78) !important;
-  border: 1px solid rgba(192, 132, 252, 0.25) !important;
-  border-radius: 18px !important;
-  padding: 28px 18px !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
 }
