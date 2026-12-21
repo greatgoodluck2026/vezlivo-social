@@ -103,6 +103,7 @@ function setActiveNav(pageName, navButtons) {
 
 document.addEventListener("DOMContentLoaded", () => {
   document.body.classList.toggle("vezlivo-native", isNativeApp());
+  document.body.classList.add("vz-purple-theme");
   runSplash(2000);
 
   const viewContainer = /** @type {HTMLElement | null} */ (document.getElementById("app-view"));
@@ -204,6 +205,7 @@ document.addEventListener("DOMContentLoaded", () => {
       ++navigationSeq;
       activePage = "create";
       homeSessionActive = false;
+      setActiveNav("create", navButtons);
       stopActiveVideos(viewContainer, { unload: true });
       if (typeof window.openVezlivoCreateModal === "function") {
         window.openVezlivoCreateModal();
