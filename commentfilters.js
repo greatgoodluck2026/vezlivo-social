@@ -1,7 +1,4 @@
-import { safeReadJson } from "./platform.js";
-
 const DEFAULT_BLOCKED_WORDS = [];
-const BLOCKED_WORDS_KEY = "vezlivo_blocked_words";
 
 function escapeRegExp(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -17,16 +14,11 @@ function matchesBlockedTerm(normalizedText, rawWord) {
   return pattern.test(normalizedText);
 }
 
-export function getBlockedCommentWords() {
-  const stored = safeReadJson(BLOCKED_WORDS_KEY, DEFAULT_BLOCKED_WORDS);
-  return Array.isArray(stored) ? stored : DEFAULT_BLOCKED_WORDS;
-}
-
 export function normalizeCommentText(text) {
   return String(text || "").replace(/\s+/g, " ").trim();
 }
 
-export function isCommentAllowed(text, blockedWords = getBlockedCommentWords()) {
+export function isCommentAllowed(text, blockedWords = DEFAULT_BLOCKED_WORDS) {
   const clean = normalizeCommentText(text).toLowerCase();
   if (!clean) return false;
   if (!Array.isArray(blockedWords) || !blockedWords.length) return true;
@@ -36,7 +28,7 @@ export function isCommentAllowed(text, blockedWords = getBlockedCommentWords()) 
 
 export function filterComments(
   comments,
-  { query = "", author = "", blockedWords = getBlockedCommentWords() } = {}
+  { query = "", author = "", blockedWords = DEFAULT_BLOCKED_WORDS } = {}
 ) {
   if (!Array.isArray(comments)) return [];
 
