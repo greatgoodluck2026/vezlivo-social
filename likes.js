@@ -1,9 +1,12 @@
-import { getCurrentUser, requireUserAccess, saveUserAccount } from "./auth.js";
-import { isNativeApp, getGatewayUrl } from "./platform.js";
+import { isNativeApp } from "./platform.js";
 
-const GATEWAY_URL = getGatewayUrl(3000);
+let sessionUser = null;
 
-export function getUserLikeKey(user = getCurrentUser()) {
+export function setSessionLikesUser(user) {
+  sessionUser = user || null;
+}
+
+export function getUserLikeKey(user = sessionUser) {
   if (!user || typeof user !== "object") return "";
   const email = String(user.email || "").trim().toLowerCase();
   if (email) return `email:${email}`;
@@ -23,7 +26,7 @@ export function normalizeLikedByList(item) {
   return [...new Set(cleaned)];
 }
 
-export function isItemLikedByUser(item, user = getCurrentUser()) {
+export function isItemLikedByUser(item, user = sessionUser) {
   const likedIds = Array.isArray(user?.likedIds) ? user.likedIds.map(String) : [];
   if (item?.id != null && likedIds.includes(String(item.id))) {
     return true;
@@ -42,61 +45,6 @@ export function computeItemLikesCount(item, likedBy = normalizeLikedByList(item)
   return Number.isFinite(explicitCount) && explicitCount > 0 ? explicitCount : 0;
 }
 
-async function syncUserLikedIds(activeUser, nextLikedIds) {
-  if (!activeUser || (!activeUser.email && !activeUser.uid && !activeUser.handle)) return;
-
-  const updatedUser = saveUserAccount({
-    ...activeUser,
-    likedIds: nextLikedIds
-  });
-
-  try {
-    await fetch(`${GATEWAY_URL}/identity/sync`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(updatedUser)
-    });
-  } catch (_) {}
-}
-
-async function syncLikeToServer(kind, item, activeUser, nextLikedIds = null) {
-  if (!item || !item.id) return;
-
-  try {
-    if (kind === "video") {
-      await fetch(`${GATEWAY_URL}/video`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "create_clip",
-          clip: {
-            ...item,
-            likedByEmail: activeUser?.email || item.likedByEmail || ""
-          }
-        })
-      });
-    } else if (kind === "post") {
-      await fetch(`${GATEWAY_URL}/database`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "create_post",
-          post: {
-            ...item,
-            likedByEmail: activeUser?.email || item.likedByEmail || ""
-          }
-        })
-      });
-    }
-  } catch (_) {
-    // Keep local UI responsive even if gateway is unreachable
-  }
-
-  if (Array.isArray(nextLikedIds)) {
-    await syncUserLikedIds(activeUser, nextLikedIds);
-  }
-}
-
 export function formatLikeCount(num) {
   const n = Number(num || 0);
   if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}M`;
@@ -104,7 +52,7 @@ export function formatLikeCount(num) {
   return String(n);
 }
 
-export function renderReelLikeButton(item, user = getCurrentUser()) {
+export function renderReelLikeButton(item, user = sessionUser) {
   const isLiked = isItemLikedByUser(item, user);
   const count = computeItemLikesCount(item);
   return `
@@ -121,7 +69,7 @@ export function renderReelLikeButton(item, user = getCurrentUser()) {
   `;
 }
 
-export function renderPostLikeButton(item, user = getCurrentUser()) {
+export function renderPostLikeButton(item, user = sessionUser) {
   const isLiked = isItemLikedByUser(item, user);
   return `
     <button
@@ -136,17 +84,14 @@ export function renderPostLikeButton(item, user = getCurrentUser()) {
   `;
 }
 
-export function bindLikeButtons(rootEl, mutateItem, onAfterLike) {
+export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
   if (!rootEl) return;
+  let activeUser = options?.currentUser || sessionUser || { name: "Member" };
 
   rootEl.querySelectorAll(".like-btn").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
+    btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const activeUser = await requireUserAccess();
-      if (!activeUser) return;
-
-      const userKey = getUserLikeKey(activeUser);
-      if (!userKey) return;
+      const userKey = getUserLikeKey(activeUser) || "session:member";
 
       const rawId = btn.getAttribute("data-id");
       const id = Number.isNaN(Number(rawId)) ? rawId : Number(rawId);
@@ -188,6 +133,9 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike) {
           ? [...new Set([...currentLikedIds, idStr])]
           : currentLikedIds.filter((entry) => entry !== idStr);
 
+        activeUser = { ...activeUser, likedIds: nextLikedIds };
+        sessionUser = activeUser;
+
         btn.classList.toggle("liked", nextLiked);
         btn.setAttribute("aria-pressed", String(nextLiked));
 
@@ -197,8 +145,6 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike) {
         } else if (kind === "post") {
           btn.textContent = `♥ ${nextLiked ? "Liked" : "Like"}`;
         }
-
-        await syncLikeToServer(kind, updatedItem, activeUser, nextLikedIds);
       }
 
       if (typeof onAfterLike === "function") {
