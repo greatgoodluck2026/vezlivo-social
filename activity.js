@@ -1,6 +1,38 @@
 import { isItemLikedByUser } from "./likes.js";
 
+const READ_NOTIFS_KEY = "vz_read_activity_ids_v1";
+const READ_CHATS_KEY = "vz_read_chat_ids_v1";
+
 let sessionInboxMessages = [];
+let activeFilter = "all";
+let inboxExpanded = false;
+let lastRenderArgs = null;
+
+function safeParseIdSet(storageKey) {
+  try {
+    const raw = sessionStorage.getItem(storageKey);
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveIdSet(storageKey, set) {
+  try {
+    sessionStorage.setItem(storageKey, JSON.stringify(Array.from(set)));
+  } catch {
+    // Ignore storage quota/private-mode errors
+  }
+}
+
+function getReadNotifIds() {
+  return safeParseIdSet(READ_NOTIFS_KEY);
+}
+
+function getReadChatIds() {
+  return safeParseIdSet(READ_CHATS_KEY);
+}
 
 function escapeHtml(val) {
   return String(val ?? "")
@@ -30,10 +62,7 @@ function toCleanNickname(rawVal) {
   const original = String(rawVal || "").trim();
   if (!original) return "Member";
 
-  let cleaned = original
-    .replace(/^(email|uid|user|id)[_:\s-]+/i, "")
-    .trim();
-
+  let cleaned = original.replace(/^(email|uid|user|id)[_:\s-]+/i, "").trim();
   if (cleaned.includes("@") && !cleaned.includes(" ")) {
     cleaned = cleaned.split("@")[0] || cleaned;
   }
@@ -71,14 +100,20 @@ function extractComparableKeys(val) {
   return keys;
 }
 
+function parseTimestamp(input) {
+  if (!input || input === "Recent" || input === "Just now") return null;
+  if (typeof input === "number") return Number.isFinite(input) ? input : null;
+  const parsed = Date.parse(String(input));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export function formatTimeAgo(input) {
   if (!input || input === "Recent" || input === "Just now") {
     return input === "Just now" ? "Just now" : "Recent";
   }
-  const parsed = typeof input === "number" ? input : Date.parse(String(input));
-  if (!Number.isFinite(parsed)) {
-    return String(input);
-  }
+  const parsed = parseTimestamp(input);
+  if (parsed == null) return String(input);
+
   const diffSec = Math.max(0, Math.floor((Date.now() - parsed) / 1000));
   if (diffSec < 60) return "Just now";
   const diffMin = Math.floor(diffSec / 60);
@@ -91,18 +126,20 @@ export function formatTimeAgo(input) {
   return `${diffWk}w ago`;
 }
 
-function renderVideoIconBadge() {
-  return `
-    <span
-      title="Video"
-      aria-label="Video"
-      style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:6px;background:rgba(139,92,246,0.22);color:#c4b5fd;margin-right:6px;vertical-align:middle;"
-    >
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"></path>
-      </svg>
-    </span>
-  `;
+function getDateBucketLabel(timestampMs) {
+  if (timestampMs == null) return "Today";
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 86_400_000;
+
+  if (timestampMs >= startOfToday) return "Today";
+  if (timestampMs >= startOfYesterday) return "Yesterday";
+
+  return new Date(timestampMs).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric"
+  });
 }
 
 function isSameActorAsCreator(actor, item) {
@@ -123,9 +160,7 @@ function isSameActorAsCreator(actor, item) {
   ]);
 
   for (const k of actorKeys) {
-    if (k && creatorKeys.has(k)) {
-      return true;
-    }
+    if (k && creatorKeys.has(k)) return true;
   }
   return false;
 }
@@ -136,7 +171,6 @@ function extractLikeActors(item, currentUser) {
 
   const pushActor = (entry, fallbackKey = "") => {
     if (!entry) return;
-
     let actorObj = null;
 
     if (typeof entry === "string") {
@@ -178,9 +212,7 @@ function extractLikeActors(item, currentUser) {
       };
     }
 
-    if (!actorObj) return;
-    if (isSameActorAsCreator(actorObj, item)) return;
-
+    if (!actorObj || isSameActorAsCreator(actorObj, item)) return;
     const dedupKey = actorObj.name.toLowerCase();
     if (!dedupKey || seenDedupKey.has(dedupKey)) return;
     seenDedupKey.add(dedupKey);
@@ -240,8 +272,48 @@ export function mergeInboxMessages(localList, remoteList) {
   });
 }
 
-function collectLikesAndComments(posts = [], clips = [], currentUser = null) {
+function isMessageUnread(msg, readChatIds, currentUser) {
+  if (!msg || msg.id == null) return false;
+  if (msg.read === true || msg.isRead === true) return false;
+  if (readChatIds.has(String(msg.id))) return false;
+  const myKeys = new Set([
+    ...extractComparableKeys(currentUser?.email),
+    ...extractComparableKeys(currentUser?.handle),
+    ...extractComparableKeys(currentUser?.name),
+    ...extractComparableKeys(currentUser?.uid)
+  ]);
+  const senderKeys = extractComparableKeys(msg.senderEmail || msg.sender);
+  for (const k of senderKeys) {
+    if (k && myKeys.has(k)) return false;
+  }
+  return true;
+}
+
+export function getUnreadMessagesCount(messages = getInboxMessages(), currentUser = null) {
+  const readChatIds = getReadChatIds();
+  return (Array.isArray(messages) ? messages : []).filter((m) =>
+    isMessageUnread(m, readChatIds, currentUser)
+  ).length;
+}
+
+export function markMessagesAsRead(messageIds = null) {
+  const readChatIds = getReadChatIds();
+  const targets = Array.isArray(messageIds)
+    ? messageIds
+    : getInboxMessages().map((m) => m?.id).filter((id) => id != null);
+  targets.forEach((id) => readChatIds.add(String(id)));
+  saveIdSet(READ_CHATS_KEY, readChatIds);
+}
+
+function collectActivityNotifications(posts = [], clips = [], follows = [], mentions = [], currentUser = null) {
   const items = [];
+  const readNotifIds = getReadNotifIds();
+
+  const attachReadState = (item) => {
+    const idStr = String(item.id);
+    const isRead = item.read === true || readNotifIds.has(idStr);
+    return { ...item, read: isRead };
+  };
 
   for (const clip of Array.isArray(clips) ? clips : []) {
     const label = clip.caption || clip.text || "Reel";
@@ -249,30 +321,40 @@ function collectLikesAndComments(posts = [], clips = [], currentUser = null) {
     comments.forEach((c, idx) => {
       const commenterNickname = toCleanNickname(c.author || "Member");
       const commentUid = c.id ?? c.createdAt ?? c.time ?? idx;
-      items.push({
-        id: `vc-${clip.id}-${commentUid}-${idx}`,
-        kind: "comment",
-        isVideo: true,
-        badge: "Comment",
-        accent: "#38bdf8",
-        title: `${commenterNickname} commented on "${label}"`,
-        detail: c.text || "",
-        time: formatTimeAgo(c.createdAt || c.time || clip.createdAt || clip.time)
-      });
+      const rawTime = c.createdAt || c.time || clip.createdAt || clip.time;
+      items.push(
+        attachReadState({
+          id: `vc-${clip.id}-${commentUid}-${idx}`,
+          kind: "comment",
+          badge: "Comment",
+          actor: commenterNickname,
+          summary: `${commenterNickname} commented: "${c.text || label}"`,
+          detail: c.text ? `On "${label}"` : "",
+          timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 60_000,
+          timeLabel: formatTimeAgo(rawTime),
+          thumbText: label,
+          read: Boolean(c.read)
+        })
+      );
     });
 
     const likers = extractLikeActors(clip, currentUser);
     likers.forEach((liker, idx) => {
-      items.push({
-        id: `vl-${clip.id}-${liker.name}-${idx}`,
-        kind: "like",
-        isVideo: true,
-        badge: "Like",
-        accent: "#f43f5e",
-        title: `${liker.name} liked "${label}"`,
-        detail: "",
-        time: formatTimeAgo(liker.likedAt || clip.updatedAt || clip.createdAt || clip.time)
-      });
+      const rawTime = liker.likedAt || clip.updatedAt || clip.createdAt || clip.time;
+      items.push(
+        attachReadState({
+          id: `vl-${clip.id}-${liker.name}-${idx}`,
+          kind: "like",
+          badge: "Like",
+          actor: liker.name,
+          summary: `${liker.name} liked your video`,
+          detail: label,
+          timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 90_000,
+          timeLabel: formatTimeAgo(rawTime),
+          thumbText: label,
+          read: false
+        })
+      );
     });
   }
 
@@ -282,54 +364,237 @@ function collectLikesAndComments(posts = [], clips = [], currentUser = null) {
     comments.forEach((c, idx) => {
       const commenterNickname = toCleanNickname(c.author || "Member");
       const commentUid = c.id ?? c.createdAt ?? c.time ?? idx;
-      items.push({
-        id: `pc-${post.id}-${commentUid}-${idx}`,
-        kind: "comment",
-        isVideo: false,
-        badge: "Comment",
-        accent: "#38bdf8",
-        title: `${commenterNickname} commented on "${label}"`,
-        detail: c.text || "",
-        time: formatTimeAgo(c.createdAt || c.time || post.createdAt || post.time)
-      });
+      const rawTime = c.createdAt || c.time || post.createdAt || post.time;
+      items.push(
+        attachReadState({
+          id: `pc-${post.id}-${commentUid}-${idx}`,
+          kind: "comment",
+          badge: "Comment",
+          actor: commenterNickname,
+          summary: `${commenterNickname} commented: "${c.text || label}"`,
+          detail: c.text ? `On "${label}"` : "",
+          timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 60_000,
+          timeLabel: formatTimeAgo(rawTime),
+          thumbText: label,
+          read: Boolean(c.read)
+        })
+      );
     });
 
     const likers = extractLikeActors(post, currentUser);
     likers.forEach((liker, idx) => {
-      items.push({
-        id: `pl-${post.id}-${liker.name}-${idx}`,
-        kind: "like",
-        isVideo: false,
-        badge: "Like",
-        accent: "#f43f5e",
-        title: `${liker.name} liked "${label}"`,
-        detail: "",
-        time: formatTimeAgo(liker.likedAt || post.updatedAt || post.createdAt || post.time)
-      });
+      const rawTime = liker.likedAt || post.updatedAt || post.createdAt || post.time;
+      items.push(
+        attachReadState({
+          id: `pl-${post.id}-${liker.name}-${idx}`,
+          kind: "like",
+          badge: "Like",
+          actor: liker.name,
+          summary: `${liker.name} liked your post`,
+          detail: label,
+          timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 90_000,
+          timeLabel: formatTimeAgo(rawTime),
+          thumbText: label,
+          read: false
+        })
+      );
     });
   }
 
-  return items;
+  for (const [idx, f] of (Array.isArray(follows) ? follows : []).entries()) {
+    const actor = toCleanNickname(f?.actor || f?.name || f?.handle || "Member");
+    const rawTime = f?.createdAt || f?.time;
+    items.push(
+      attachReadState({
+        id: f?.id || `follow-${actor}-${idx}`,
+        kind: "follow",
+        badge: "Follow",
+        actor,
+        summary: `${actor} started following you`,
+        detail: "",
+        timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 120_000,
+        timeLabel: formatTimeAgo(rawTime),
+        read: Boolean(f?.read)
+      })
+    );
+  }
+
+  for (const [idx, m] of (Array.isArray(mentions) ? mentions : []).entries()) {
+    const actor = toCleanNickname(m?.actor || m?.author || m?.handle || "Member");
+    const rawTime = m?.createdAt || m?.time;
+    items.push(
+      attachReadState({
+        id: m?.id || `mention-${actor}-${idx}`,
+        kind: "mention",
+        badge: "Mention",
+        actor,
+        summary: `${actor} mentioned you in a comment`,
+        detail: m?.text || "",
+        timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 120_000,
+        timeLabel: formatTimeAgo(rawTime),
+        read: Boolean(m?.read)
+      })
+    );
+  }
+
+  return items.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
 }
 
-function renderInboxThreadsHtml(messages) {
+export function getUnreadActivityCount({ posts = [], clips = [], follows = [], mentions = [], currentUser = null } = {}) {
+  const items = collectActivityNotifications(posts, clips, follows, mentions, currentUser);
+  return items.filter((item) => !item.read).length;
+}
+
+export function markNotificationAsRead(notifId) {
+  if (!notifId) return;
+  const readNotifIds = getReadNotifIds();
+  readNotifIds.add(String(notifId));
+  saveIdSet(READ_NOTIFS_KEY, readNotifIds);
+}
+
+export function markAllNotificationsAsRead(items = []) {
+  const readNotifIds = getReadNotifIds();
+  items.forEach((item) => {
+    if (item?.id != null) readNotifIds.add(String(item.id));
+  });
+  saveIdSet(READ_NOTIFS_KEY, readNotifIds);
+}
+
+function emitBadgeCounts(unreadMessages, unreadActivity) {
+  window.dispatchEvent(
+    new CustomEvent("vezlivo:activity-counts", {
+      detail: { unreadMessages, unreadActivity }
+    })
+  );
+}
+
+function groupByDateBucket(items) {
+  const buckets = new Map();
+  for (const item of items) {
+    const label = getDateBucketLabel(item.timestamp);
+    if (!buckets.has(label)) buckets.set(label, []);
+    buckets.get(label).push(item);
+  }
+  return Array.from(buckets.entries());
+}
+
+function renderInboxThreadsHtml(messages, readChatIds, currentUser) {
   if (!messages.length) {
-    return `<div style="font-size:13px;color:#cbd5e1;background:rgba(15,23,42,0.55);border-radius:12px;padding:10px 12px;">
-      No inbox messages yet. Type a nickname above to start a chat.
+    return `<div style="font-size:13px;color:#a1a1aa;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:12px;">
+      No private chats yet. Enter a nickname below to start one.
     </div>`;
   }
 
   return messages
+    .map((msg) => {
+      const unread = isMessageUnread(msg, readChatIds, currentUser);
+      const peer = toCleanNickname(msg.recipient || msg.sender || "Chat");
+      return `
+        <button
+          type="button"
+          data-chat-id="${escapeHtml(msg.id)}"
+          style="width:100%;text-align:left;background:${unread ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.03)"};border:1px solid ${unread ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.08)"};border-radius:14px;padding:10px 12px;color:#fff;cursor:pointer;"
+        >
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:3px;">
+            <span style="font-size:13px;font-weight:700;color:#fff;">
+              ${escapeHtml(peer)}
+              ${unread ? `<span style="display:inline-block;width:7px;height:7px;border-radius:999px;background:#ef4444;margin-left:6px;vertical-align:middle;"></span>` : ""}
+            </span>
+            <span style="font-size:11px;color:#a1a1aa;">${escapeHtml(formatTimeAgo(msg.createdAt || msg.time || "Just now"))}</span>
+          </div>
+          <div style="font-size:13px;color:#d4d4d8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(msg.text || "")}</div>
+        </button>
+      `;
+    })
+    .join("");
+}
+
+function renderFilterPillsHtml() {
+  const filters = [
+    { id: "all", label: "All" },
+    { id: "like", label: "Likes" },
+    { id: "comment", label: "Comments" },
+    { id: "follow", label: "Follows" },
+    { id: "mention", label: "Mentions" }
+  ];
+
+  return `
+    <div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:14px;scrollbar-width:none;">
+      ${filters
+        .map((f) => {
+          const active = activeFilter === f.id;
+          return `
+            <button
+              type="button"
+              data-activity-filter="${f.id}"
+              style="flex-shrink:0;padding:8px 14px;border-radius:999px;font-size:13px;font-weight:700;cursor:pointer;border:1px solid ${active ? "#ffffff" : "rgba(255,255,255,0.16)"};background:${active ? "#ffffff" : "rgba(20,20,24,0.88)"};color:${active ? "#09090b" : "#e4e4e7"};"
+            >
+              ${escapeHtml(f.label)}
+            </button>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderGroupedNotificationsHtml(items) {
+  const filtered =
+    activeFilter === "all" ? items : items.filter((item) => item.kind === activeFilter);
+
+  if (!filtered.length) {
+    return `<div class="empty-state" style="margin:0;">No ${activeFilter === "all" ? "activity" : `${activeFilter}s`} yet.</div>`;
+  }
+
+  const groups = groupByDateBucket(filtered);
+
+  return groups
     .map(
-      (msg) => `
-      <div style="background:rgba(15,23,42,0.72);border-left:4px solid #f472b6;border-radius:12px;padding:10px 12px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-          <span style="font-size:13px;font-weight:700;color:#f9a8d4;">${escapeHtml(toCleanNickname(msg.recipient || msg.sender || "Chat"))}</span>
-          <span style="font-size:11px;color:#94a3b8;">${escapeHtml(formatTimeAgo(msg.createdAt || msg.time || "Just now"))}</span>
+      ([bucket, groupItems]) => `
+        <div style="margin-bottom:16px;">
+          <div style="font-size:13px;font-weight:700;color:#d4d4d8;margin-bottom:8px;padding:0 2px;">${escapeHtml(bucket)}</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${groupItems
+              .map((item) => {
+                const initials = escapeHtml(
+                  (item.actor || "M")
+                    .split(" ")
+                    .map((p) => p[0])
+                    .join("")
+                    .slice(0, 2)
+                    .toUpperCase() || "M"
+                );
+                return `
+                  <article
+                    data-notif-id="${escapeHtml(item.id)}"
+                    style="display:flex;align-items:center;gap:12px;padding:12px;border-radius:16px;background:${item.read ? "rgba(14,14,18,0.72)" : "rgba(28,28,34,0.94)"};border:1px solid ${item.read ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.22)"};cursor:pointer;"
+                  >
+                    <div style="position:relative;width:44px;height:44px;border-radius:999px;background:#27272a;color:#fff;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                      ${initials}
+                      ${!item.read ? `<span style="position:absolute;top:-1px;right:-1px;width:9px;height:9px;border-radius:999px;background:#ef4444;border:2px solid #09090b;"></span>` : ""}
+                    </div>
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-size:14px;font-weight:${item.read ? "600" : "700"};color:#fff;line-height:1.3;">
+                        ${escapeHtml(item.summary)}
+                      </div>
+                      <div style="display:flex;align-items:center;gap:8px;margin-top:3px;font-size:12px;color:#a1a1aa;">
+                        <span>${escapeHtml(item.badge)}</span>
+                        <span>·</span>
+                        <span>${escapeHtml(item.timeLabel)}</span>
+                      </div>
+                    </div>
+                    ${
+                      item.thumbText
+                        ? `<div style="width:44px;height:56px;border-radius:10px;background:#18181b;border:1px solid rgba(255,255,255,0.12);padding:4px;font-size:10px;color:#e4e4e7;display:flex;align-items:center;justify-content:center;text-align:center;overflow:hidden;flex-shrink:0;">${escapeHtml(String(item.thumbText).slice(0, 22))}</div>`
+                        : ""
+                    }
+                  </article>
+                `;
+              })
+              .join("")}
+          </div>
         </div>
-        <div style="font-size:13px;color:#f1f5f9;">${escapeHtml(msg.text || "")}</div>
-      </div>
-    `
+      `
     )
     .join("");
 }
@@ -340,88 +605,138 @@ function isUserTypingInContainer(container) {
   return active.tagName === "INPUT" || active.tagName === "TEXTAREA";
 }
 
-export function renderActivityList(container, { preserveDraft = false, posts = [], clips = [], currentUser = null } = {}) {
+export function renderActivityList(
+  container,
+  { preserveDraft = false, posts = [], clips = [], follows = [], mentions = [], currentUser = null } = {}
+) {
   if (!container) return;
+  lastRenderArgs = { posts, clips, follows, mentions, currentUser };
 
   const messages = getInboxMessages();
-  const activityItems = collectLikesAndComments(posts, clips, currentUser);
+  const readChatIds = getReadChatIds();
+  const unreadMessages = getUnreadMessagesCount(messages, currentUser);
+  const notifications = collectActivityNotifications(posts, clips, follows, mentions, currentUser);
+  const unreadActivity = notifications.filter((n) => !n.read).length;
+
+  emitBadgeCounts(unreadMessages, unreadActivity);
 
   if (preserveDraft && isUserTypingInContainer(container)) {
     const threadsEl = container.querySelector("#vz-inbox-threads");
-    if (threadsEl) threadsEl.innerHTML = renderInboxThreadsHtml(messages);
+    if (threadsEl) threadsEl.innerHTML = renderInboxThreadsHtml(messages, readChatIds, currentUser);
     return;
   }
 
   container.innerHTML = `
-    <section style="padding:12px;">
-      <div style="background:linear-gradient(135deg,#1e1b4b 0%,#311042 48%,#0f172a 100%);border:1px solid rgba(244,114,182,0.35);border-radius:18px;padding:14px;margin-bottom:16px;box-shadow:0 10px 28px rgba(0,0,0,0.35);">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span style="display:inline-block;width:10px;height:10px;border-radius:999px;background:#22d3ee;"></span>
-            <span style="display:inline-block;width:10px;height:10px;border-radius:999px;background:#f472b6;"></span>
-            <span style="display:inline-block;width:10px;height:10px;border-radius:999px;background:#facc15;"></span>
-            <strong style="font-size:16px;color:#fff;margin-left:4px;">Inbox</strong>
+    <section style="padding:14px 12px 96px;color:#fff;">
+      <button
+        type="button"
+        id="vz-messages-card-btn"
+        style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:20px;background:rgba(18,18,22,0.92);border:1px solid rgba(255,255,255,0.14);color:#fff;cursor:pointer;margin-bottom:18px;text-align:left;"
+      >
+        <div style="display:flex;align-items:center;gap:12px;">
+          <div style="position:relative;width:48px;height:48px;border-radius:999px;background:#18181b;border:1px solid rgba(255,255,255,0.16);display:flex;align-items:center;justify-content:center;font-size:18px;">
+            💬
+            ${
+              unreadMessages > 0
+                ? `<span style="position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#ef4444;color:#fff;font-size:11px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;">${unreadMessages}</span>`
+                : ""
+            }
           </div>
-          <span style="font-size:12px;font-weight:700;color:#67e8f9;background:rgba(34,211,238,0.14);padding:3px 9px;border-radius:999px;">
-            ${messages.length} ${messages.length === 1 ? "Chat" : "Chats"}
-          </span>
+          <div>
+            <div style="font-size:17px;font-weight:800;line-height:1.2;">Messages</div>
+            <div style="font-size:13px;color:#a1a1aa;margin-top:2px;">Your private chats</div>
+          </div>
         </div>
+        <span style="font-size:20px;color:#a1a1aa;">${inboxExpanded ? "⌄" : "›"}</span>
+      </button>
 
-        <div id="vz-inbox-compose" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+      <div id="vz-inbox-drawer" style="display:${inboxExpanded ? "flex" : "none"};flex-direction:column;gap:10px;padding:12px;margin:-10px 0 18px;border-radius:18px;background:rgba(12,12,16,0.94);border:1px solid rgba(255,255,255,0.12);">
+        <input
+          id="vz-inbox-to"
+          type="text"
+          placeholder="Recipient nickname (e.g. Greatgoodluckp)"
+          style="width:100%;box-sizing:border-box;background:#18181b;color:#fff;border:1px solid rgba(255,255,255,0.16);border-radius:12px;padding:10px 12px;font-size:13px;"
+        />
+        <div style="display:flex;gap:8px;">
           <input
-            id="vz-inbox-to"
+            id="vz-inbox-text"
             type="text"
-            placeholder="Recipient nickname (e.g. Greatgoodluckp)"
-            style="width:100%;box-sizing:border-box;background:rgba(15,23,42,0.8);color:#f8fafc;border:1px solid rgba(129,140,248,0.45);border-radius:10px;padding:9px 11px;font-size:13px;"
+            placeholder="Write a message..."
+            style="flex:1;background:#18181b;color:#fff;border:1px solid rgba(255,255,255,0.16);border-radius:12px;padding:10px 12px;font-size:13px;"
           />
-          <div style="display:flex;gap:8px;">
-            <input
-              id="vz-inbox-text"
-              type="text"
-              placeholder="Write a message..."
-              style="flex:1;background:rgba(15,23,42,0.8);color:#f8fafc;border:1px solid rgba(244,114,182,0.45);border-radius:10px;padding:9px 11px;font-size:13px;"
-            />
-            <button
-              type="button"
-              id="vz-inbox-send-btn"
-              style="background:linear-gradient(135deg,#ec4899,#8b5cf6,#06b6d4);color:#fff;border:none;border-radius:10px;padding:0 15px;font-weight:700;font-size:13px;cursor:pointer;"
-            >
-              Send
-            </button>
-          </div>
+          <button
+            type="button"
+            id="vz-inbox-send-btn"
+            style="background:#ffffff;color:#09090b;border:none;border-radius:12px;padding:0 16px;font-weight:800;font-size:13px;cursor:pointer;"
+          >
+            Send
+          </button>
         </div>
-
         <div id="vz-inbox-threads" style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;">
-          ${renderInboxThreadsHtml(messages)}
+          ${renderInboxThreadsHtml(messages, readChatIds, currentUser)}
         </div>
       </div>
 
-      <div class="section-label" style="margin-bottom:10px;">Comments &amp; Likes</div>
-      <div class="feed-list">
-        ${
-          activityItems.length
-            ? activityItems
-                .map(
-                  (entry) => `
-                <article class="post-card" data-activity-id="${escapeHtml(entry.id)}" style="border-left:4px solid ${escapeHtml(entry.accent)};">
-                  <div class="post-header">
-                    <div class="post-author">
-                      ${entry.isVideo ? renderVideoIconBadge() : ""}
-                      <span style="display:inline-block;font-size:11px;font-weight:700;color:#fff;background:${escapeHtml(entry.accent)};padding:2px 8px;border-radius:999px;margin-right:6px;">${escapeHtml(entry.badge)}</span>
-                      ${escapeHtml(entry.title)}
-                    </div>
-                    <div class="post-meta">${escapeHtml(entry.time)}</div>
-                  </div>
-                  ${entry.detail ? `<p class="post-body">${escapeHtml(entry.detail)}</p>` : ""}
-                </article>
-              `
-                )
-                .join("")
-            : `<div class="empty-state">No comments or likes yet. Likes and comments on Home will appear here.</div>`
-        }
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+        <h2 style="font-size:28px;font-weight:800;letter-spacing:-0.02em;margin:0;">Activity</h2>
+        <button
+          type="button"
+          id="vz-activity-bell-btn"
+          title="Mark all notifications as read"
+          style="position:relative;width:42px;height:42px;border-radius:999px;background:rgba(24,24,28,0.9);border:1px solid rgba(255,255,255,0.16);color:#fff;font-size:18px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;"
+        >
+          🔔
+          ${
+            unreadActivity > 0
+              ? `<span style="position:absolute;top:-3px;right:-3px;min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:#ef4444;color:#fff;font-size:11px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;">${unreadActivity}</span>`
+              : ""
+          }
+        </button>
+      </div>
+
+      ${renderFilterPillsHtml()}
+
+      <div id="vz-activity-groups">
+        ${renderGroupedNotificationsHtml(notifications)}
       </div>
     </section>
   `;
+
+  container.querySelector("#vz-messages-card-btn")?.addEventListener("click", () => {
+    inboxExpanded = !inboxExpanded;
+    if (inboxExpanded) {
+      markMessagesAsRead();
+    }
+    renderActivityList(container, lastRenderArgs);
+  });
+
+  container.querySelectorAll("[data-chat-id]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const chatId = el.getAttribute("data-chat-id");
+      if (chatId) markMessagesAsRead([chatId]);
+      renderActivityList(container, lastRenderArgs);
+    });
+  });
+
+  container.querySelector("#vz-activity-bell-btn")?.addEventListener("click", () => {
+    markAllNotificationsAsRead(notifications);
+    renderActivityList(container, lastRenderArgs);
+  });
+
+  container.querySelectorAll("[data-activity-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeFilter = btn.getAttribute("data-activity-filter") || "all";
+      renderActivityList(container, lastRenderArgs);
+    });
+  });
+
+  container.querySelectorAll("[data-notif-id]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const id = row.getAttribute("data-notif-id");
+      if (id) markNotificationAsRead(id);
+      renderActivityList(container, lastRenderArgs);
+    });
+  });
 
   const toInput = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-inbox-to"));
   const textInput = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-inbox-text"));
@@ -439,13 +754,14 @@ export function renderActivityList(container, { preserveDraft = false, posts = [
       recipient: toCleanNickname(recipient),
       text,
       time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      read: true
     };
 
     const nextList = [newMsg, ...getInboxMessages()];
     saveInboxMessages(nextList);
     if (textInput) textInput.value = "";
-    renderActivityList(container, { posts, clips, currentUser });
+    renderActivityList(container, { ...lastRenderArgs, posts, clips, follows, mentions, currentUser });
   };
 
   sendBtn?.addEventListener("click", handleSendMessage);
@@ -459,11 +775,16 @@ export function renderActivityList(container, { preserveDraft = false, posts = [
 
 export async function mountActivity(container, onSyncFeed, ctx = {}) {
   if (!container) return;
-  renderActivityList(container, {
+
+  const currentCtx = {
     posts: ctx.posts || [],
     clips: ctx.clips || [],
+    follows: ctx.follows || [],
+    mentions: ctx.mentions || [],
     currentUser: ctx.currentUser || null
-  });
+  };
+
+  renderActivityList(container, currentCtx);
 
   const onHydrated = (event) => {
     if (!container.isConnected) return;
@@ -471,11 +792,15 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     if (Array.isArray(detail.messages) && detail.messages.length) {
       saveInboxMessages(mergeInboxMessages(getInboxMessages(), detail.messages));
     }
+    currentCtx.posts = detail.posts || currentCtx.posts;
+    currentCtx.clips = detail.clips || currentCtx.clips;
+    currentCtx.follows = detail.follows || currentCtx.follows;
+    currentCtx.mentions = detail.mentions || currentCtx.mentions;
+    currentCtx.currentUser = detail.user || currentCtx.currentUser;
+
     renderActivityList(container, {
       preserveDraft: true,
-      posts: detail.posts || ctx.posts || [],
-      clips: detail.clips || ctx.clips || [],
-      currentUser: detail.user || ctx.currentUser || null
+      ...currentCtx
     });
   };
   window.addEventListener("vezlivo:account-hydrated", onHydrated);
@@ -485,9 +810,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     if (synced && container.isConnected) {
       renderActivityList(container, {
         preserveDraft: true,
-        posts: ctx.posts || [],
-        clips: ctx.clips || [],
-        currentUser: ctx.currentUser || null
+        ...currentCtx
       });
     }
   }
