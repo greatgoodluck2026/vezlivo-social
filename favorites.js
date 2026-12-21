@@ -1,31 +1,15 @@
-import { getCurrentUser, requireUserAccess, saveUserAccount } from "./auth.js";
-import { getGatewayUrl, isNativeApp } from "./platform.js";
+import { isNativeApp } from "./platform.js";
 
-function resolveGatewayUrl() {
-  return getGatewayUrl(3000);
+let sessionUser = null;
+
+export function setSessionFavoritesUser(user) {
+  sessionUser = user || null;
 }
 
-export function isItemFavoritedByUser(item, user = getCurrentUser()) {
+export function isItemFavoritedByUser(item, user = sessionUser) {
   if (Boolean(item?.favorited)) return true;
   const favIds = Array.isArray(user?.favoritedIds) ? user.favoritedIds.map(String) : [];
   return item?.id != null && favIds.includes(String(item.id));
-}
-
-async function syncUserFavoritedIds(activeUser, nextFavoritedIds) {
-  if (!activeUser || (!activeUser.email && !activeUser.uid && !activeUser.handle)) return;
-
-  const updatedUser = saveUserAccount({
-    ...activeUser,
-    favoritedIds: nextFavoritedIds
-  });
-
-  try {
-    await fetch(`${resolveGatewayUrl()}/identity/sync`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(updatedUser)
-    });
-  } catch (_) {}
 }
 
 export function formatFavoriteCount(num) {
@@ -49,19 +33,12 @@ export function triggerFavoriteCycle(btn) {
   btn.classList.add("fav-cycling");
 }
 
-export async function toggleItemFavorite(item, { user = getCurrentUser(), requireAuth = true } = {}) {
+export async function toggleItemFavorite(item, { user = sessionUser } = {}) {
   if (!item || item.id == null) {
     return { item, favorited: false, user };
   }
 
-  let activeUser = user;
-  if (requireAuth) {
-    activeUser = await requireUserAccess();
-    if (!activeUser) {
-      return { item, favorited: isItemFavoritedByUser(item, user), user, cancelled: true };
-    }
-  }
-
+  const activeUser = user || sessionUser || { favoritedIds: [] };
   const currentlyFav = isItemFavoritedByUser(item, activeUser);
   const nextFav = !currentlyFav;
   const currentFavs = Number(item.favorites ?? (currentlyFav ? 1 : 0));
@@ -72,23 +49,19 @@ export async function toggleItemFavorite(item, { user = getCurrentUser(), requir
     lastPlatform: isNativeApp() ? "native" : "web"
   };
 
-  let nextUser = activeUser;
-  if (activeUser && (activeUser.email || activeUser.uid || activeUser.handle)) {
-    const currentFavIds = Array.isArray(activeUser.favoritedIds)
-      ? activeUser.favoritedIds.map(String)
-      : [];
-    const idStr = String(updatedItem.id);
-    const nextFavoritedIds = nextFav
-      ? [...new Set([...currentFavIds, idStr])]
-      : currentFavIds.filter((entry) => entry !== idStr);
+  const currentFavIds = Array.isArray(activeUser.favoritedIds)
+    ? activeUser.favoritedIds.map(String)
+    : [];
+  const idStr = String(updatedItem.id);
+  const nextFavoritedIds = nextFav
+    ? [...new Set([...currentFavIds, idStr])]
+    : currentFavIds.filter((entry) => entry !== idStr);
 
-    nextUser = saveUserAccount({
-      ...activeUser,
-      favoritedIds: nextFavoritedIds
-    });
-
-    await syncUserFavoritedIds(nextUser, nextFavoritedIds);
-  }
+  const nextUser = {
+    ...activeUser,
+    favoritedIds: nextFavoritedIds
+  };
+  sessionUser = nextUser;
 
   window.dispatchEvent(
     new CustomEvent("vezlivo:favorites-changed", {
@@ -99,7 +72,7 @@ export async function toggleItemFavorite(item, { user = getCurrentUser(), requir
   return { item: updatedItem, favorited: nextFav, user: nextUser };
 }
 
-export function renderReelFavoriteButton(item, user = getCurrentUser()) {
+export function renderReelFavoriteButton(item, user = sessionUser) {
   const isFav = isItemFavoritedByUser(item, user);
   const count = Number(item?.favorites ?? (isFav ? 1 : 0));
   return `
@@ -117,7 +90,7 @@ export function renderReelFavoriteButton(item, user = getCurrentUser()) {
   `;
 }
 
-export function renderPostFavoriteButton(item, user = getCurrentUser()) {
+export function renderPostFavoriteButton(item, user = sessionUser) {
   const isFav = isItemFavoritedByUser(item, user);
   return `
     <button
@@ -134,15 +107,13 @@ export function renderPostFavoriteButton(item, user = getCurrentUser()) {
   `;
 }
 
-export function bindFavoriteButtons(rootEl, mutateItem, onAfterFavorite) {
+export function bindFavoriteButtons(rootEl, mutateItem, onAfterFavorite, options = {}) {
   if (!rootEl) return;
+  let activeUser = options?.currentUser || sessionUser || { favoritedIds: [] };
 
   rootEl.querySelectorAll(".favorite-btn").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
+    btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const activeUser = await requireUserAccess();
-      if (!activeUser) return;
-
       triggerFavoriteCycle(btn);
 
       const rawId = btn.getAttribute("data-id");
@@ -175,6 +146,9 @@ export function bindFavoriteButtons(rootEl, mutateItem, onAfterFavorite) {
           ? [...new Set([...currentFavIds, idStr])]
           : currentFavIds.filter((entry) => entry !== idStr);
 
+        activeUser = { ...activeUser, favoritedIds: nextFavoritedIds };
+        sessionUser = activeUser;
+
         const count = Number(updatedItem.favorites ?? (nextFav ? 1 : 0));
         btn.classList.toggle("favorited", nextFav);
         btn.setAttribute("aria-pressed", String(nextFav));
@@ -189,8 +163,6 @@ export function bindFavoriteButtons(rootEl, mutateItem, onAfterFavorite) {
         } else if (kind === "post") {
           btn.innerHTML = `${renderBookmarkSvg(nextFav, 16)} <span>${nextFav ? "Favorited" : "Favorite"}</span>`;
         }
-
-        await syncUserFavoritedIds(activeUser, nextFavoritedIds);
       }
 
       if (typeof onAfterFavorite === "function") {
