@@ -1,4 +1,3 @@
-import { fetchRemoteProfile, getCurrentUser, getInitials, requireUserAccess } from "./auth.js";
 import { openCreateModal } from "./create.js";
 import { openSoundDetailSheet } from "./soundDetail.js";
 import { isHomePageActive } from "./app.js";
@@ -31,21 +30,7 @@ import {
   renderReelCommentButton
 } from "./comments.js";
 import { filterComments } from "./commentfilters.js";
-import {
-  checkGatewayReachable,
-  fetchWithTimeout,
-  getGatewayUrl,
-  getOfflineWatchState,
-  recordOfflineVideoWatch,
-  registerOfflineAppBoot,
-  safeReadJson,
-  safeWriteJson
-} from "./platform.js";
 
-const POSTS_KEY = "vezlivo_home_posts";
-const VIDEOS_KEY = "vezlivo_short_videos";
-const PROFILE_KEY = "vezlivo_profile";
-const FOLLOWS_KEY = "vezlivo_followed_creators";
 const OWNER_EMAIL = "greatgoodluckp@gmail.com";
 const FEED_TABS = ["Following", "Community", "For You"];
 const DEFAULT_TEXT_REEL_BG =
@@ -55,10 +40,14 @@ const DEFAULT_TEXT_REEL_BG =
 let posts = [];
 /** @type {any[]} */
 let clips = [];
+/** @type {any} */
+let activeUser = null;
+/** @type {any} */
+let savedProfile = null;
+/** @type {string[]} */
+let followedHandles = [];
+
 let activeTab = "For You";
-let syncInFlight = null;
-let offlineBootRegistered = false;
-let isCurrentlyOnline = true;
 let homeMountSeq = 0;
 let activeHomeCleanup = null;
 let lastWatchedClipId = null;
@@ -72,6 +61,28 @@ let knownAvatarHandles = new Set();
 /** @type {Set<string>} */
 let knownAvatarEmails = new Set();
 
+export function setHomeSessionState({
+  posts: nextPosts,
+  clips: nextClips,
+  user,
+  profile,
+  followed
+} = {}) {
+  if (Array.isArray(nextPosts)) posts = nextPosts.filter((item) => !isDummyPost(item));
+  if (Array.isArray(nextClips)) clips = nextClips.filter((item) => !isDummyClip(item));
+  if (user !== undefined) activeUser = user;
+  if (profile !== undefined) savedProfile = profile;
+  if (Array.isArray(followed)) followedHandles = [...followed];
+  rebuildAvatarMap();
+}
+
+function getInitials(name) {
+  const parts = String(name || "Creator").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "C";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 function isRouteHomeSafe() {
   try {
     if (typeof isHomePageActive === "function") {
@@ -79,10 +90,6 @@ function isRouteHomeSafe() {
     }
   } catch (_) {}
   return !document.hidden;
-}
-
-function resolveGatewayUrl() {
-  return getGatewayUrl(3000);
 }
 
 function escapeHtml(val) {
@@ -113,18 +120,12 @@ function normalizeEmail(email) {
 function resolvePlayableMediaSrc(src) {
   const raw = String(src || "").trim();
   if (!raw || raw.startsWith("blob:")) return "";
-  if (raw.startsWith("/uploads/")) {
-    return `${resolveGatewayUrl()}${raw}`;
-  }
   return raw;
 }
 
 function resolveAvatarUrl(src) {
   const raw = String(src || "").trim();
   if (!raw || raw.startsWith("blob:")) return "";
-  if (raw.startsWith("/uploads/")) {
-    return `${resolveGatewayUrl()}${raw}`;
-  }
   return raw;
 }
 
@@ -150,26 +151,6 @@ function isDummyClip(clip) {
       Number(clip.likes || 0) === 0 &&
       Number(clip.comments || 0) === 0)
   );
-}
-
-function loadPosts() {
-  const raw = safeReadJson(POSTS_KEY, []);
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((item) => !isDummyPost(item));
-}
-
-function loadClips() {
-  const raw = safeReadJson(VIDEOS_KEY, []);
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((item) => !isDummyClip(item));
-}
-
-function savePosts() {
-  safeWriteJson(POSTS_KEY, posts);
-}
-
-function saveClips() {
-  safeWriteJson(VIDEOS_KEY, clips);
 }
 
 function formatCompactCount(num) {
@@ -226,11 +207,8 @@ function registerIdentityRecord(rec) {
 
 function rebuildAvatarMap() {
   resetIdentityAndAvatarMaps();
-  const currentUser = getCurrentUser();
-  const savedProfile = safeReadJson(PROFILE_KEY, null);
-
   registerIdentityRecord(savedProfile);
-  registerIdentityRecord(currentUser);
+  registerIdentityRecord(activeUser);
 }
 
 function resolveIdentityProfile(item) {
@@ -254,23 +232,20 @@ function resolveIdentityProfile(item) {
 
 function resolveDisplayAuthor(item, fallback = "Creator") {
   const profile = resolveIdentityProfile(item);
-  const currentUser = getCurrentUser();
-  const savedProfile = safeReadJson(PROFILE_KEY, null);
-
   const itemEmail = normalizeEmail(item?.email);
   const itemHandle = normalizeHandle(item?.handle);
   const itemAuthor = String(item?.author || item?.name || "").trim().toLowerCase();
 
-  const activeEmail = normalizeEmail(currentUser?.email || savedProfile?.email);
-  const activeHandle = normalizeHandle(currentUser?.handle || savedProfile?.handle);
-  const activeName = String(currentUser?.name || savedProfile?.name || "").trim();
+  const currentEmail = normalizeEmail(activeUser?.email || savedProfile?.email);
+  const currentHandle = normalizeHandle(activeUser?.handle || savedProfile?.handle);
+  const currentName = String(activeUser?.name || savedProfile?.name || "").trim();
 
   if (
-    (itemEmail && activeEmail && itemEmail === activeEmail) ||
-    (itemHandle && activeHandle && itemHandle === activeHandle) ||
-    (!itemEmail && !itemHandle && itemAuthor && activeName && itemAuthor === activeName.toLowerCase())
+    (itemEmail && currentEmail && itemEmail === currentEmail) ||
+    (itemHandle && currentHandle && itemHandle === currentHandle) ||
+    (!itemEmail && !itemHandle && itemAuthor && currentName && itemAuthor === currentName.toLowerCase())
   ) {
-    if (activeName) return activeName;
+    if (currentName) return currentName;
   }
 
   return String(profile?.name || item?.author || item?.name || fallback).trim() || fallback;
@@ -278,16 +253,13 @@ function resolveDisplayAuthor(item, fallback = "Creator") {
 
 function resolveDisplayHandle(item, fallback = "@member") {
   const profile = resolveIdentityProfile(item);
-  const currentUser = getCurrentUser();
-  const savedProfile = safeReadJson(PROFILE_KEY, null);
-
   const itemEmail = normalizeEmail(item?.email);
   const itemHandle = normalizeHandle(item?.handle);
-  const activeEmail = normalizeEmail(currentUser?.email || savedProfile?.email);
-  const activeHandle = normalizeHandle(currentUser?.handle || savedProfile?.handle);
+  const currentEmail = normalizeEmail(activeUser?.email || savedProfile?.email);
+  const currentHandle = normalizeHandle(activeUser?.handle || savedProfile?.handle);
 
-  if (itemEmail && activeEmail && itemEmail === activeEmail && activeHandle) {
-    return activeHandle;
+  if (itemEmail && currentEmail && itemEmail === currentEmail && currentHandle) {
+    return currentHandle;
   }
 
   return normalizeHandle(profile?.handle || item?.handle) || fallback;
@@ -311,18 +283,16 @@ function resolveAvatarSrc(item) {
     return resolveAvatarUrl(avatarMap.get(`author:${authorKey}`) || "");
   }
 
-  const currentUser = getCurrentUser();
-  const savedProfile = safeReadJson(PROFILE_KEY, null);
-  const currentEmail = normalizeEmail(currentUser?.email || savedProfile?.email);
-  const currentHandle = normalizeHandle(currentUser?.handle || savedProfile?.handle);
-  const currentName = String(currentUser?.name || savedProfile?.name || "").trim().toLowerCase();
+  const currentEmail = normalizeEmail(activeUser?.email || savedProfile?.email);
+  const currentHandle = normalizeHandle(activeUser?.handle || savedProfile?.handle);
+  const currentName = String(activeUser?.name || savedProfile?.name || "").trim().toLowerCase();
 
   if (
     (emailKey && currentEmail && emailKey === currentEmail) ||
     (handleKey && currentHandle && handleKey === currentHandle) ||
     (!emailKey && !handleKey && authorKey && currentName && authorKey === currentName)
   ) {
-    return resolveAvatarUrl(currentUser?.avatar || savedProfile?.avatar || "");
+    return resolveAvatarUrl(activeUser?.avatar || savedProfile?.avatar || "");
   }
 
   if (
@@ -465,32 +435,18 @@ function renderSolidShareIcon() {
   `;
 }
 
-function extractUploadFileName(src) {
-  const raw = String(src || "").trim();
-  if (!raw || raw.startsWith("blob:")) return "";
-  try {
-    const pathname = raw.startsWith("http") ? new URL(raw).pathname : raw;
-    if (!pathname.includes("/uploads/")) return "";
-    const base = decodeURIComponent(pathname.split("/").pop()?.split("?")[0] || "");
-    return base && base !== "." && base !== ".." ? base : "";
-  } catch {
-    const base = raw.split("/").pop()?.split("?")[0] || "";
-    return base && base !== "." && base !== ".." ? base : "";
-  }
-}
-
-function canUserDeleteItem(item, activeUser) {
-  if (!item || !activeUser) return false;
-  const userEmail = normalizeEmail(activeUser.email);
+function canUserDeleteItem(item, currentUser) {
+  if (!item || !currentUser) return false;
+  const userEmail = normalizeEmail(currentUser.email);
   const itemEmail = normalizeEmail(item.email);
   if (userEmail === OWNER_EMAIL) return true;
   if (userEmail && itemEmail && userEmail === itemEmail) return true;
 
-  const userHandle = normalizeHandle(activeUser.handle);
+  const userHandle = normalizeHandle(currentUser.handle);
   const itemHandle = normalizeHandle(item.handle);
   if (userHandle && itemHandle && userHandle === itemHandle) return true;
 
-  const userName = String(activeUser.name || "").trim().toLowerCase();
+  const userName = String(currentUser.name || "").trim().toLowerCase();
   const itemAuthor = String(item.author || "").trim().toLowerCase();
   return Boolean(userName && itemAuthor && userName === itemAuthor);
 }
@@ -500,11 +456,10 @@ function buildShareUrl(item) {
   const srcStr = String(item?.src || "").trim();
   if (!srcStr || srcStr.startsWith("blob:")) return baseUrl;
   if (srcStr.startsWith("http")) return srcStr;
-  if (srcStr.startsWith("/uploads/")) return `${resolveGatewayUrl()}${srcStr}`;
   return baseUrl;
 }
 
-function openShareSheetModal({ item, kind, activeUser, onIncrementShare, onDeleteItem }) {
+function openShareSheetModal({ item, kind, currentUser, onIncrementShare, onDeleteItem }) {
   stopAllHomeVideos();
   document.getElementById("vz-share-sheet-backdrop")?.remove();
 
@@ -512,7 +467,7 @@ function openShareSheetModal({ item, kind, activeUser, onIncrementShare, onDelet
     cleanFeedCaption(item?.caption || item?.text) || "Check this out on Vezlivo!"
   ).trim();
   const shareUrl = buildShareUrl(item);
-  const allowDelete = canUserDeleteItem(item, activeUser);
+  const allowDelete = canUserDeleteItem(item, currentUser);
   const itemLabel = kind === "video" ? "video" : "post";
 
   const backdrop = document.createElement("div");
@@ -650,172 +605,11 @@ function openShareSheetModal({ item, kind, activeUser, onIncrementShare, onDelet
   }
 }
 
-function mergeById(localList, remoteList, { pruneMissingUploads = false } = {}) {
-  const remoteUploadFiles = new Set();
-  for (const rItem of remoteList) {
-    const fName = extractUploadFileName(rItem?.src);
-    if (fName) remoteUploadFiles.add(fName);
-  }
-
-  const map = new Map();
-  for (const item of remoteList) {
-    if (item && item.id != null) {
-      map.set(String(item.id), {
-        ...item,
-        avatar: String(item.avatar || "").trim(),
-        soundOwnerAvatar: String(item.soundOwnerAvatar || "").trim()
-      });
-    }
-  }
-
-  for (const item of localList) {
-    if (!item || item.id == null) continue;
-    const existing = map.get(String(item.id));
-    if (!existing) {
-      const localUploadFile = extractUploadFileName(item.src);
-      if (pruneMissingUploads && localUploadFile && !remoteUploadFiles.has(localUploadFile)) {
-        continue;
-      }
-      const cleanLocalSrc = String(item.src || "").startsWith("blob:") ? "" : item.src || "";
-      map.set(String(item.id), { ...item, src: cleanLocalSrc });
-    } else {
-      const cleanExistingSrc =
-        existing.src && !String(existing.src).startsWith("blob:") ? existing.src : "";
-      const cleanItemSrc = item.src && !String(item.src).startsWith("blob:") ? item.src : "";
-      const mergedLikedBy = Array.from(
-        new Set([
-          ...(Array.isArray(existing.likedBy) ? existing.likedBy : []),
-          ...(Array.isArray(item.likedBy) ? item.likedBy : [])
-        ])
-      );
-      map.set(String(item.id), {
-        ...item,
-        ...existing,
-        avatar: existing.avatar || "",
-        mediaType: existing.mediaType || item.mediaType || "",
-        bgStyle: existing.bgStyle || item.bgStyle || "",
-        soundId: existing.soundId || item.soundId || null,
-        soundTitle: existing.soundTitle || item.soundTitle || "",
-        soundAuthor: existing.soundAuthor || item.soundAuthor || "",
-        soundHandle: existing.soundHandle || item.soundHandle || "",
-        soundOwnerAvatar: existing.soundOwnerAvatar || "",
-        src: cleanExistingSrc || cleanItemSrc || "",
-        likedBy: mergedLikedBy,
-        likes: mergedLikedBy.length > 0 ? mergedLikedBy.length : (existing.likes ?? item.likes ?? 0),
-        liked: Boolean(existing.liked ?? item.liked),
-        favorited: existing.favorited ?? item.favorited,
-        favorites: existing.favorites ?? item.favorites,
-        shares: existing.shares ?? item.shares,
-        commentsList:
-          Array.isArray(existing.commentsList) && existing.commentsList.length
-            ? existing.commentsList
-            : item.commentsList || []
-      });
-    }
-  }
-
-  return Array.from(map.values()).sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
-}
-
-async function syncFromGateway(feedEl, currentQuery = "", isStillActive = () => true, onRenderReady = null) {
-  if (syncInFlight) return syncInFlight;
-
-  syncInFlight = (async () => {
-    try {
-      const reachable = await checkGatewayReachable({ timeoutMs: 2200 });
-      isCurrentlyOnline = reachable;
-      if (!reachable || !isStillActive()) {
-        return;
-      }
-
-      let changed = false;
-      const gatewayUrl = resolveGatewayUrl();
-      const prevAvatarSnapshot = JSON.stringify(Array.from(avatarMap.entries()));
-      const prevIdentitySnapshot = JSON.stringify(Array.from(identityMap.entries()));
-      const currentUser = getCurrentUser();
-
-      const profilePromise =
-        currentUser && (currentUser.email || currentUser.handle)
-          ? fetchRemoteProfile({ email: currentUser.email, handle: currentUser.handle }).catch(
-              () => null
-            )
-          : Promise.resolve(null);
-
-      const [postsRes, clipsRes, avatarsRes, remoteUser] = await Promise.all([
-        fetchWithTimeout(`${gatewayUrl}/database`, { cache: "no-store" }, 3500).catch(() => null),
-        fetchWithTimeout(`${gatewayUrl}/video`, { cache: "no-store" }, 3500).catch(() => null),
-        fetchWithTimeout(`${gatewayUrl}/identity/avatars`, { cache: "no-store" }, 3000).catch(() => null),
-        profilePromise
-      ]);
-
-      resetIdentityAndAvatarMaps();
-      const savedProfile = safeReadJson(PROFILE_KEY, null);
-      registerIdentityRecord(savedProfile);
-      registerIdentityRecord(currentUser);
-
-      if (avatarsRes?.ok) {
-        const avatarData = await avatarsRes.json().catch(() => null);
-        if (Array.isArray(avatarData?.avatars)) {
-          for (const entry of avatarData.avatars) {
-            registerIdentityRecord(entry);
-          }
-        }
-      }
-
-      if (remoteUser) {
-        registerIdentityRecord(remoteUser);
-      }
-
-      if (
-        JSON.stringify(Array.from(avatarMap.entries())) !== prevAvatarSnapshot ||
-        JSON.stringify(Array.from(identityMap.entries())) !== prevIdentitySnapshot
-      ) {
-        changed = true;
-      }
-
-      if (postsRes?.ok) {
-        const data = await postsRes.json();
-        if (Array.isArray(data?.posts)) {
-          const cleanRemotePosts = data.posts.filter((p) => !isDummyPost(p));
-          const nextPosts = mergeById(posts, cleanRemotePosts);
-          if (JSON.stringify(nextPosts) !== JSON.stringify(posts)) {
-            posts = nextPosts;
-            savePosts();
-            changed = true;
-          }
-        }
-      }
-
-      if (clipsRes?.ok) {
-        const data = await clipsRes.json();
-        if (Array.isArray(data?.clips)) {
-          const cleanRemoteClips = data.clips.filter((c) => !isDummyClip(c));
-          const nextClips = mergeById(clips, cleanRemoteClips, { pruneMissingUploads: true });
-          if (JSON.stringify(nextClips) !== JSON.stringify(clips)) {
-            clips = nextClips;
-            saveClips();
-            changed = true;
-          }
-        }
-      }
-
-      if (changed && feedEl && feedEl.isConnected && isStillActive()) {
-        renderHomeExperience(feedEl, currentQuery, isStillActive, onRenderReady);
-      }
-    } catch (_) {}
-  })().finally(() => {
-    syncInFlight = null;
-  });
-
-  return syncInFlight;
-}
-
 function updateCardDomInPlace(listEl, kind, id, item) {
   if (!listEl || !item) return;
   const card = listEl.querySelector(`article[data-kind="${kind}"][data-id="${id}"]`);
   if (!card) return;
 
-  const activeUser = getCurrentUser();
   const isLiked = isItemLikedByUser(item, activeUser);
   const cleanComments = filterComments(item.commentsList);
   const isFav = isItemFavoritedByUser(item, activeUser);
@@ -893,27 +687,8 @@ function updateCardDomInPlace(listEl, kind, id, item) {
   }
 }
 
-function renderOfflineQuotaWall(reason = "") {
-  const subtitle =
-    reason === "watched_only_mode"
-      ? "You have reopened the app multiple times offline. Turn on data to watch recent videos."
-      : "No internet connection. Turn on data to keep watching more videos.";
-
-  return `
-    <div class="vz-offline-wall" style="min-height:360px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:28px 18px;text-align:center;color:#f9fafb;background:#090d16;border-radius:16px;margin:12px 0;">
-      <div class="vz-spinner" style="width:36px;height:36px;border:3.5px solid rgba(255,255,255,0.18);border-top-color:#38bdf8;border-radius:50%;animation:vzSpin 0.85s linear infinite;"></div>
-      <div style="font-weight:700;font-size:16px;">No internet</div>
-      <div style="font-size:13px;color:#9ca3af;max-width:280px;line-height:1.45;">${escapeHtml(subtitle)}</div>
-      <button type="button" id="vz-retry-connection-btn" class="primary-btn" style="margin-top:4px;">Retry Connection</button>
-    </div>
-    <style>@keyframes vzSpin { to { transform: rotate(360deg); } }</style>
-  `;
-}
-
 function getFollowedHandleSet() {
-  const raw = safeReadJson(FOLLOWS_KEY, []);
-  if (!Array.isArray(raw)) return new Set();
-  return new Set(raw.map((entry) => normalizeHandle(entry)).filter(Boolean));
+  return new Set(followedHandles.map((entry) => normalizeHandle(entry)).filter(Boolean));
 }
 
 function applyTabOrderingAndFilter(items, tab) {
@@ -943,8 +718,12 @@ function applyTabOrderingAndFilter(items, tab) {
   return sortedByRecency;
 }
 
-export function mountHome(container) {
+export function mountHome(container, ctx = {}) {
   if (!container) return;
+
+  if (ctx && Object.keys(ctx).length) {
+    setHomeSessionState(ctx);
+  }
 
   if (typeof activeHomeCleanup === "function") {
     activeHomeCleanup();
@@ -965,8 +744,6 @@ export function mountHome(container) {
 
   stopAllHomeVideos();
   rebuildAvatarMap();
-  posts = loadPosts();
-  clips = loadClips();
 
   container.innerHTML = `
     <div class="home-top-bar">
@@ -1048,47 +825,38 @@ export function mountHome(container) {
     });
   };
 
-  if (!offlineBootRegistered) {
-    offlineBootRegistered = true;
-    checkGatewayReachable({ force: true, timeoutMs: 2000 }).then((online) => {
-      isCurrentlyOnline = online;
-      if (!online && isHomeStillActive()) {
-        registerOfflineAppBoot();
-        renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
-      }
-    });
-  }
-
-  const onProfileUpdated = () => {
+  const onProfileUpdated = (event) => {
     if (!isRouteHomeSafe() || !isHomeStillActive()) {
       stopAllHomeVideos();
       return;
     }
+    const detail = event?.detail || {};
+    if (detail.profile) savedProfile = detail.profile;
+    if (detail.user) activeUser = detail.user;
     rebuildAvatarMap();
     renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
   };
   window.addEventListener("vezlivo:profile-updated", onProfileUpdated);
 
-  const onAccountHydrated = () => {
+  const onAccountHydrated = (event) => {
     if (!isRouteHomeSafe() || !isHomeStillActive()) {
       stopAllHomeVideos();
       return;
     }
-    const prevClipsJson = JSON.stringify(clips);
-    const prevPostsJson = JSON.stringify(posts);
-    rebuildAvatarMap();
-    posts = loadPosts();
-    clips = loadClips();
-    if (JSON.stringify(clips) !== prevClipsJson || JSON.stringify(posts) !== prevPostsJson) {
-      renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
-    }
+    const detail = event?.detail || {};
+    setHomeSessionState({
+      posts: detail.posts,
+      clips: detail.clips,
+      user: detail.user,
+      profile: detail.profile,
+      followed: detail.followed
+    });
+    renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
   };
   window.addEventListener("vezlivo:account-hydrated", onAccountHydrated);
 
   const onCreateClosed = () => {
     if (!isRouteHomeSafe() || !isHomeStillActive()) return;
-    posts = loadPosts();
-    clips = loadClips();
     reattachHomeReelObservers();
   };
   window.addEventListener("vezlivo:create-closed", onCreateClosed);
@@ -1157,18 +925,17 @@ export function mountHome(container) {
       stopFeedObservers = null;
     }
     stopAllHomeVideos();
-    const user = await requireUserAccess();
-    if (!user) {
-      reattachHomeReelObservers();
-      return;
-    }
     await openCreateModal({
+      currentUser: activeUser || savedProfile || { name: "Member", handle: "", email: "", avatar: "" },
       initialSound,
-      onCreated: () => {
+      onCreated: (kind, createdItem) => {
         if (!isHomeStillActive()) return;
+        if (kind === "video" || kind === "photo") {
+          clips = [createdItem, ...clips];
+        } else if (createdItem) {
+          posts = [createdItem, ...posts];
+        }
         rebuildAvatarMap();
-        posts = loadPosts();
-        clips = loadClips();
         renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
       }
     });
@@ -1218,7 +985,6 @@ export function mountHome(container) {
   });
 
   renderHomeExperience(feedEl, "", isHomeStillActive, setObservers);
-  syncFromGateway(feedEl, "", isHomeStillActive, setObservers);
 }
 
 function renderHomeExperience(
@@ -1270,53 +1036,18 @@ function renderHomeExperience(
     );
   };
 
-  let orderedClips = applyTabOrderingAndFilter(
+  const orderedClips = applyTabOrderingAndFilter(
     clips.filter((c) => matchesSearch(c, true)),
     activeTab
   );
 
-  let hitOfflineLimit = false;
-  let offlineWallReason = "";
-
-  if (!isCurrentlyOnline) {
-    const quotaState = getOfflineWatchState();
-    const watchedSet = new Set(quotaState.allWatchedIds);
-
-    if (quotaState.reopenCount >= 2) {
-      orderedClips = orderedClips.filter((c) => watchedSet.has(String(c.id)));
-      if (!orderedClips.length) {
-        hitOfflineLimit = true;
-        offlineWallReason = "watched_only_mode";
-      }
-    } else {
-      const cap = quotaState.reopenCount === 0 ? 7 : 3;
-      if (orderedClips.length > cap) {
-        orderedClips = orderedClips.slice(0, cap);
-      }
-    }
-  }
-
-  const standalonePosts = isCurrentlyOnline
-    ? applyTabOrderingAndFilter(
-        posts.filter((p) => p.mediaType !== "text-reel" && matchesSearch(p, false)),
-        activeTab
-      )
-    : [];
+  const standalonePosts = applyTabOrderingAndFilter(
+    posts.filter((p) => p.mediaType !== "text-reel" && matchesSearch(p, false)),
+    activeTab
+  );
 
   if (!orderedClips.length && !standalonePosts.length) {
-    listEl.innerHTML = hitOfflineLimit
-      ? renderOfflineQuotaWall(offlineWallReason)
-      : `<div class="empty-state">${
-          isCurrentlyOnline
-            ? "No videos or posts yet. Tap + to create one."
-            : "No offline videos available yet. Turn on data to load clips."
-        }</div>`;
-    listEl.querySelector("#vz-retry-connection-btn")?.addEventListener("click", async () => {
-      const ok = await checkGatewayReachable({ force: true, timeoutMs: 2500 });
-      isCurrentlyOnline = ok;
-      renderHomeExperience(listEl, query, isHomeStillActive, onObserversReady);
-      if (ok) syncFromGateway(listEl, query, isHomeStillActive, onObserversReady);
-    });
+    listEl.innerHTML = `<div class="empty-state">No videos or posts yet. Tap + to create one.</div>`;
     return;
   }
 
@@ -1374,9 +1105,9 @@ function renderHomeExperience(
               <span class="reel-follow-plus">+</span>
             </div>
 
-            ${renderReelLikeButton(clipWithCleanComments)}
+            ${renderReelLikeButton(clipWithCleanComments, activeUser)}
             ${renderReelCommentButton(clipWithCleanComments)}
-            ${renderReelFavoriteButton(clipWithCleanComments)}
+            ${renderReelFavoriteButton(clipWithCleanComments, activeUser)}
 
             <button type="button" class="reel-rail-btn share-btn" data-id="${escapeHtml(clip.id)}" data-kind="video" aria-label="Share">
               ${renderSolidShareIcon()}
@@ -1406,12 +1137,6 @@ function renderHomeExperience(
       `;
     })
     .join("");
-
-  const offlineWallHtml = !isCurrentlyOnline
-    ? renderOfflineQuotaWall(
-        getOfflineWatchState().reopenCount >= 2 ? "watched_only_mode" : "offline_quota_cap"
-      )
-    : "";
 
   const postCardsHtml = standalonePosts
     .map((item) => {
@@ -1443,9 +1168,9 @@ function renderHomeExperience(
           </div>
 
           <div class="post-actions">
-            ${renderPostLikeButton(postWithCleanComments)}
+            ${renderPostLikeButton(postWithCleanComments, activeUser)}
             ${renderPostCommentButton(postWithCleanComments)}
-            ${renderPostFavoriteButton(postWithCleanComments)}
+            ${renderPostFavoriteButton(postWithCleanComments, activeUser)}
             <button type="button" class="action-btn share-btn" data-id="${escapeHtml(item.id)}" data-kind="post">Share</button>
           </div>
 
@@ -1455,19 +1180,11 @@ function renderHomeExperience(
     })
     .join("");
 
-  listEl.innerHTML = `${videoCardsHtml}${postCardsHtml}${offlineWallHtml}`;
-
-  listEl.querySelector("#vz-retry-connection-btn")?.addEventListener("click", async () => {
-    const ok = await checkGatewayReachable({ force: true, timeoutMs: 2500 });
-    isCurrentlyOnline = ok;
-    renderHomeExperience(listEl, query, isHomeStillActive, onObserversReady);
-    if (ok) syncFromGateway(listEl, query, isHomeStillActive, onObserversReady);
-  });
+  listEl.innerHTML = `${videoCardsHtml}${postCardsHtml}`;
 
   const gestureCleanups = [];
   const reelCards = Array.from(listEl.querySelectorAll(".reel-card"));
   reelCards.forEach((cardEl, index) => {
-    const clipId = cardEl.getAttribute("data-id") || "";
     const clipData = orderedClips[index];
     const videoEl = /** @type {HTMLVideoElement | null} */ (
       cardEl.querySelector("video.reel-video-el")
@@ -1505,13 +1222,6 @@ function renderHomeExperience(
       const detachGesture = attachReelGestures(cardEl, videoEl, isHomeStillActive);
       if (typeof detachGesture === "function") {
         gestureCleanups.push(detachGesture);
-      }
-    }
-
-    if (!isCurrentlyOnline && clipId) {
-      const watchResult = recordOfflineVideoWatch(clipId);
-      if (!watchResult.allowed && videoEl) {
-        videoEl.pause();
       }
     }
   });
@@ -1569,24 +1279,24 @@ function renderHomeExperience(
   const mutateItem = (kind, id, updater) => {
     if (kind === "video") {
       clips = clips.map((c) => (String(c.id) === String(id) ? updater(c) : c));
-      saveClips();
     } else {
       posts = posts.map((p) => (String(p.id) === String(id) ? updater(p) : p));
-      savePosts();
     }
   };
 
+  const commentOpts = { currentUser: activeUser || savedProfile || { name: "Member", email: "", handle: "" } };
+
   bindLikeButtons(listEl, mutateItem, (kind, id) => {
     updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
-  });
+  }, commentOpts);
 
   bindFavoriteButtons(listEl, mutateItem, (kind, id) => {
     updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
-  });
+  }, commentOpts);
 
   bindComments(listEl, mutateItem, (kind, id) => {
     updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
-  });
+  }, commentOpts);
 
   const openSoundSheetForClipId = (rawId) => {
     if (typeof onObserversReady === "function") {
@@ -1599,11 +1309,14 @@ function renderHomeExperience(
     openSoundDetailSheet({
       clip: matchedClip,
       allClips: clips,
-      onCreated: () => {
+      onCreated: (kind, createdItem) => {
         if (!isHomeStillActive()) return;
+        if (kind === "video" || kind === "photo") {
+          clips = [createdItem, ...clips];
+        } else if (createdItem) {
+          posts = [createdItem, ...posts];
+        }
         rebuildAvatarMap();
-        posts = loadPosts();
-        clips = loadClips();
         renderHomeExperience(listEl, query, isHomeStillActive, onObserversReady);
       },
       onSelectClip: (pickedClip) => {
@@ -1625,10 +1338,8 @@ function renderHomeExperience(
   });
 
   listEl.querySelectorAll(".share-btn").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
+    btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const activeUser = await requireUserAccess();
-      if (!activeUser) return;
       const id = btn.getAttribute("data-id");
       const rawKind = btn.getAttribute("data-kind");
       const kind = rawKind === "video" ? "video" : "post";
@@ -1638,38 +1349,16 @@ function renderHomeExperience(
       openShareSheetModal({
         item: currentItem,
         kind,
-        activeUser,
+        currentUser: activeUser || savedProfile,
         onIncrementShare: () => {
           mutateItem(kind, id, (item) => ({ ...item, shares: Number(item.shares || 0) + 1 }));
           updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
         },
         onDeleteItem: async () => {
-          const gatewayUrl = resolveGatewayUrl();
           if (kind === "video") {
-            const fileName = extractUploadFileName(currentItem.src);
-            if (fileName) {
-              const res = await fetchWithTimeout(
-                `${gatewayUrl}/api/storage/delete`,
-                {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    fileName,
-                    ownerEmail: activeUser.email || ""
-                  })
-                },
-                4000
-              );
-              if (!res.ok) {
-                const errData = await res.json().catch(() => ({}));
-                throw new Error(errData.error || "Failed to delete file on server");
-              }
-            }
             clips = clips.filter((c) => String(c.id) !== String(id));
-            saveClips();
           } else {
             posts = posts.filter((p) => String(p.id) !== String(id));
-            savePosts();
           }
           if (isHomeStillActive()) {
             renderHomeExperience(listEl, query, isHomeStillActive, onObserversReady);
