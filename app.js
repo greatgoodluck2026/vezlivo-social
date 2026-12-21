@@ -101,6 +101,16 @@ function setActiveNav(pageName, navButtons) {
   });
 }
 
+function syncActivityNavBadge(unreadActivity = 0) {
+  const count = Math.max(0, Number(unreadActivity) || 0);
+  const badge =
+    document.querySelector('#main-nav [data-nav-badge="activity"]') ||
+    document.querySelector('[data-nav-badge="activity"]');
+  if (!badge) return;
+  badge.textContent = String(count);
+  badge.classList.toggle("hidden", count <= 0);
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   document.body.classList.toggle("vezlivo-native", isNativeApp());
   document.body.classList.add("vz-purple-theme");
@@ -161,6 +171,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     renderPageNow(page, seq);
   };
+
+  window.addEventListener("vezlivo:activity-counts", (e) => {
+    const { unreadActivity = 0 } = e.detail || {};
+    syncActivityNavBadge(unreadActivity);
+  });
 
   window.addEventListener("vezlivo:account-hydrated", () => {
     remountNonHomeOrInitialPage();
