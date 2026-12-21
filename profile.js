@@ -127,7 +127,6 @@ function formatMemberSince(user, savedProfile) {
     const d = new Date(raw);
     if (!Number.isNaN(d.getTime())) {
       return `Member since ${d.toLocaleDateString("en-GB", {
-        day: "numeric",
         month: "short",
         year: "numeric"
       })}`;
@@ -155,10 +154,6 @@ function renderIcon(name, size = 16) {
       return `<svg ${attrs}><path d="m5 12 4.5 4.5L19 7"/></svg>`;
     case "calendar":
       return `<svg ${attrs}><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>`;
-    case "pin":
-      return `<svg ${attrs}><path d="M12 21s7-5.35 7-11.2A7 7 0 0 0 5 9.8C5 15.65 12 21 12 21Z"/><circle cx="12" cy="9.8" r="2.4"/></svg>`;
-    case "link":
-      return `<svg ${attrs}><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`;
     case "play":
       return `<svg ${attrs}><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>`;
     case "drafts":
@@ -178,26 +173,26 @@ function renderIcon(name, size = 16) {
 
 function renderEmptyVideoCard(title, subtitle) {
   return `
-    <div class="vz-profile-empty-card">
+    <div class="vz-profile-empty-card vz-profile-empty-card--mono">
       <div class="vz-profile-empty-art" aria-hidden="true">
         <svg width="84" height="72" viewBox="0 0 96 80" fill="none">
           <defs>
-            <linearGradient id="vzClapperGrad" x1="16" y1="8" x2="82" y2="74" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#c084fc" />
-              <stop offset="55%" stop-color="#7c3aed" />
-              <stop offset="100%" stop-color="#3b0764" />
+            <linearGradient id="vzMonoClapper" x1="16" y1="8" x2="82" y2="74" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#e5e7eb" />
+              <stop offset="55%" stop-color="#52525b" />
+              <stop offset="100%" stop-color="#18181b" />
             </linearGradient>
           </defs>
-          <rect x="18" y="28" width="60" height="42" rx="10" fill="url(#vzClapperGrad)" stroke="#e9d5ff" stroke-opacity="0.45" stroke-width="1.5" />
-          <path d="M20 29L74 14L77 25L23 39Z" fill="#9333ea" stroke="#f3e8ff" stroke-opacity="0.5" stroke-width="1.5" />
-          <path d="M33 25L39 34M48 21L54 30M63 17L69 26" stroke="#f5f3ff" stroke-width="3" stroke-linecap="round" />
+          <rect x="18" y="28" width="60" height="42" rx="10" fill="url(#vzMonoClapper)" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1.5" />
+          <path d="M20 29L74 14L77 25L23 39Z" fill="#71717a" stroke="#ffffff" stroke-opacity="0.4" stroke-width="1.5" />
+          <path d="M33 25L39 34M48 21L54 30M63 17L69 26" stroke="#ffffff" stroke-width="3" stroke-linecap="round" />
           <path d="M43 42L60 51L43 60Z" fill="#ffffff" />
-          <path d="M10 38L16 39M9 50L15 50M86 38L80 39M87 50L81 50" stroke="#d8b4fe" stroke-width="3" stroke-linecap="round" />
+          <path d="M10 38L16 39M9 50L15 50M86 38L80 39M87 50L81 50" stroke="#d4d4d8" stroke-width="3" stroke-linecap="round" />
         </svg>
       </div>
       <div class="vz-profile-empty-title">${escapeHtml(title)}</div>
       <div class="vz-profile-empty-sub">${escapeHtml(subtitle)}</div>
-      <button type="button" class="vz-profile-cta-btn" data-profile-create-video="1">
+      <button type="button" class="vz-profile-cta-btn vz-profile-cta-btn--mono" data-profile-create-video="1">
         ${renderIcon("video", 16)}
         <span>Create Video</span>
       </button>
@@ -239,7 +234,7 @@ function renderGridTile(item) {
 
   if (isTextReel) {
     const bgStyle =
-      item.bgStyle || "linear-gradient(155deg, #7c3aed 0%, #9333ea 55%, #16052b 100%)";
+      item.bgStyle || "linear-gradient(155deg, #27272a 0%, #18181b 55%, #09090b 100%)";
     return `
       <article class="vz-profile-tile vz-profile-tile-text" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}" style="background:${escapeHtml(bgStyle)};">
         <div class="vz-profile-tile-excerpt" style="font-weight:700;color:#ffffff;">${escapeHtml(label)}</div>
@@ -282,9 +277,8 @@ export function mountProfile(container, options = {}) {
   const displayName = user?.name || savedProfile?.name || "Member";
   const displayHandle = user?.handle || savedProfile?.handle || "@member";
   const rawHandle = displayHandle.startsWith("@") ? displayHandle : `@${displayHandle}`;
-  const displayBio = user?.bio ?? savedProfile?.bio ?? "Connect with friends, watch amazing videos, and be part of something bigger.";
-  const locationLabel = String(user?.location || savedProfile?.location || "Nigeria").trim();
-  const websiteLabel = String(user?.website || savedProfile?.website || "Vezlivo.app").trim();
+  // Bio is strictly user-authored; never inject a default bio for everyone.
+  const displayBio = String(user?.bio ?? savedProfile?.bio ?? "").trim();
   const memberSinceLabel = formatMemberSince(user, savedProfile);
   const bannerUrl = resolveAvatarUrl(user?.banner || savedProfile?.banner || options.bannerUrl || "");
   const initials = getInitials(displayName);
@@ -399,7 +393,7 @@ export function mountProfile(container, options = {}) {
           ${savedDrafts
             .map(
               (d) => `
-            <article class="post-card vz-profile-card-dark">
+            <article class="post-card vz-profile-card-mono">
               <div class="post-header">
                 <div>
                   <div class="post-author">${escapeHtml(d.author || displayName)}</div>
@@ -431,7 +425,7 @@ export function mountProfile(container, options = {}) {
                 ${textFavs
                   .map(
                     (fav) => `
-                  <article class="post-card vz-profile-card-dark">
+                  <article class="post-card vz-profile-card-mono">
                     <div class="post-header">
                       <div>
                         <div class="post-author">${escapeHtml(fav.title)}</div>
@@ -468,7 +462,7 @@ export function mountProfile(container, options = {}) {
           ${likedItems
             .map(
               (item) => `
-            <article class="post-card vz-profile-card-dark">
+            <article class="post-card vz-profile-card-mono">
               <div class="post-header">
                 <div>
                   <div class="post-author">${escapeHtml(item.title)}</div>
@@ -500,7 +494,7 @@ export function mountProfile(container, options = {}) {
               ${textOnlyPosts
                 .map(
                   (p) => `
-                <article class="post-card vz-profile-card-dark">
+                <article class="post-card vz-profile-card-mono">
                   <div class="post-meta">${escapeHtml(p.time || "")}</div>
                   <p class="post-body">${escapeHtml(p.body || "")}</p>
                   <div class="post-stats"><span>${renderIcon("heart", 12)} ${formatFavoriteCount(p.likes)} Likes</span></div>
@@ -515,9 +509,9 @@ export function mountProfile(container, options = {}) {
   };
 
   container.innerHTML = `
-    <div data-vz-profile-root="1" class="vz-profile-v2">
-      <div class="vz-profile-banner" style="${bannerUrl ? `background-image:url('${escapeHtml(bannerUrl)}');` : ""}">
-        <div class="vz-profile-banner-overlay"></div>
+    <div data-vz-profile-root="1" class="vz-profile-v2 vz-profile-mono">
+      <div class="vz-profile-banner vz-profile-banner--centered" style="${bannerUrl ? `background-image:url('${escapeHtml(bannerUrl)}');` : ""}">
+        <div class="vz-profile-banner-overlay vz-profile-banner-overlay--mono"></div>
         <header class="vz-profile-topbar">
           <button id="profile-back-btn" type="button" class="vz-profile-circle-btn" aria-label="Back" title="Back">
             ${renderIcon("back", 18)}
@@ -534,48 +528,41 @@ export function mountProfile(container, options = {}) {
         </header>
       </div>
 
-      <section class="vz-profile-hero">
-        <div class="vz-profile-hero-row">
-          <div class="vz-profile-avatar-wrap">
-            <div class="vz-profile-avatar">
-              ${
-                avatarSrc
-                  ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" onerror="this.remove();" />`
-                  : escapeHtml(initials)
-              }
-            </div>
-            <button id="profile-avatar-quick-btn" type="button" class="vz-profile-cam-badge" aria-label="Change photo" title="Change photo">
-              ${renderIcon("camera", 14)}
-            </button>
+      <section class="vz-profile-hero vz-profile-hero--centered">
+        <div class="vz-profile-avatar-wrap vz-profile-avatar-wrap--centered">
+          <div class="vz-profile-avatar vz-profile-avatar--mono">
+            ${
+              avatarSrc
+                ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" onerror="this.remove();" />`
+                : escapeHtml(initials)
+            }
           </div>
-
-          <div class="vz-profile-hero-actions">
-            <button id="toggle-edit-btn" type="button" class="vz-profile-edit-btn">
-              ${renderIcon("edit", 14)}
-              <span>Edit Profile</span>
-            </button>
-            <button id="profile-share-btn" type="button" class="vz-profile-circle-btn vz-profile-share-btn" aria-label="Share profile" title="Share profile">
-              ${renderIcon("share", 17)}
-            </button>
-          </div>
+          <button id="profile-avatar-quick-btn" type="button" class="vz-profile-cam-badge vz-profile-cam-badge--mono" aria-label="Change photo" title="Change photo">
+            ${renderIcon("camera", 14)}
+          </button>
         </div>
 
-        <div class="vz-profile-identity">
+        <div class="vz-profile-identity vz-profile-identity--centered">
           <h2 class="profile-name">
             ${escapeHtml(displayName)}
             ${user ? `<span class="vz-profile-verified" aria-label="Verified">${renderIcon("check", 12)}</span>` : ""}
           </h2>
           <div class="profile-handle">${escapeHtml(rawHandle)}${escapeHtml(ageLabel)}</div>
-          <div class="vz-profile-joined">${renderIcon("calendar", 14)} <span>${escapeHtml(memberSinceLabel)}</span></div>
+          <div class="vz-profile-joined vz-profile-joined--centered">${renderIcon("calendar", 14)} <span>${escapeHtml(memberSinceLabel)}</span></div>
           ${displayBio ? `<p class="profile-bio">${escapeHtml(displayBio)}</p>` : ""}
-
-          <div class="vz-profile-pills">
-            <span class="vz-profile-pill">${renderIcon("pin", 13)} <span>${escapeHtml(locationLabel)}</span></span>
-            <span class="vz-profile-pill vz-profile-pill-link">${renderIcon("link", 13)} <span>${escapeHtml(websiteLabel)}</span></span>
-          </div>
         </div>
 
-        <div class="vz-profile-stats">
+        <div class="vz-profile-hero-actions vz-profile-hero-actions--centered">
+          <button id="toggle-edit-btn" type="button" class="vz-profile-edit-btn vz-profile-edit-btn--mono">
+            ${renderIcon("edit", 14)}
+            <span>Edit Profile</span>
+          </button>
+          <button id="profile-share-btn" type="button" class="vz-profile-circle-btn vz-profile-share-btn" aria-label="Share profile" title="Share profile">
+            ${renderIcon("share", 17)}
+          </button>
+        </div>
+
+        <div class="vz-profile-stats vz-profile-stats--mono">
           <div class="stat-box">
             <strong>${Array.isArray(followedCreators) ? followedCreators.length : 0}</strong>
             <span>Following</span>
@@ -594,16 +581,16 @@ export function mountProfile(container, options = {}) {
       </section>
 
       <div class="vz-profile-tabs-v2" role="tablist" aria-label="Profile sections">
-        <button type="button" class="vz-profile-tab-v2 ${activeTab === "videos" ? "active" : ""}" data-profile-tab="videos">
+        <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "videos" ? "active" : ""}" data-profile-tab="videos">
           ${renderIcon("play", 13)} <span>Videos</span>
         </button>
-        <button type="button" class="vz-profile-tab-v2 ${activeTab === "drafts" ? "active" : ""}" data-profile-tab="drafts">
+        <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "drafts" ? "active" : ""}" data-profile-tab="drafts">
           ${renderIcon("drafts", 13)} <span>Drafts</span>
         </button>
-        <button type="button" class="vz-profile-tab-v2 ${activeTab === "likes" ? "active" : ""}" data-profile-tab="likes">
+        <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "likes" ? "active" : ""}" data-profile-tab="likes">
           ${renderIcon("heart", 13)} <span>Liked</span>
         </button>
-        <button type="button" class="vz-profile-tab-v2 ${activeTab === "favorites" ? "active" : ""}" data-profile-tab="favorites">
+        <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "favorites" ? "active" : ""}" data-profile-tab="favorites">
           ${renderIcon("bookmark", 13)} <span>Favorites</span>
         </button>
       </div>
@@ -620,7 +607,7 @@ export function mountProfile(container, options = {}) {
         aria-modal="true"
         aria-label="Edit Profile"
       >
-        <div class="vz-edit-sheet">
+        <div class="vz-edit-sheet vz-edit-sheet--mono">
           <div class="vz-edit-sheet-header">
             <button id="cancel-edit-profile-btn" type="button" class="vz-edit-cancel">Cancel</button>
             <span class="vz-edit-title">Edit Profile</span>
@@ -628,7 +615,7 @@ export function mountProfile(container, options = {}) {
           </div>
 
           <div class="vz-edit-avatar-block">
-            <div id="edit-avatar-preview" class="vz-edit-avatar-preview">
+            <div id="edit-avatar-preview" class="vz-edit-avatar-preview vz-edit-avatar-preview--mono">
               ${
                 avatarSrc
                   ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" />`
@@ -646,7 +633,7 @@ export function mountProfile(container, options = {}) {
             </label>
             <label>
               <span>Bio</span>
-              <textarea id="profile-bio-input" rows="3" placeholder="Write a short bio...">${escapeHtml(user ? displayBio : "")}</textarea>
+              <textarea id="profile-bio-input" rows="3" placeholder="Write your bio...">${escapeHtml(displayBio)}</textarea>
             </label>
             <div class="vz-edit-actions-row">
               <button id="edit-open-camera-btn" type="button">${renderIcon("camera", 14)} <span>Camera</span></button>
@@ -772,7 +759,7 @@ export function mountProfile(container, options = {}) {
       nameInputEl.value = latestUser ? (latestUser.name || displayName) : "";
     }
     if (bioInputEl) {
-      bioInputEl.value = latestUser ? (latestUser.bio ?? displayBio) : "";
+      bioInputEl.value = String(latestUser?.bio ?? latestProfile?.bio ?? "");
     }
     editModal.setAttribute("data-open", "true");
   };
