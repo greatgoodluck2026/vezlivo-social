@@ -158,6 +158,19 @@ function getUserToken(user, savedProfile) {
   return "";
 }
 
+function requestAuthPrompt(mode = "login") {
+  if (typeof window === "undefined") return;
+  if (typeof window.vezlivoRequireAuth === "function") {
+    window.vezlivoRequireAuth(mode);
+    return;
+  }
+  if (window.vezlivoAuth && typeof window.vezlivoAuth.open === "function") {
+    window.vezlivoAuth.open(mode);
+    return;
+  }
+  window.dispatchEvent(new CustomEvent("vezlivo:open-auth", { detail: { mode } }));
+}
+
 function isOwnedByUser(item, user, savedProfile) {
   const handles = [
     String(user?.handle || "").trim().toLowerCase(),
@@ -747,6 +760,8 @@ export function mountProfile(container, options = {}) {
       ? {
           ...prevUser,
           ...incomingUser,
+          avatarKey: incomingUser.avatarKey || prevUser?.avatarKey || "",
+          avatarUrl: extractAvatarUrl(incomingUser) || extractAvatarUrl(prevUser) || "",
           avatar: extractAvatarUrl(incomingUser) || extractAvatarUrl(prevUser) || ""
         }
       : prevUser;
@@ -755,6 +770,8 @@ export function mountProfile(container, options = {}) {
       ? {
           ...prevProfile,
           ...incomingProfile,
+          avatarKey: incomingProfile.avatarKey || prevProfile?.avatarKey || "",
+          avatarUrl: extractAvatarUrl(incomingProfile) || extractAvatarUrl(prevProfile) || "",
           avatar: extractAvatarUrl(incomingProfile) || extractAvatarUrl(prevProfile) || ""
         }
       : prevProfile;
@@ -768,12 +785,27 @@ export function mountProfile(container, options = {}) {
     stopBackgroundMediaForProfile();
     mountProfile(container, { ...options, ...nextDetail, activeTab });
   };
+
+  const onLoggedOut = () => {
+    cleanupProfileListeners();
+    setProfileSessionState({ user: null, profile: null });
+    if (!isProfileStillActive()) return;
+    stopBackgroundMediaForProfile();
+    if (onNavigate) {
+      onNavigate("home");
+    } else {
+      mountProfile(container, { ...options, user: null, profile: null, activeTab: "videos" });
+    }
+  };
+
   window.addEventListener("vezlivo:account-hydrated", onHydrated, { once: true });
+  window.addEventListener("vezlivo:account-logged-out", onLoggedOut, { once: true });
 
   const cleanupProfileListeners = () => {
     if (cleanedUp) return;
     cleanedUp = true;
     window.removeEventListener("vezlivo:account-hydrated", onHydrated);
+    window.removeEventListener("vezlivo:account-logged-out", onLoggedOut);
   };
 
   container.querySelector("#profile-back-btn")?.addEventListener("click", () => {
@@ -871,6 +903,10 @@ export function mountProfile(container, options = {}) {
     if (!isProfileStillActive() || !editModal) return;
     const latestUser = sessionState.user || user;
     const latestProfile = sessionState.profile || savedProfile;
+    if (!getUserUid(latestUser, latestProfile)) {
+      requestAuthPrompt("login");
+      return;
+    }
     pendingAvatarFile = null;
     pendingAvatarSrc = resolveAvatarUrl(extractAvatarUrl(latestUser) || extractAvatarUrl(latestProfile) || "");
     if (statusEl) statusEl.textContent = "";
@@ -951,53 +987,54 @@ export function mountProfile(container, options = {}) {
     const uid = getUserUid(latestUser, latestProfile);
     const token = getUserToken(latestUser, latestProfile);
 
+    if (!uid) {
+      closeEditModal();
+      requestAuthPrompt("login");
+      return;
+    }
+
     const newName = nameInputEl?.value.trim() || "";
     const newBio = bioInputEl?.value.trim() || "";
     const finalName = newName || displayName;
 
     let finalAvatar = resolveAvatarUrl(extractAvatarUrl(latestUser) || extractAvatarUrl(latestProfile) || "");
     let rawAvatarForDb = finalAvatar;
-    let savedLocallyOnly = false;
+    let avatarKey = latestUser?.avatarKey || latestProfile?.avatarKey || "";
 
     if (pendingAvatarFile) {
-      if (!uid) {
-        // Signed-out fallback: keep session preview without claiming R2 persistence.
-        finalAvatar = pendingAvatarSrc || finalAvatar;
-        rawAvatarForDb = finalAvatar;
-        savedLocallyOnly = true;
-      } else {
-        saveProfileBtn.disabled = true;
-        if (statusEl) statusEl.textContent = "Uploading photo to R2...";
+      saveProfileBtn.disabled = true;
+      if (statusEl) statusEl.textContent = "Uploading photo to R2...";
 
-        try {
-          const uploaded = await uploadAvatarFile(pendingAvatarFile, { uid, token });
-          const returnedUrl = extractAvatarUrl(uploaded) || uploaded.avatarUrl || "";
-          if (!returnedUrl) {
-            throw new Error("Upload succeeded without an avatar URL");
-          }
-          rawAvatarForDb = uploaded.rawAvatarUrl || returnedUrl;
-          finalAvatar = appendCacheBuster(rawAvatarForDb, Date.now());
-
-          await updateProfileBackend(
-            {
-              name: finalName,
-              bio: newBio,
-              avatar: rawAvatarForDb,
-              avatarUrl: rawAvatarForDb
-            },
-            { uid, token }
-          );
-        } catch (err) {
-          saveProfileBtn.disabled = false;
-          if (statusEl) {
-            statusEl.textContent = err?.message || "Could not save avatar to R2.";
-          }
-          return;
+      try {
+        const uploaded = await uploadAvatarFile(pendingAvatarFile, { uid, token });
+        const returnedUrl = extractAvatarUrl(uploaded) || uploaded.avatarUrl || "";
+        if (!returnedUrl) {
+          throw new Error("Upload succeeded without an avatar URL");
         }
+        avatarKey = uploaded.key || uploaded.objectKey || avatarKey;
+        rawAvatarForDb = uploaded.rawAvatarUrl || returnedUrl;
+        finalAvatar = appendCacheBuster(rawAvatarForDb, Date.now());
 
+        await updateProfileBackend(
+          {
+            name: finalName,
+            bio: newBio,
+            avatarKey,
+            avatar: rawAvatarForDb,
+            avatarUrl: rawAvatarForDb
+          },
+          { uid, token }
+        );
+      } catch (err) {
         saveProfileBtn.disabled = false;
+        if (statusEl) {
+          statusEl.textContent = err?.message || "Could not save avatar to R2.";
+        }
+        return;
       }
-    } else if (uid && (newName !== displayName || newBio !== displayBio)) {
+
+      saveProfileBtn.disabled = false;
+    } else if (newName !== displayName || newBio !== displayBio) {
       saveProfileBtn.disabled = true;
       if (statusEl) statusEl.textContent = "Saving profile...";
       try {
@@ -1019,6 +1056,7 @@ export function mountProfile(container, options = {}) {
       ...(latestUser || {}),
       name: finalName,
       bio: newBio,
+      avatarKey,
       avatar: finalAvatar,
       avatarUrl: rawAvatarForDb || finalAvatar
     };
@@ -1027,6 +1065,7 @@ export function mountProfile(container, options = {}) {
       name: finalName,
       handle: latestUser?.handle || rawHandle,
       bio: newBio,
+      avatarKey,
       avatar: finalAvatar,
       avatarUrl: rawAvatarForDb || finalAvatar
     };
@@ -1039,7 +1078,7 @@ export function mountProfile(container, options = {}) {
         detail: {
           user: nextUser,
           profile: nextProfile,
-          savedLocallyOnly
+          savedLocallyOnly: false
         }
       })
     );
