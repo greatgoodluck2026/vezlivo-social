@@ -11,7 +11,6 @@ import {
 } from "./activity.js";
 import { openCreateModal } from "./create.js";
 import { isNativeApp, readStoredSession } from "./platform.js";
-import { hydrateSessionOnBoot, mountAuthModal } from "./auth-ui.js";
 
 window.__vzBootReport?.("APP_LOADED", "module evaluated");
 
@@ -20,7 +19,6 @@ const GATED_PAGES = new Set(["activity", "profile"]);
 let activePage = "home";
 let navigationSeq = 0;
 let homeSessionActive = true;
-let authUI = null;
 
 export function isHomePageActive() {
   return activePage === "home" && homeSessionActive && !document.hidden;
@@ -38,6 +36,7 @@ export function requireAuth(mode = "login", onAuthed = null) {
     }
     return true;
   }
+  const authUI = window.vezlivoAuth;
   if (authUI && typeof authUI.open === "function") {
     authUI.open(mode);
   } else {
@@ -149,8 +148,6 @@ document.addEventListener("DOMContentLoaded", () => {
     document.body.classList.toggle("vezlivo-native", isNativeApp());
     document.body.classList.add("vz-purple-theme");
 
-    authUI = mountAuthModal(document.body);
-    window.vezlivoAuth = authUI;
     window.vezlivoRequireAuth = requireAuth;
 
     runSplash(2000);
@@ -218,10 +215,6 @@ document.addEventListener("DOMContentLoaded", () => {
       renderPageNow(page, seq);
     };
 
-    window.addEventListener("vezlivo:open-auth", (e) => {
-      authUI.open(e?.detail?.mode || "login");
-    });
-
     window.addEventListener("vezlivo:activity-counts", (e) => {
       const { unreadActivity = 0 } = e.detail || {};
       syncActivityNavBadge(unreadActivity);
@@ -260,7 +253,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (reactionEl && !isSignedIn()) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          authUI.open("register");
+          requireAuth("register");
         }
       },
       true
@@ -323,9 +316,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const initialSeq = ++navigationSeq;
     renderPageNow("home", initialSeq);
-    Promise.resolve(hydrateSessionOnBoot()).catch((err) => {
-      window.__vzBootReport?.("HYDRATE_ERR", err?.message || String(err));
-    });
     window.__vzBootReport?.("BOOT_OK", `activePage=${activePage}`);
   } catch (err) {
     console.error("Vezlivo boot error:", err);
