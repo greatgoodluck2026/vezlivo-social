@@ -466,7 +466,6 @@ export function mountProfile(container, options = {}) {
   const activeTab = options.activeTab || "videos";
   const onNavigate = typeof options.onNavigate === "function" ? options.onNavigate : null;
 
-  // Prefer hydrated sessionState when it matches the stored/passed uid so re-mounts after login keep fresh R2 data
   const candidateUser = options.user !== undefined ? options.user : sessionState.user || storedSession;
   const candidateProfile =
     options.profile !== undefined ? options.profile : sessionState.profile || storedSession;
@@ -881,8 +880,8 @@ export function mountProfile(container, options = {}) {
             <label for="profile-avatar-file" class="vz-edit-photo-btn">Change Profile Photo</label>
             <input id="profile-avatar-file" type="file" accept="image/*" class="hidden" />
             <div style="display:flex;gap:8px;margin-top:8px;justify-content:center;">
-              <button type="button" class="vz-edit-photo-btn" data-preset-avatar="${DEFAULT_AVATAR_KEYS.primary}">R2 Avatar 1</button>
-              <button type="button" class="vz-edit-photo-btn" data-preset-avatar="${DEFAULT_AVATAR_KEYS.secondary}">R2 Avatar 2</button>
+              <button type="button" class="vz-edit-photo-btn" data-preset-avatar="${DEFAULT_AVATAR_KEYS.primary}">Preset 1</button>
+              <button type="button" class="vz-edit-photo-btn" data-preset-avatar="${DEFAULT_AVATAR_KEYS.secondary}">Preset 2</button>
             </div>
           </div>
 
@@ -1204,7 +1203,7 @@ export function mountProfile(container, options = {}) {
       if (avatarPreviewEl) {
         avatarPreviewEl.innerHTML = `<img src="${escapeHtml(presetUrl)}" alt="Preset Avatar" />`;
       }
-      if (statusEl) statusEl.textContent = `Selected ${key} — tap Save to apply.`;
+      if (statusEl) statusEl.textContent = "Preset selected — tap Save to apply.";
     });
   });
 
@@ -1218,7 +1217,7 @@ export function mountProfile(container, options = {}) {
       if (avatarPreviewEl && isProfileStillActive()) {
         avatarPreviewEl.innerHTML = `<img src="${escapeHtml(dataUrl)}" alt="Preview" />`;
       }
-      if (statusEl) statusEl.textContent = "Photo ready — tap Save to upload to R2.";
+      if (statusEl) statusEl.textContent = "Photo ready — tap Save to apply.";
     } catch (_) {}
   });
 
@@ -1281,11 +1280,11 @@ export function mountProfile(container, options = {}) {
 
     try {
       if (pendingAvatarFile) {
-        if (statusEl) statusEl.textContent = "Uploading photo to R2...";
+        if (statusEl) statusEl.textContent = "Uploading photo...";
         const uploaded = await uploadAvatarFile(pendingAvatarFile, { uid, token });
         const returnedUrl = extractAnyAvatar(uploaded) || "";
         if (!returnedUrl) {
-          throw new Error("Upload succeeded without an avatar URL");
+          throw new Error("Could not save profile photo. Please try again.");
         }
         avatarKey = uploaded.key || uploaded.objectKey || avatarKey;
         rawAvatarForDb = uploaded.rawAvatarUrl || returnedUrl;
@@ -1302,7 +1301,7 @@ export function mountProfile(container, options = {}) {
           { uid, token }
         );
       } else if (pendingAvatarKey && pendingAvatarKey !== (latestUser?.avatarKey || latestProfile?.avatarKey || "")) {
-        if (statusEl) statusEl.textContent = "Saving R2 avatar...";
+        if (statusEl) statusEl.textContent = "Saving photo...";
         avatarKey = pendingAvatarKey;
         rawAvatarForDb = buildDefaultAvatarUrl(avatarKey);
         finalAvatar = appendCacheBuster(rawAvatarForDb, nowStamp);
@@ -1324,7 +1323,7 @@ export function mountProfile(container, options = {}) {
     } catch (err) {
       saveProfileBtn.disabled = false;
       if (statusEl) {
-        statusEl.textContent = err?.message || "Could not save avatar to R2.";
+        statusEl.textContent = err?.message || "Could not save profile changes. Please try again.";
       }
       return;
     }
