@@ -311,6 +311,67 @@ export async function uploadAvatarFile(file, { uid, token, timeoutMs = 15000 } =
   }
 }
 
+export async function uploadVideoFile(file, { uid, token, onProgress, timeoutMs = 120000 } = {}) {
+  if (!file) throw new Error("No video file selected");
+
+  const stored = readStoredSession();
+  const cleanUid = String(uid || stored?.uid || "").trim();
+  const effectiveToken = String(token || stored?.token || "").trim();
+
+  if (!cleanUid || cleanUid === "demo-user") {
+    throw new Error("Missing signed-in user ID for video upload");
+  }
+
+  const baseUrl = getBackendUrl();
+  const params = new URLSearchParams({
+    uid: cleanUid,
+    filename: file.name || "clip.mp4"
+  });
+
+  const headers = {
+    "Content-Type": file.type || "video/mp4"
+  };
+
+  if (effectiveToken) {
+    headers["Authorization"] = `Bearer ${effectiveToken}`;
+  } else {
+    headers["X-User-Id"] = cleanUid;
+  }
+
+  if (typeof onProgress === "function") onProgress(10);
+
+  const timeout = createTimeoutController(timeoutMs);
+  try {
+    const res = await fetch(`${baseUrl}/videos/upload?${params.toString()}`, {
+      method: "PUT",
+      headers,
+      body: file,
+      signal: timeout.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false || !data?.videoUrl) {
+      throw new Error(data.error || `Video upload failed (${res.status})`);
+    }
+    if (typeof onProgress === "function") onProgress(100);
+    return data;
+  } finally {
+    timeout.clear();
+  }
+}
+
+export async function fetchVideosBackend({ uid, token, timeoutMs = 8000 } = {}) {
+  const stored = readStoredSession();
+  const cleanUid = String(uid || stored?.uid || "").trim();
+  const effectiveToken = String(token || stored?.token || "").trim();
+  const query = cleanUid ? `?uid=${encodeURIComponent(cleanUid)}` : "";
+  return backendRequest(`/videos${query}`, {
+    method: "GET",
+    uid: cleanUid,
+    token: effectiveToken,
+    timeoutMs
+  });
+}
+
 export async function updateProfileBackend(patch, { uid, token, timeoutMs = 8000 } = {}) {
   const stored = readStoredSession();
   const cleanUid = String(uid || stored?.uid || "").trim();
