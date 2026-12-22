@@ -2,13 +2,22 @@ import { readStoredSession } from "./platform.js";
 
 const SESSION_STORAGE_KEY = "vezlivo_session_v1";
 const API_BASE = "https://vezlivo-api.workers.dev";
-const DEFAULT_AVATARS = [
-  "/assets/avatar-default.png",
-  "/assets/avatar-alt.png"
-];
+const R2_PUBLIC_BASE = "https://pub-YOUR_R2_BUCKET_ID.r2.dev"; // Replace with your R2 public URL or Worker /r2 proxy
+
+const AVATAR_KEYS = {
+  primary: "avatars/default-1.png",
+  secondary: "avatars/default-2.png"
+};
 
 function normalizeEmail(value) {
   return String(value || "").trim().toLowerCase();
+}
+
+function resolveAvatarUrl(keyOrUrl, fallbackKey = AVATAR_KEYS.primary) {
+  const raw = String(keyOrUrl || "").trim();
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const key = (raw || fallbackKey).replace(/^\/+/, "");
+  return `${R2_PUBLIC_BASE.replace(/\/+$/, "")}/${key}`;
 }
 
 function writeStoredSession(session) {
@@ -38,15 +47,15 @@ function emitSessionEvent(name, detail = {}) {
   window.dispatchEvent(new CustomEvent(name, { detail }));
 }
 
-async function requestEmailSession({ email, mode, avatarChoice }) {
+async function requestEmailSession({ email, mode, avatarKey }) {
   const endpoint = mode === "register" ? "/auth/register-email" : "/auth/login-email";
   const res = await fetch(`${API_BASE}${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       email,
-      avatar: avatarChoice || DEFAULT_AVATARS[0],
-      secondaryAvatar: DEFAULT_AVATARS[1]
+      avatarKey: avatarKey || AVATAR_KEYS.primary,
+      secondaryAvatarKey: AVATAR_KEYS.secondary
     })
   });
   if (!res.ok) {
@@ -61,11 +70,18 @@ export async function hydrateSessionOnBoot() {
     return null;
   }
 
+  const email = normalizeEmail(existing.email);
+  const avatarKey = existing.avatarKey || AVATAR_KEYS.primary;
+  const secondaryAvatarKey = existing.secondaryAvatarKey || AVATAR_KEYS.secondary;
+
   const hydrated = {
     ...existing,
-    email: normalizeEmail(existing.email),
-    avatar: existing.avatar || DEFAULT_AVATARS[0],
-    secondaryAvatar: existing.secondaryAvatar || DEFAULT_AVATARS[1]
+    uid: existing.uid || (email ? `email:${email}` : undefined),
+    email,
+    avatarKey,
+    secondaryAvatarKey,
+    avatarUrl: resolveAvatarUrl(existing.avatarUrl || avatarKey, AVATAR_KEYS.primary),
+    secondaryAvatarUrl: resolveAvatarUrl(existing.secondaryAvatarUrl || secondaryAvatarKey, AVATAR_KEYS.secondary)
   };
 
   writeStoredSession(hydrated);
@@ -109,12 +125,12 @@ export function mountAuthModal(rootEl = document.body) {
           </label>
           <div style="display:flex;gap:8px;font-size:12px;color:#cfc7e6;">
             <label style="flex:1;display:flex;align-items:center;gap:6px;padding:8px;border-radius:10px;border:1px solid rgba(255,255,255,0.16);cursor:pointer;">
-              <input type="radio" name="vzAvatar" value="${DEFAULT_AVATARS[0]}" checked />
-              Avatar 1
+              <input type="radio" name="vzAvatarKey" value="${AVATAR_KEYS.primary}" checked />
+              Avatar 1 (R2)
             </label>
             <label style="flex:1;display:flex;align-items:center;gap:6px;padding:8px;border-radius:10px;border:1px solid rgba(255,255,255,0.16);cursor:pointer;">
-              <input type="radio" name="vzAvatar" value="${DEFAULT_AVATARS[1]}" />
-              Avatar 2
+              <input type="radio" name="vzAvatarKey" value="${AVATAR_KEYS.secondary}" />
+              Avatar 2 (R2)
             </label>
           </div>
           <div id="vz-login-error" style="display:none;color:#ff8a9e;font-size:12px;"></div>
@@ -167,8 +183,8 @@ export function mountAuthModal(rootEl = document.body) {
     const email = normalizeEmail(emailEl?.value);
     if (!email) return;
 
-    const selectedAvatar =
-      backdrop.querySelector('input[name="vzAvatar"]:checked')?.value || DEFAULT_AVATARS[0];
+    const selectedAvatarKey =
+      backdrop.querySelector('input[name="vzAvatarKey"]:checked')?.value || AVATAR_KEYS.primary;
 
     try {
       let sessionData;
@@ -176,23 +192,33 @@ export function mountAuthModal(rootEl = document.body) {
         sessionData = await requestEmailSession({
           email,
           mode: currentMode,
-          avatarChoice: selectedAvatar
+          avatarKey: selectedAvatarKey
         });
       } catch (_) {
         sessionData = {
           uid: `email:${email}`,
           email,
-          avatar: selectedAvatar,
-          secondaryAvatar: DEFAULT_AVATARS[1],
+          avatarKey: selectedAvatarKey,
+          secondaryAvatarKey: AVATAR_KEYS.secondary,
           source: "local-fallback"
         };
       }
 
+      const resolvedEmail = normalizeEmail(sessionData?.email || email);
+      const resolvedAvatarKey = sessionData?.avatarKey || selectedAvatarKey;
+      const resolvedSecondaryKey = sessionData?.secondaryAvatarKey || AVATAR_KEYS.secondary;
+
       const nextSession = {
         ...sessionData,
-        email: normalizeEmail(sessionData?.email || email),
-        avatar: sessionData?.avatar || selectedAvatar,
-        secondaryAvatar: sessionData?.secondaryAvatar || DEFAULT_AVATARS[1]
+        uid: sessionData?.uid || `email:${resolvedEmail}`,
+        email: resolvedEmail,
+        avatarKey: resolvedAvatarKey,
+        secondaryAvatarKey: resolvedSecondaryKey,
+        avatarUrl: resolveAvatarUrl(sessionData?.avatarUrl || resolvedAvatarKey, AVATAR_KEYS.primary),
+        secondaryAvatarUrl: resolveAvatarUrl(
+          sessionData?.secondaryAvatarUrl || resolvedSecondaryKey,
+          AVATAR_KEYS.secondary
+        )
       };
 
       writeStoredSession(nextSession);
