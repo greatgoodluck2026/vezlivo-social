@@ -1,5 +1,13 @@
 export const BACKEND_API_URL = "https://vezlive-backend.vezlivo-api.workers.dev";
 
+const SESSION_STORAGE_KEYS = [
+  "vezlivo_user",
+  "vezlivo_session",
+  "vezlivo_auth_user",
+  "vz_user",
+  "vz_session_user"
+];
+
 export function isNativeApp() {
   return Boolean(
     typeof window !== "undefined" &&
@@ -62,13 +70,78 @@ export function getBackendUrl() {
   return normalizeUrl(BACKEND_API_URL);
 }
 
+export function readStoredSession() {
+  if (typeof window === "undefined") return null;
+  for (const key of SESSION_STORAGE_KEYS) {
+    for (const store of [localStorage, sessionStorage]) {
+      try {
+        const raw = store?.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          const user = parsed.user && typeof parsed.user === "object" ? parsed.user : parsed;
+          const uid = String(user.uid || user.id || parsed.uid || "").trim();
+          const token = String(parsed.token || user.token || "").trim();
+          if (uid || token) {
+            return { ...user, uid, token };
+          }
+        }
+      } catch (_) {}
+    }
+  }
+  return null;
+}
+
+export function writeStoredSession(session = {}) {
+  if (typeof window === "undefined") return;
+  const existing = readStoredSession() || {};
+  const merged = {
+    ...existing,
+    ...session,
+    uid: String(session.uid || session.user?.uid || existing.uid || "").trim(),
+    token: String(session.token || existing.token || "").trim()
+  };
+  const serialized = JSON.stringify(merged);
+  for (const store of [localStorage, sessionStorage]) {
+    try {
+      store?.setItem("vezlivo_user", serialized);
+    } catch (_) {}
+  }
+  try {
+    window.__VEZLIVO_UID__ = merged.uid;
+    window.__VEZLIVO_AUTH_TOKEN__ = merged.token;
+  } catch (_) {}
+}
+
+export function clearStoredSession() {
+  if (typeof window === "undefined") return;
+  for (const key of [...SESSION_STORAGE_KEYS, "vezlivo_auth", "vz_auth_token"]) {
+    for (const store of [localStorage, sessionStorage]) {
+      try {
+        store?.removeItem(key);
+      } catch (_) {}
+    }
+  }
+  try {
+    window.__VEZLIVO_UID__ = "";
+    window.__VEZLIVO_AUTH_TOKEN__ = "";
+  } catch (_) {}
+}
+
 export async function backendRequest(path, { method = "GET", body, uid, token, timeoutMs = 4500 } = {}) {
   const baseUrl = getBackendUrl();
   const normalizedPath = String(path || "").startsWith("/") ? path : `/${path}`;
   const headers = { "Content-Type": "application/json" };
 
-  if (uid) headers["X-User-Id"] = uid;
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const stored = readStoredSession();
+  const effectiveToken = String(token || stored?.token || "").trim();
+  const effectiveUid = String(uid || stored?.uid || "").trim();
+
+  if (effectiveToken) {
+    headers["Authorization"] = `Bearer ${effectiveToken}`;
+  } else if (effectiveUid) {
+    headers["X-User-Id"] = effectiveUid;
+  }
 
   const timeout = createTimeoutController(timeoutMs);
   try {
@@ -88,10 +161,67 @@ export async function backendRequest(path, { method = "GET", body, uid, token, t
   }
 }
 
+export async function registerAccount({ name, handle, password, timeoutMs = 8000 } = {}) {
+  const data = await backendRequest("/auth/register", {
+    method: "POST",
+    body: { name, handle, password },
+    timeoutMs
+  });
+  const user = data.user || { uid: data.uid, name, handle };
+  writeStoredSession({
+    ...user,
+    uid: data.uid || user.uid,
+    token: data.token || ""
+  });
+  return data;
+}
+
+export async function loginAccount({ handle, password, timeoutMs = 8000 } = {}) {
+  const data = await backendRequest("/auth/login", {
+    method: "POST",
+    body: { handle, password },
+    timeoutMs
+  });
+  const user = data.user || { uid: data.uid, handle };
+  writeStoredSession({
+    ...user,
+    uid: data.uid || user.uid,
+    token: data.token || ""
+  });
+  return data;
+}
+
+export async function logoutAccount({ token, timeoutMs = 5000 } = {}) {
+  try {
+    await backendRequest("/auth/logout", {
+      method: "POST",
+      token,
+      timeoutMs
+    });
+  } catch (_) {}
+  clearStoredSession();
+}
+
+export async function fetchMeBackend({ uid, token, timeoutMs = 6000 } = {}) {
+  const stored = readStoredSession();
+  const effectiveUid = String(uid || stored?.uid || "").trim();
+  const effectiveToken = String(token || stored?.token || "").trim();
+  const query = effectiveUid ? `?uid=${encodeURIComponent(effectiveUid)}` : "";
+  return backendRequest(`/me${query}`, {
+    method: "GET",
+    uid: effectiveUid,
+    token: effectiveToken,
+    timeoutMs
+  });
+}
+
 export async function uploadAvatarFile(file, { uid, token, timeoutMs = 15000 } = {}) {
   if (!file) throw new Error("No image file selected");
 
-  const cleanUid = String(uid || "").trim();
+  const stored = readStoredSession();
+  const cleanUid = String(uid || stored?.uid || "").trim();
+  const effectiveToken = String(token || stored?.token || "").trim();
+
   if (!cleanUid || cleanUid === "demo-user") {
     throw new Error("Missing signed-in user ID for avatar upload");
   }
@@ -99,11 +229,14 @@ export async function uploadAvatarFile(file, { uid, token, timeoutMs = 15000 } =
   const baseUrl = getBackendUrl();
   const contentType = file.type || "image/jpeg";
   const headers = {
-    "Content-Type": contentType,
-    "X-User-Id": cleanUid
+    "Content-Type": contentType
   };
 
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+  if (effectiveToken) {
+    headers["Authorization"] = `Bearer ${effectiveToken}`;
+  } else {
+    headers["X-User-Id"] = cleanUid;
+  }
 
   const timeout = createTimeoutController(timeoutMs);
   try {
@@ -122,6 +255,13 @@ export async function uploadAvatarFile(file, { uid, token, timeoutMs = 15000 } =
     const version = data.updatedAt || Date.now();
     const avatarUrl = rawUrl ? appendCacheBuster(rawUrl, version) : "";
 
+    writeStoredSession({
+      uid: cleanUid,
+      token: effectiveToken,
+      avatar: rawUrl || avatarUrl,
+      avatarUrl: rawUrl || avatarUrl
+    });
+
     return {
       ...data,
       key: data.key || data.objectKey || "",
@@ -134,14 +274,24 @@ export async function uploadAvatarFile(file, { uid, token, timeoutMs = 15000 } =
 }
 
 export async function updateProfileBackend(patch, { uid, token, timeoutMs = 8000 } = {}) {
-  const cleanUid = String(uid || "").trim();
+  const stored = readStoredSession();
+  const cleanUid = String(uid || stored?.uid || "").trim();
+  const effectiveToken = String(token || stored?.token || "").trim();
   if (!cleanUid) throw new Error("Missing signed-in user ID for profile update");
 
-  return backendRequest(`/profile?uid=${encodeURIComponent(cleanUid)}`, {
+  const data = await backendRequest(`/profile?uid=${encodeURIComponent(cleanUid)}`, {
     method: "PATCH",
     body: patch,
     uid: cleanUid,
-    token,
+    token: effectiveToken,
     timeoutMs
   });
+
+  writeStoredSession({
+    ...(data.user || {}),
+    uid: cleanUid,
+    token: effectiveToken
+  });
+
+  return data;
 }
