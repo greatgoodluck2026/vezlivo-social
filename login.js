@@ -94,7 +94,7 @@ export async function hydrateSessionOnBoot() {
 
 export function mountAuthModal(rootEl = document.body) {
   if (!rootEl) {
-    return { open: () => {}, close: () => {}, isOpen: () => false };
+    return { open: () => {}, close: () => {}, skipToHome: () => {}, isOpen: () => false };
   }
 
   let screen = rootEl.querySelector("#vz-login-screen");
@@ -265,6 +265,16 @@ export function mountAuthModal(rootEl = document.body) {
     setError("");
   };
 
+  const skipToHome = () => {
+    close();
+    emitSessionEvent("vezlivo:auth-skipped", { target: "home" });
+    if (typeof window.vezlivoNavigate === "function") {
+      window.vezlivoNavigate("home");
+    } else {
+      window.dispatchEvent(new CustomEvent("vezlivo:navigate", { detail: { page: "home" } }));
+    }
+  };
+
   const open = (mode = "login") => {
     applyMode(mode);
     const existing = getCurrentSession();
@@ -273,7 +283,7 @@ export function mountAuthModal(rootEl = document.body) {
     screen.setAttribute("aria-hidden", "false");
   };
 
-  skipBtn?.addEventListener("click", close);
+  skipBtn?.addEventListener("click", skipToHome);
 
   togglePassBtn?.addEventListener("click", () => {
     if (!passEl) return;
@@ -355,6 +365,7 @@ export function mountAuthModal(rootEl = document.body) {
   const api = {
     open,
     close,
+    skipToHome,
     isOpen: () => screen.style.display === "flex",
     logout: () => {
       writeStoredSession(null);
@@ -366,4 +377,3 @@ export function mountAuthModal(rootEl = document.body) {
   window.vezlivoAuth = api;
   return api;
 }
-
