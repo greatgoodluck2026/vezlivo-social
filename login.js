@@ -1,13 +1,15 @@
-import { readStoredSession } from "./platform.js";
+import { readStoredSession, getBackendUrl, writeStoredSession as writePlatformSession, clearStoredSession } from "./platform.js";
 
 const SESSION_STORAGE_KEY = "vezlivo_session_v1";
-const API_BASE = "https://vezlivo-api.workers.dev";
-const R2_PUBLIC_BASE = API_BASE; // Serves default R2 avatars from Worker /avatars/*
 
 const AVATAR_KEYS = {
   primary: "avatars/default-1.png",
   secondary: "avatars/default-2.png"
 };
+
+function getApiBase() {
+  return getBackendUrl() || "";
+}
 
 function normalizeEmail(value) {
   return String(value || "").trim().toLowerCase();
@@ -17,7 +19,7 @@ function resolveAvatarUrl(keyOrUrl, fallbackKey = AVATAR_KEYS.primary) {
   const raw = String(keyOrUrl || "").trim();
   if (/^https?:\/\//i.test(raw)) return raw;
   const key = (raw || fallbackKey).replace(/^\/+/, "");
-  const base = R2_PUBLIC_BASE.replace(/\/+$/, "");
+  const base = getApiBase();
   if (key.startsWith("avatars/")) {
     return `${base}/avatars/${encodeURIComponent(key)}`;
   }
@@ -28,9 +30,11 @@ function writeStoredSession(session) {
   try {
     if (!session) {
       localStorage.removeItem(SESSION_STORAGE_KEY);
+      clearStoredSession?.();
       return;
     }
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    writePlatformSession?.(session);
   } catch (_) {}
 }
 
@@ -53,7 +57,7 @@ function emitSessionEvent(name, detail = {}) {
 
 async function requestEmailSession({ email, password, mode, avatarKey }) {
   const endpoint = mode === "register" ? "/auth/register-email" : "/auth/login-email";
-  const res = await fetch(`${API_BASE}${endpoint}`, {
+  const res = await fetch(`${getApiBase()}${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -385,3 +389,4 @@ export function mountAuthModal(rootEl = document.body) {
   window.vezlivoAuth = api;
   return api;
 }
+
