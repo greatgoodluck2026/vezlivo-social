@@ -10,7 +10,7 @@ import {
   mergeInboxMessages
 } from "./activity.js";
 import { openCreateModal } from "./create.js";
-import { isNativeApp, readStoredSession } from "./platform.js";
+import { isNativeApp, readStoredSession, clearStoredSession } from "./platform.js";
 
 window.__vzBootReport?.("APP_LOADED", "module evaluated");
 
@@ -26,7 +26,12 @@ export function isHomePageActive() {
 
 export function isSignedIn() {
   const session = readStoredSession();
-  return Boolean(session && (session.token || session.uid));
+  if (!session || typeof session !== "object") return false;
+  const token = String(session.token || "").trim();
+  const uid = String(session.uid || "").trim();
+  if (!token) return false;
+  if (!uid || uid === "demo-user" || uid === "guest") return false;
+  return true;
 }
 
 export function requireAuth(mode = "login", onAuthed = null) {
@@ -165,6 +170,10 @@ document.addEventListener("DOMContentLoaded", () => {
     document.body.classList.add("vz-purple-theme");
 
     window.vezlivoRequireAuth = requireAuth;
+    window.vezlivoForceLogout = () => {
+      clearStoredSession();
+      window.dispatchEvent(new CustomEvent("vezlivo:account-logged-out", {}));
+    };
 
     runSplash(2000);
     setTimeout(hideSplashFallback, 3500);
@@ -272,7 +281,6 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
 
-    // Block reactions for guests before any reaction handler runs
     document.addEventListener(
       "click",
       (e) => {
