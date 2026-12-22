@@ -135,184 +135,196 @@ function syncActivityNavBadge(unreadActivity = 0) {
   badge.classList.toggle("hidden", count <= 0);
 }
 
+function hideSplashFallback() {
+  const splash = document.getElementById("splash-screen");
+  if (!splash) return;
+  splash.classList.add("hidden", "is-hidden", "fade-out");
+  splash.style.display = "none";
+}
+
 document.addEventListener("DOMContentLoaded", () => {
-  document.body.classList.toggle("vezlivo-native", isNativeApp());
-  document.body.classList.add("vz-purple-theme");
+  try {
+    document.body.classList.toggle("vezlivo-native", isNativeApp());
+    document.body.classList.add("vz-purple-theme");
 
-  authUI = mountAuthModal(document.body);
-  window.vezlivoAuth = authUI;
-  window.vezlivoRequireAuth = requireAuth;
+    authUI = mountAuthModal(document.body);
+    window.vezlivoAuth = authUI;
+    window.vezlivoRequireAuth = requireAuth;
 
-  runSplash(2000);
+    runSplash(2000);
 
-  const viewContainer = /** @type {HTMLElement | null} */ (document.getElementById("app-view"));
-  const navButtons = Array.from(document.querySelectorAll("#main-nav .nav-btn"));
-  const createNavBtn = /** @type {HTMLElement | null} */ (document.getElementById("nav-create-btn"));
+    const viewContainer = /** @type {HTMLElement | null} */ (document.getElementById("app-view"));
+    const navButtons = Array.from(document.querySelectorAll("#main-nav .nav-btn"));
+    const createNavBtn = /** @type {HTMLElement | null} */ (document.getElementById("nav-create-btn"));
 
-  const renderPageNow = (pageName, seqAtStart) => {
-    if (!viewContainer || !PAGES[pageName]) return;
-    if (seqAtStart !== navigationSeq) return;
+    const renderPageNow = (pageName, seqAtStart) => {
+      if (!viewContainer || !PAGES[pageName]) return;
+      if (seqAtStart !== navigationSeq) return;
 
-    stopActiveVideos(viewContainer, { unload: pageName !== "home" });
+      stopActiveVideos(viewContainer, { unload: pageName !== "home" });
 
-    activePage = pageName;
-    homeSessionActive = pageName === "home";
-    setActiveNav(pageName, navButtons);
+      activePage = pageName;
+      homeSessionActive = pageName === "home";
+      setActiveNav(pageName, navButtons);
 
-    if (pageName !== "home") {
-      viewContainer.innerHTML = "";
-    }
-
-    PAGES[pageName](viewContainer, {
-      onNavigate: (targetPage) => navigateTo(targetPage)
-    });
-
-    if (pageName !== "home") {
-      stopActiveVideos(viewContainer, { unload: true });
-    }
-  };
-
-  const remountNonHomeOrInitialPage = () => {
-    if (!viewContainer) return;
-    if (activePage === "home") {
-      return;
-    }
-    const seq = ++navigationSeq;
-    renderPageNow(activePage, seq);
-  };
-
-  const navigateTo = async (page) => {
-    if (!PAGES[page] || !viewContainer) return;
-
-    if (GATED_PAGES.has(page) && !requireAuth("login")) {
-      setActiveNav(activePage, navButtons);
-      return;
-    }
-
-    const seq = ++navigationSeq;
-
-    if (page !== "home") {
-      activePage = page;
-      homeSessionActive = false;
-      setActiveNav(page, navButtons);
-      stopActiveVideos(viewContainer, { unload: true });
-    } else {
-      stopActiveVideos(viewContainer, { unload: false });
-    }
-
-    if (seq !== navigationSeq) {
-      renderPageNow(activePage, navigationSeq);
-      return;
-    }
-    renderPageNow(page, seq);
-  };
-
-  window.addEventListener("vezlivo:open-auth", (e) => {
-    authUI.open(e?.detail?.mode || "login");
-  });
-
-  window.addEventListener("vezlivo:activity-counts", (e) => {
-    const { unreadActivity = 0 } = e.detail || {};
-    syncActivityNavBadge(unreadActivity);
-  });
-
-  window.addEventListener("vezlivo:account-hydrated", () => {
-    remountNonHomeOrInitialPage();
-  });
-
-  window.addEventListener("vezlivo:account-logged-out", () => {
-    if (GATED_PAGES.has(activePage)) {
-      const seq = ++navigationSeq;
-      renderPageNow("home", seq);
-    }
-  });
-
-  window.addEventListener("vezlivo:create-closed", () => {
-    if (activePage === "create") {
-      activePage = "home";
-      setActiveNav("home", navButtons);
-    }
-    if (activePage === "home" && !document.hidden) {
-      homeSessionActive = true;
-    }
-  });
-
-  // Block reactions for guests before any reaction handler runs
-  document.addEventListener(
-    "click",
-    (e) => {
-      const target = e.target instanceof Element ? e.target : null;
-      if (!target) return;
-      const reactionEl = target.closest(
-        "[data-action='like'], [data-action='favorite'], [data-action='comment'], [data-action='react'], .like-btn, .favorite-btn, .comment-btn, .react-btn"
-      );
-      if (reactionEl && !isSignedIn()) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        authUI.open("register");
+      if (pageName !== "home") {
+        viewContainer.innerHTML = "";
       }
-    },
-    true
-  );
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      homeSessionActive = false;
-      silenceAllDocumentMedia({ unload: false });
-    } else if (activePage === "home") {
-      homeSessionActive = true;
-    }
-  });
+      PAGES[pageName](viewContainer, {
+        onNavigate: (targetPage) => navigateTo(targetPage)
+      });
 
-  navButtons.forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      const page = btn.getAttribute("data-page");
-      if (!page) return;
+      if (pageName !== "home") {
+        stopActiveVideos(viewContainer, { unload: true });
+      }
+    };
+
+    const remountNonHomeOrInitialPage = () => {
+      if (!viewContainer) return;
+      if (activePage === "home") {
+        return;
+      }
+      const seq = ++navigationSeq;
+      renderPageNow(activePage, seq);
+    };
+
+    const navigateTo = async (page) => {
+      if (!PAGES[page] || !viewContainer) return;
+
       if (GATED_PAGES.has(page) && !requireAuth("login")) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
         setActiveNav(activePage, navButtons);
         return;
       }
+
+      const seq = ++navigationSeq;
+
       if (page !== "home") {
         activePage = page;
         homeSessionActive = false;
+        setActiveNav(page, navButtons);
         stopActiveVideos(viewContainer, { unload: true });
+      } else {
+        stopActiveVideos(viewContainer, { unload: false });
       }
-      navigateTo(page);
-    });
-  });
 
-  if (createNavBtn) {
-    createNavBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-
-      if (!requireAuth("register")) {
-        setActiveNav(activePage, navButtons);
+      if (seq !== navigationSeq) {
+        renderPageNow(activePage, navigationSeq);
         return;
       }
+      renderPageNow(page, seq);
+    };
 
-      ++navigationSeq;
-      activePage = "create";
-      homeSessionActive = false;
-      setActiveNav("create", navButtons);
-      stopActiveVideos(viewContainer, { unload: true });
-      if (typeof window.openVezlivoCreateModal === "function") {
-        window.openVezlivoCreateModal();
-      } else {
-        openCreateModal({
-          onCreated: () => {
-            remountNonHomeOrInitialPage();
-          }
-        });
+    window.addEventListener("vezlivo:open-auth", (e) => {
+      authUI.open(e?.detail?.mode || "login");
+    });
+
+    window.addEventListener("vezlivo:activity-counts", (e) => {
+      const { unreadActivity = 0 } = e.detail || {};
+      syncActivityNavBadge(unreadActivity);
+    });
+
+    window.addEventListener("vezlivo:account-hydrated", () => {
+      remountNonHomeOrInitialPage();
+    });
+
+    window.addEventListener("vezlivo:account-logged-out", () => {
+      if (GATED_PAGES.has(activePage)) {
+        const seq = ++navigationSeq;
+        renderPageNow("home", seq);
       }
     });
-  }
 
-  const initialSeq = ++navigationSeq;
-  renderPageNow("home", initialSeq);
-  hydrateSessionOnBoot();
+    window.addEventListener("vezlivo:create-closed", () => {
+      if (activePage === "create") {
+        activePage = "home";
+        setActiveNav("home", navButtons);
+      }
+      if (activePage === "home" && !document.hidden) {
+        homeSessionActive = true;
+      }
+    });
+
+    // Block reactions for guests before any reaction handler runs
+    document.addEventListener(
+      "click",
+      (e) => {
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target) return;
+        const reactionEl = target.closest(
+          "[data-action='like'], [data-action='favorite'], [data-action='comment'], [data-action='react'], .like-btn, .favorite-btn, .comment-btn, .react-btn"
+        );
+        if (reactionEl && !isSignedIn()) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          authUI.open("register");
+        }
+      },
+      true
+    );
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        homeSessionActive = false;
+        silenceAllDocumentMedia({ unload: false });
+      } else if (activePage === "home") {
+        homeSessionActive = true;
+      }
+    });
+
+    navButtons.forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const page = btn.getAttribute("data-page");
+        if (!page) return;
+        if (GATED_PAGES.has(page) && !requireAuth("login")) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setActiveNav(activePage, navButtons);
+          return;
+        }
+        if (page !== "home") {
+          activePage = page;
+          homeSessionActive = false;
+          stopActiveVideos(viewContainer, { unload: true });
+        }
+        navigateTo(page);
+      });
+    });
+
+    if (createNavBtn) {
+      createNavBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (!requireAuth("register")) {
+          setActiveNav(activePage, navButtons);
+          return;
+        }
+
+        ++navigationSeq;
+        activePage = "create";
+        homeSessionActive = false;
+        setActiveNav("create", navButtons);
+        stopActiveVideos(viewContainer, { unload: true });
+        if (typeof window.openVezlivoCreateModal === "function") {
+          window.openVezlivoCreateModal();
+        } else {
+          openCreateModal({
+            onCreated: () => {
+              remountNonHomeOrInitialPage();
+            }
+          });
+        }
+      });
+    }
+
+    const initialSeq = ++navigationSeq;
+    renderPageNow("home", initialSeq);
+    hydrateSessionOnBoot();
+  } catch (err) {
+    console.error("Vezlivo boot error:", err);
+    hideSplashFallback();
+  }
 });
 
 export { getInboxMessages, saveInboxMessages, mergeInboxMessages };
