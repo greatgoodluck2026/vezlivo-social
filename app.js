@@ -9,16 +9,17 @@ import {
   saveInboxMessages,
   mergeInboxMessages
 } from "./activity.js";
-import { openCreateModal } from "./create.js";
-import { isNativeApp, readStoredSession, clearStoredSession } from "./platform.js";
+import { isNativeApp, readStoredSession, clearStoredSession, getBackendUrl } from "./platform.js";
 
 window.__vzBootReport?.("APP_LOADED", "module evaluated");
 
 const GATED_PAGES = new Set(["activity", "profile"]);
+const GOOGLE_CLIENT_ID = window.__VEZLIVO_GOOGLE_CLIENT_ID__ || "";
 
 let activePage = "home";
 let navigationSeq = 0;
 let homeSessionActive = true;
+let googleGsiLoading = null;
 
 export function isHomePageActive() {
   return activePage === "home" && homeSessionActive && !document.hidden;
@@ -64,6 +65,97 @@ async function initAuthLayer() {
   } catch (err) {
     window.__vzBootReport?.("AUTH_FAIL", err?.message || String(err));
   }
+}
+
+function loadGoogleIdentityScript() {
+  if (window.google?.accounts?.id) return Promise.resolve(window.google.accounts.id);
+  if (googleGsiLoading) return googleGsiLoading;
+
+  googleGsiLoading = new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[data-vz-gsi="1"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve(window.google?.accounts?.id), { once: true });
+      existing.addEventListener("error", () => reject(new Error("Google sign-in unavailable.")), { once: true });
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.defer = true;
+    script.dataset.vzGsi = "1";
+    script.onload = () => resolve(window.google?.accounts?.id);
+    script.onerror = () => reject(new Error("Google sign-in unavailable."));
+    document.head.appendChild(script);
+  });
+
+  return googleGsiLoading;
+}
+
+async function handleGoogleSignIn() {
+  if (!GOOGLE_CLIENT_ID) {
+    window.dispatchEvent(
+      new CustomEvent("vezlivo:google-auth-error", {
+        detail: { message: "Google sign-in is not configured yet." }
+      })
+    );
+    return;
+  }
+
+  const gsi = await loadGoogleIdentityScript();
+  if (!gsi) {
+    throw new Error("Google sign-in is unavailable right now.");
+  }
+
+  gsi.initialize({
+    client_id: GOOGLE_CLIENT_ID,
+    callback: async (response) => {
+      const credential = String(response?.credential || "").trim();
+      if (!credential) return;
+
+      try {
+        const res = await fetch(`${getBackendUrl()}/auth/google`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ credential })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          throw new Error(data?.error || "Could not complete Google sign-in.");
+        }
+
+        const nextSession = {
+          ...data,
+          ...(data.user || {}),
+          token: data.token || data.user?.token || ""
+        };
+
+        window.vezlivoSession = nextSession;
+        window.vezlivoAuth?.close?.();
+        window.dispatchEvent(
+          new CustomEvent("vezlivo:account-hydrated", {
+            detail: {
+              session: nextSession,
+              user: nextSession,
+              profile: nextSession
+            }
+          })
+        );
+      } catch (err) {
+        window.dispatchEvent(
+          new CustomEvent("vezlivo:google-auth-error", {
+            detail: {
+              message:
+                err instanceof Error
+                  ? err.message
+                  : "Could not complete Google sign-in. Please try again."
+            }
+          })
+        );
+      }
+    }
+  });
+
+  gsi.prompt();
 }
 
 function silenceAllDocumentMedia({ unload = false } = {}) {
@@ -172,6 +264,7 @@ document.addEventListener("DOMContentLoaded", () => {
     window.vezlivoRequireAuth = requireAuth;
     window.vezlivoForceLogout = () => {
       clearStoredSession();
+      window.vezlivoAuth?.close?.();
       window.dispatchEvent(new CustomEvent("vezlivo:account-logged-out", {}));
     };
 
@@ -255,6 +348,21 @@ document.addEventListener("DOMContentLoaded", () => {
       window.vezlivoAuth?.open?.(e?.detail?.mode || "login");
     });
 
+    window.addEventListener("vezlivo:google-auth-requested", () => {
+      void handleGoogleSignIn().catch((err) => {
+        window.dispatchEvent(
+          new CustomEvent("vezlivo:google-auth-error", {
+            detail: {
+              message:
+                err instanceof Error
+                  ? err.message
+                  : "Could not complete Google sign-in. Please try again."
+            }
+          })
+        );
+      });
+    });
+
     window.addEventListener("vezlivo:activity-counts", (e) => {
       const { unreadActivity = 0 } = e.detail || {};
       syncActivityNavBadge(unreadActivity);
@@ -265,10 +373,9 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     window.addEventListener("vezlivo:account-logged-out", () => {
-      if (GATED_PAGES.has(activePage)) {
-        const seq = ++navigationSeq;
-        renderPageNow("home", seq);
-      }
+      window.vezlivoAuth?.close?.();
+      const seq = ++navigationSeq;
+      renderPageNow("home", seq);
     });
 
     window.addEventListener("vezlivo:create-closed", () => {
@@ -344,6 +451,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (typeof window.openVezlivoCreateModal === "function") {
           window.openVezlivoCreateModal();
         } else {
+          const { openCreateModal } = await import("./create.js");
           openCreateModal({
             onCreated: () => {
               remountNonHomeOrInitialPage();
