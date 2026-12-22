@@ -8,7 +8,7 @@
 
   <!-- Paste verification meta or script tags (e.g., from Bitdefender) below -->
 
-  <link rel="stylesheet" href="./styles.css?v=10" />
+  <link rel="stylesheet" href="./styles.css?v=11" />
 </head>
 <body class="vz-purple-theme">
   <!-- 2-Second Fullscreen Logo Splash -->
@@ -62,6 +62,26 @@
     </nav>
   </div>
 
-  <script type="module" src="./app.js?v=10"></script>
+  <script>
+    window.__vzShowBootErr = function (label, err) {
+      var splash = document.getElementById("splash-screen");
+      if (splash) splash.style.display = "none";
+      var el = document.getElementById("vz-boot-err");
+      if (!el) {
+        el = document.createElement("pre");
+        el.id = "vz-boot-err";
+        el.style.cssText = "position:fixed;inset:12px;z-index:2147483647;background:#14091d;color:#ffd6e0;border:1px solid #a855f7;padding:14px;border-radius:12px;overflow:auto;font-size:12px;white-space:pre-wrap;";
+        document.body.appendChild(el);
+      }
+      el.textContent += (el.textContent ? "\n---\n" : "") + label + ": " + (err && (err.stack || err.message) || String(err));
+    };
+    window.addEventListener("error", function (e) {
+      window.__vzShowBootErr("ERROR", (e.message || e.type) + " @ " + (e.filename || "") + ":" + (e.lineno || ""));
+    });
+    window.addEventListener("unhandledrejection", function (e) {
+      window.__vzShowBootErr("PROMISE", e.reason);
+    });
+  </script>
+  <script type="module" src="./app.js?v=11"></script>
 </body>
 </html>
