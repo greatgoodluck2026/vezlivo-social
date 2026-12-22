@@ -161,41 +161,47 @@ export async function backendRequest(path, { method = "GET", body, uid, token, t
   }
 }
 
-export async function registerAccount({ name, handle, password, timeoutMs = 8000 } = {}) {
+export async function registerAccount({ email, name, handle, password, timeoutMs = 8000 } = {}) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
   const data = await backendRequest("/auth/register", {
     method: "POST",
-    body: { name, handle, password },
+    body: { email: cleanEmail, name, handle, password },
     timeoutMs
   });
-  const user = data.user || { uid: data.uid, name, handle };
+  const user = data.user || { uid: data.uid, email: cleanEmail, name, handle };
   writeStoredSession({
     ...user,
     uid: data.uid || user.uid,
+    email: user.email || cleanEmail,
     token: data.token || ""
   });
   return data;
 }
 
-export async function loginAccount({ handle, password, timeoutMs = 8000 } = {}) {
+export async function loginAccount({ email, handle, password, timeoutMs = 8000 } = {}) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
   const data = await backendRequest("/auth/login", {
     method: "POST",
-    body: { handle, password },
+    body: { email: cleanEmail, handle, password },
     timeoutMs
   });
-  const user = data.user || { uid: data.uid, handle };
+  const user = data.user || { uid: data.uid, email: cleanEmail, handle };
   writeStoredSession({
     ...user,
     uid: data.uid || user.uid,
+    email: user.email || cleanEmail,
     token: data.token || ""
   });
   return data;
 }
 
 export async function logoutAccount({ token, timeoutMs = 5000 } = {}) {
+  const stored = readStoredSession();
+  const effectiveToken = String(token || stored?.token || "").trim();
   try {
     await backendRequest("/auth/logout", {
       method: "POST",
-      token,
+      token: effectiveToken,
       timeoutMs
     });
   } catch (_) {}
