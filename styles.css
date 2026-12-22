@@ -3194,3 +3194,15 @@ body.vz-purple-theme [data-vz-profile-root="1"].vz-profile-mono {
   line-height: 17px;
   text-align: center;
 }
+
+:root {
+  --bg: #090713;
+  --surface: #151020;
+  --card: #1B1429;
+  --primary: #8B3DFF;
+  --accent: #C026D3;
+  --text: #FFFFFF;
+  --muted: #A7A0B5;
+  --border: #302441;
+  --verified: #2878F0;
+}
