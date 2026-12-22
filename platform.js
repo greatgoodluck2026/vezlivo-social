@@ -40,11 +40,17 @@ export function extractAvatarUrl(payload) {
   if (!payload) return "";
   if (typeof payload === "string") return payload.trim();
   const user = payload.user && typeof payload.user === "object" ? payload.user : payload;
+  const profile = payload.profile && typeof payload.profile === "object" ? payload.profile : {};
   const candidate =
     payload.avatarUrl ||
     payload.avatar_url ||
     payload.photoURL ||
     payload.photoUrl ||
+    profile.avatarUrl ||
+    profile.avatar_url ||
+    profile.photoURL ||
+    profile.photoUrl ||
+    profile.avatar ||
     user.avatarUrl ||
     user.avatar_url ||
     user.photoURL ||
@@ -80,12 +86,30 @@ export function readStoredSession() {
         if (!raw) continue;
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object") {
-          const user = parsed.user && typeof parsed.user === "object" ? parsed.user : parsed;
-          const uid = String(user.uid || user.id || parsed.uid || "").trim();
+          const user = parsed.user && typeof parsed.user === "object" ? parsed.user : {};
+          const profile = parsed.profile && typeof parsed.profile === "object" ? parsed.profile : {};
+          const uid = String(user.uid || user.id || profile.uid || parsed.uid || parsed.id || "").trim();
           const token = String(parsed.token || user.token || "").trim();
-          const email = String(user.email || parsed.email || "").trim().toLowerCase();
+          const email = String(user.email || profile.email || parsed.email || "").trim().toLowerCase();
           if (uid || token || email) {
-            return { ...user, ...parsed, uid, token, email };
+            const avatar = extractAvatarUrl(parsed) || extractAvatarUrl(user) || extractAvatarUrl(profile);
+            const avatarKey = String(
+              parsed.avatarKey || user.avatarKey || profile.avatarKey || ""
+            ).trim();
+            const avatarUpdatedAt =
+              parsed.avatarUpdatedAt || user.avatarUpdatedAt || profile.avatarUpdatedAt || "";
+            return {
+              ...parsed,
+              ...profile,
+              ...user,
+              uid,
+              token,
+              email,
+              avatar,
+              avatarUrl: avatar,
+              avatarKey,
+              avatarUpdatedAt
+            };
           }
         }
       } catch (_) {}
@@ -97,12 +121,31 @@ export function readStoredSession() {
 export function writeStoredSession(session = {}) {
   if (typeof window === "undefined") return;
   const existing = readStoredSession() || {};
+  const incomingAvatar = extractAvatarUrl(session) || existing.avatarUrl || existing.avatar || "";
+  const avatarKey = String(
+    session.avatarKey ||
+      session.user?.avatarKey ||
+      session.profile?.avatarKey ||
+      existing.avatarKey ||
+      ""
+  ).trim();
+  const avatarUpdatedAt =
+    session.avatarUpdatedAt ||
+    session.user?.avatarUpdatedAt ||
+    session.profile?.avatarUpdatedAt ||
+    existing.avatarUpdatedAt ||
+    "";
+
   const merged = {
     ...existing,
     ...session,
-    uid: String(session.uid || session.user?.uid || existing.uid || "").trim(),
+    uid: String(session.uid || session.user?.uid || session.profile?.uid || existing.uid || "").trim(),
     token: String(session.token || existing.token || "").trim(),
-    email: String(session.email || session.user?.email || existing.email || "").trim().toLowerCase()
+    email: String(session.email || session.user?.email || existing.email || "").trim().toLowerCase(),
+    avatar: incomingAvatar,
+    avatarUrl: incomingAvatar,
+    avatarKey,
+    avatarUpdatedAt
   };
   const serialized = JSON.stringify(merged);
   for (const key of ["vezlivo_session_v1", "vezlivo_user"]) {
@@ -291,18 +334,21 @@ export async function uploadAvatarFile(file, { uid, token, timeoutMs = 15000 } =
 
     const rawUrl = extractAvatarUrl(data);
     const version = data.updatedAt || Date.now();
+    const avatarKey = data.key || data.objectKey || stored?.avatarKey || "";
     const avatarUrl = rawUrl ? appendCacheBuster(rawUrl, version) : "";
 
     writeStoredSession({
       uid: cleanUid,
       token: effectiveToken,
+      avatarKey,
       avatar: rawUrl || avatarUrl,
-      avatarUrl: rawUrl || avatarUrl
+      avatarUrl: rawUrl || avatarUrl,
+      avatarUpdatedAt: version
     });
 
     return {
       ...data,
-      key: data.key || data.objectKey || "",
+      key: avatarKey,
       avatarUrl,
       rawAvatarUrl: rawUrl
     };
@@ -386,10 +432,30 @@ export async function updateProfileBackend(patch, { uid, token, timeoutMs = 8000
     timeoutMs
   });
 
+  const returnedUser = data.user && typeof data.user === "object" ? data.user : {};
+  const returnedProfile = data.profile && typeof data.profile === "object" ? data.profile : {};
+  const avatarUrl =
+    extractAvatarUrl(returnedUser) ||
+    extractAvatarUrl(returnedProfile) ||
+    extractAvatarUrl(patch) ||
+    stored?.avatarUrl ||
+    "";
+  const avatarKey =
+    returnedUser.avatarKey ||
+    returnedProfile.avatarKey ||
+    patch?.avatarKey ||
+    stored?.avatarKey ||
+    "";
+
   writeStoredSession({
-    ...(data.user || {}),
+    ...returnedProfile,
+    ...returnedUser,
     uid: cleanUid,
-    token: effectiveToken
+    token: effectiveToken,
+    avatarKey,
+    avatar: avatarUrl,
+    avatarUrl,
+    avatarUpdatedAt: data.updatedAt || Date.now()
   });
 
   return data;
