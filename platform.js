@@ -62,15 +62,30 @@ export function extractAvatarUrl(payload) {
   return String(candidate || "").trim();
 }
 
-export function createTimeoutController(timeoutMs = 4500) {
+export function createTimeoutController(timeoutMs = 25000) {
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const timer = controller
+    ? setTimeout(() => controller.abort(new Error("Connection timed out — tap Save to retry.")), timeoutMs)
+    : null;
   return {
     signal: controller ? controller.signal : undefined,
     clear: () => {
       if (timer) clearTimeout(timer);
     }
   };
+}
+
+function normalizeNetworkError(err, fallback = "Connection timed out — tap Save to retry.") {
+  if (!err) return new Error(fallback);
+  const msg = String(err?.message || err || "");
+  if (
+    err?.name === "AbortError" ||
+    msg.toLowerCase().includes("aborted") ||
+    msg.toLowerCase().includes("timeout")
+  ) {
+    return new Error(fallback);
+  }
+  return err instanceof Error ? err : new Error(msg || fallback);
 }
 
 export function getBackendUrl() {
@@ -178,7 +193,7 @@ export function clearStoredSession() {
   } catch (_) {}
 }
 
-export async function backendRequest(path, { method = "GET", body, uid, token, timeoutMs = 4500 } = {}) {
+export async function backendRequest(path, { method = "GET", body, uid, token, timeoutMs = 25000 } = {}) {
   const baseUrl = getBackendUrl();
   const normalizedPath = String(path || "").startsWith("/") ? path : `/${path}`;
   const headers = { "Content-Type": "application/json" };
@@ -209,12 +224,14 @@ export async function backendRequest(path, { method = "GET", body, uid, token, t
       throw err;
     }
     return data;
+  } catch (err) {
+    throw normalizeNetworkError(err, "Connection timed out — please try again.");
   } finally {
     timeout.clear();
   }
 }
 
-export async function registerEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 8000 } = {}) {
+export async function registerEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 25000 } = {}) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   const data = await backendRequest("/auth/register-email", {
     method: "POST",
@@ -225,7 +242,7 @@ export async function registerEmailAccount({ email, password, name, handle, avat
   return data;
 }
 
-export async function loginEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 8000 } = {}) {
+export async function loginEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 25000 } = {}) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   const data = await backendRequest("/auth/login-email", {
     method: "POST",
@@ -236,7 +253,7 @@ export async function loginEmailAccount({ email, password, name, handle, avatarK
   return data;
 }
 
-export async function registerAccount({ email, name, handle, password, timeoutMs = 8000 } = {}) {
+export async function registerAccount({ email, name, handle, password, timeoutMs = 25000 } = {}) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   const data = await backendRequest("/auth/register", {
     method: "POST",
@@ -253,7 +270,7 @@ export async function registerAccount({ email, name, handle, password, timeoutMs
   return data;
 }
 
-export async function loginAccount({ email, handle, password, timeoutMs = 8000 } = {}) {
+export async function loginAccount({ email, handle, password, timeoutMs = 25000 } = {}) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   const data = await backendRequest("/auth/login", {
     method: "POST",
@@ -270,7 +287,7 @@ export async function loginAccount({ email, handle, password, timeoutMs = 8000 }
   return data;
 }
 
-export async function logoutAccount({ token, timeoutMs = 5000 } = {}) {
+export async function logoutAccount({ token, timeoutMs = 10000 } = {}) {
   const stored = readStoredSession();
   const effectiveToken = String(token || stored?.token || "").trim();
   try {
@@ -283,7 +300,7 @@ export async function logoutAccount({ token, timeoutMs = 5000 } = {}) {
   clearStoredSession();
 }
 
-export async function fetchMeBackend({ uid, token, timeoutMs = 6000 } = {}) {
+export async function fetchMeBackend({ uid, token, timeoutMs = 25000 } = {}) {
   const stored = readStoredSession();
   const effectiveUid = String(uid || stored?.uid || "").trim();
   const effectiveToken = String(token || stored?.token || "").trim();
@@ -296,7 +313,7 @@ export async function fetchMeBackend({ uid, token, timeoutMs = 6000 } = {}) {
   });
 }
 
-export async function uploadAvatarFile(file, { uid, token, timeoutMs = 15000 } = {}) {
+export async function uploadAvatarFile(file, { uid, token, timeoutMs = 60000 } = {}) {
   if (!file) throw new Error("No image file selected");
 
   const stored = readStoredSession();
@@ -352,6 +369,8 @@ export async function uploadAvatarFile(file, { uid, token, timeoutMs = 15000 } =
       avatarUrl,
       rawAvatarUrl: rawUrl
     };
+  } catch (err) {
+    throw normalizeNetworkError(err, "Upload timed out — tap Save to retry.");
   } finally {
     timeout.clear();
   }
@@ -400,12 +419,14 @@ export async function uploadVideoFile(file, { uid, token, onProgress, timeoutMs 
     }
     if (typeof onProgress === "function") onProgress(100);
     return data;
+  } catch (err) {
+    throw normalizeNetworkError(err, "Video upload timed out — please retry.");
   } finally {
     timeout.clear();
   }
 }
 
-export async function fetchVideosBackend({ uid, token, timeoutMs = 8000 } = {}) {
+export async function fetchVideosBackend({ uid, token, timeoutMs = 25000 } = {}) {
   const stored = readStoredSession();
   const cleanUid = String(uid || stored?.uid || "").trim();
   const effectiveToken = String(token || stored?.token || "").trim();
@@ -418,7 +439,7 @@ export async function fetchVideosBackend({ uid, token, timeoutMs = 8000 } = {}) 
   });
 }
 
-export async function updateProfileBackend(patch, { uid, token, timeoutMs = 8000 } = {}) {
+export async function updateProfileBackend(patch, { uid, token, timeoutMs = 25000 } = {}) {
   const stored = readStoredSession();
   const cleanUid = String(uid || stored?.uid || "").trim();
   const effectiveToken = String(token || stored?.token || "").trim();
