@@ -70,7 +70,7 @@ async function requestEmailSession({ email, password, mode, avatarKey }) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data?.error || `Auth request failed (${res.status})`);
+    const err = new Error(data?.error || "Could not complete authentication. Please try again.");
     err.status = res.status;
     err.code = data?.code || "";
     throw err;
@@ -158,7 +158,7 @@ export function mountAuthModal(rootEl = document.body) {
         <form id="vz-login-form" style="display:flex;flex-direction:column;gap:12px;">
           <div style="position:relative;display:flex;align-items:center;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.14);border-radius:999px;padding:0 16px;">
             <span style="color:#9e95b8;font-size:16px;margin-right:10px;">👤</span>
-            <input id="vz-login-email" type="email" required autocomplete="email" placeholder="Email or Username (KV)"
+            <input id="vz-login-email" type="email" required autocomplete="email" placeholder="Email or username"
               style="width:100%;height:52px;background:transparent;border:none;outline:none;color:#fff;font-size:15px;" />
           </div>
 
@@ -175,11 +175,11 @@ export function mountAuthModal(rootEl = document.body) {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:#cfc7e6;">
             <label style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid rgba(168,85,247,0.4);cursor:pointer;">
               <input type="radio" name="vzAvatarKey" value="${AVATAR_KEYS.primary}" checked />
-              Avatar 1 (R2)
+              Preset 1
             </label>
             <label style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.14);cursor:pointer;">
               <input type="radio" name="vzAvatarKey" value="${AVATAR_KEYS.secondary}" />
-              Avatar 2 (R2)
+              Preset 2
             </label>
           </div>
 
@@ -257,7 +257,7 @@ export function mountAuthModal(rootEl = document.body) {
     }
     if (subtitleEl) {
       subtitleEl.textContent =
-        currentMode === "register" ? "Sign up with email & R2 avatar" : "Log in to continue";
+        currentMode === "register" ? "Sign up with your email" : "Log in to continue";
     }
     if (submitBtn) {
       submitBtn.textContent = currentMode === "register" ? "Sign Up >" : "Log In >";
@@ -308,12 +308,12 @@ export function mountAuthModal(rootEl = document.body) {
   });
 
   forgotBtn?.addEventListener("click", () => {
-    setError("Password reset is handled through your Worker email flow.");
+    setError("Password reset is not available in-app yet. Please contact support.");
   });
 
   googleBtn?.addEventListener("click", () => {
     emitSessionEvent("vezlivo:google-auth-requested", { mode: currentMode });
-    setError("Google sign-in hook dispatched — connect OAuth callback to complete.");
+    setError("Google sign-in is not configured yet.");
   });
 
   formEl?.addEventListener("submit", async (e) => {
@@ -368,7 +368,7 @@ export function mountAuthModal(rootEl = document.body) {
         setError("That email is already registered. Switched to Log In.");
         return;
       }
-      setError(err?.message || "Could not sign in.");
+      setError(err?.message || "Could not sign in. Please try again.");
     } finally {
       if (submitBtn) submitBtn.disabled = false;
     }
@@ -389,4 +389,3 @@ export function mountAuthModal(rootEl = document.body) {
   window.vezlivoAuth = api;
   return api;
 }
-
