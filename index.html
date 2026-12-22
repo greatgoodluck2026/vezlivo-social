@@ -139,5 +139,27 @@
     })();
   </script>
   <script type="module" src="./app.js?v=11"></script>
+  <script type="module">
+    const mods = [
+      "./splash.js",
+      "./platform.js",
+      "./playback.js",
+      "./auth-ui.js",
+      "./activity.js",
+      "./profile.js",
+      "./discover.js",
+      "./create.js",
+      "./home.js",
+      "./app.js"
+    ];
+    for (const m of mods) {
+      try {
+        await import(`${m}?t=${Date.now()}`);
+        window.__vzBootReport?.("MOD_OK", m);
+      } catch (err) {
+        window.__vzBootReport?.("MOD_FAIL", `${m} -> ${err && (err.stack || err.message) || err}`);
+      }
+    }
+  </script>
 </body>
 </html>
