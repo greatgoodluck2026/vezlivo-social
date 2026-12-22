@@ -82,24 +82,80 @@ function resolveAvatarUrl(src) {
   return raw;
 }
 
+function readStoredSessionJson(keys) {
+  if (typeof window === "undefined") return [];
+  const results = [];
+  for (const key of keys) {
+    for (const store of [sessionStorage, localStorage]) {
+      try {
+        const raw = store?.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") results.push(parsed);
+      } catch (_) {}
+    }
+  }
+  return results;
+}
+
 function getUserUid(user, savedProfile) {
-  return String(
+  const direct =
     user?.uid ||
-      user?.id ||
-      savedProfile?.uid ||
-      savedProfile?.id ||
-      ""
-  ).trim();
+    user?.id ||
+    user?.userId ||
+    savedProfile?.uid ||
+    savedProfile?.id ||
+    savedProfile?.userId ||
+    sessionState.user?.uid ||
+    sessionState.user?.id ||
+    sessionState.profile?.uid ||
+    sessionState.profile?.id ||
+    (typeof window !== "undefined" ? window.__VEZLIVO_UID__ : "") ||
+    "";
+  if (String(direct).trim()) return String(direct).trim();
+
+  const stored = readStoredSessionJson([
+    "vezlivo_user",
+    "vezlivo_session",
+    "vezlivo_auth_user",
+    "vz_user",
+    "vz_session_user"
+  ]);
+  for (const obj of stored) {
+    const found =
+      obj?.uid ||
+      obj?.id ||
+      obj?.userId ||
+      obj?.user?.uid ||
+      obj?.user?.id ||
+      obj?.profile?.uid ||
+      obj?.profile?.id;
+    if (found && String(found).trim()) return String(found).trim();
+  }
+
+  return "";
 }
 
 function getUserToken(user, savedProfile) {
-  return (
+  const direct =
     user?.token ||
     user?.idToken ||
     savedProfile?.token ||
-    window.__VEZLIVO_AUTH_TOKEN__ ||
-    ""
-  );
+    savedProfile?.idToken ||
+    (typeof window !== "undefined" ? window.__VEZLIVO_AUTH_TOKEN__ : "") ||
+    "";
+  if (String(direct).trim()) return String(direct).trim();
+
+  const stored = readStoredSessionJson([
+    "vezlivo_auth",
+    "vezlivo_session",
+    "vz_auth_token"
+  ]);
+  for (const obj of stored) {
+    const found = obj?.token || obj?.idToken || obj?.accessToken;
+    if (found && String(found).trim()) return String(found).trim();
+  }
+  return "";
 }
 
 function isOwnedByUser(item, user, savedProfile) {
@@ -901,45 +957,46 @@ export function mountProfile(container, options = {}) {
 
     let finalAvatar = resolveAvatarUrl(extractAvatarUrl(latestUser) || extractAvatarUrl(latestProfile) || "");
     let rawAvatarForDb = finalAvatar;
+    let savedLocallyOnly = false;
 
     if (pendingAvatarFile) {
       if (!uid) {
-        if (statusEl) {
-          statusEl.textContent = "Sign in first so your photo can save to R2.";
+        // Signed-out fallback: keep session preview without claiming R2 persistence.
+        finalAvatar = pendingAvatarSrc || finalAvatar;
+        rawAvatarForDb = finalAvatar;
+        savedLocallyOnly = true;
+      } else {
+        saveProfileBtn.disabled = true;
+        if (statusEl) statusEl.textContent = "Uploading photo to R2...";
+
+        try {
+          const uploaded = await uploadAvatarFile(pendingAvatarFile, { uid, token });
+          const returnedUrl = extractAvatarUrl(uploaded) || uploaded.avatarUrl || "";
+          if (!returnedUrl) {
+            throw new Error("Upload succeeded without an avatar URL");
+          }
+          rawAvatarForDb = uploaded.rawAvatarUrl || returnedUrl;
+          finalAvatar = appendCacheBuster(rawAvatarForDb, Date.now());
+
+          await updateProfileBackend(
+            {
+              name: finalName,
+              bio: newBio,
+              avatar: rawAvatarForDb,
+              avatarUrl: rawAvatarForDb
+            },
+            { uid, token }
+          );
+        } catch (err) {
+          saveProfileBtn.disabled = false;
+          if (statusEl) {
+            statusEl.textContent = err?.message || "Could not save avatar to R2.";
+          }
+          return;
         }
-        return;
-      }
 
-      saveProfileBtn.disabled = true;
-      if (statusEl) statusEl.textContent = "Uploading photo to R2...";
-
-      try {
-        const uploaded = await uploadAvatarFile(pendingAvatarFile, { uid, token });
-        const returnedUrl = extractAvatarUrl(uploaded) || uploaded.avatarUrl || "";
-        if (!returnedUrl) {
-          throw new Error("Upload succeeded without an avatar URL");
-        }
-        rawAvatarForDb = uploaded.rawAvatarUrl || returnedUrl;
-        finalAvatar = appendCacheBuster(rawAvatarForDb, Date.now());
-
-        await updateProfileBackend(
-          {
-            name: finalName,
-            bio: newBio,
-            avatar: rawAvatarForDb,
-            avatarUrl: rawAvatarForDb
-          },
-          { uid, token }
-        );
-      } catch (err) {
         saveProfileBtn.disabled = false;
-        if (statusEl) {
-          statusEl.textContent = err?.message || "Could not save avatar to R2.";
-        }
-        return;
       }
-
-      saveProfileBtn.disabled = false;
     } else if (uid && (newName !== displayName || newBio !== displayBio)) {
       saveProfileBtn.disabled = true;
       if (statusEl) statusEl.textContent = "Saving profile...";
@@ -979,7 +1036,11 @@ export function mountProfile(container, options = {}) {
 
     window.dispatchEvent(
       new CustomEvent("vezlivo:profile-updated", {
-        detail: { user: nextUser, profile: nextProfile }
+        detail: {
+          user: nextUser,
+          profile: nextProfile,
+          savedLocallyOnly
+        }
       })
     );
 
