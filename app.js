@@ -14,7 +14,7 @@ import { isNativeApp, readStoredSession } from "./platform.js";
 
 window.__vzBootReport?.("APP_LOADED", "module evaluated");
 
-const GATED_PAGES = new Set();
+const GATED_PAGES = new Set(["activity", "profile"]);
 
 let activePage = "home";
 let navigationSeq = 0;
@@ -230,6 +230,17 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       renderPageNow(page, seq);
     };
+
+    window.vezlivoNavigate = (page) => {
+      void navigateTo(page);
+    };
+
+    window.addEventListener("vezlivo:navigate", (e) => {
+      const targetPage = e?.detail?.page;
+      if (targetPage) {
+        void navigateTo(targetPage);
+      }
+    });
 
     window.addEventListener("vezlivo:open-auth", (e) => {
       window.vezlivoAuth?.open?.(e?.detail?.mode || "login");
