@@ -13,6 +13,8 @@ import { openCreateModal } from "./create.js";
 import { isNativeApp, readStoredSession } from "./platform.js";
 import { hydrateSessionOnBoot, mountAuthModal } from "./auth-ui.js";
 
+window.__vzBootReport?.("APP_LOADED", "module evaluated");
+
 const GATED_PAGES = new Set(["activity", "profile"]);
 
 let activePage = "home";
@@ -138,7 +140,7 @@ function syncActivityNavBadge(unreadActivity = 0) {
 function hideSplashFallback() {
   const splash = document.getElementById("splash-screen");
   if (!splash) return;
-  splash.classList.add("hidden", "is-hidden", "fade-out");
+  splash.classList.add("hidden", "is-hidden", "fade-out", "splash-hide");
   splash.style.display = "none";
 }
 
@@ -152,6 +154,7 @@ document.addEventListener("DOMContentLoaded", () => {
     window.vezlivoRequireAuth = requireAuth;
 
     runSplash(2000);
+    setTimeout(hideSplashFallback, 3500);
 
     const viewContainer = /** @type {HTMLElement | null} */ (document.getElementById("app-view"));
     const navButtons = Array.from(document.querySelectorAll("#main-nav .nav-btn"));
@@ -320,9 +323,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const initialSeq = ++navigationSeq;
     renderPageNow("home", initialSeq);
-    hydrateSessionOnBoot();
+    Promise.resolve(hydrateSessionOnBoot()).catch((err) => {
+      window.__vzBootReport?.("HYDRATE_ERR", err?.message || String(err));
+    });
+    window.__vzBootReport?.("BOOT_OK", `activePage=${activePage}`);
   } catch (err) {
     console.error("Vezlivo boot error:", err);
+    window.__vzShowBootErr?.("BOOT_CATCH", err);
     hideSplashFallback();
   }
 });
