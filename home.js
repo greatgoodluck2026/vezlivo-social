@@ -1,6 +1,7 @@
 import { openCreateModal } from "./create.js";
 import { openSoundDetailSheet } from "./soundDetail.js";
 import { isHomePageActive } from "./app.js";
+import { fetchVideosBackend, readStoredSession } from "./platform.js";
 import {
   attachReelGestures,
   observeReelVideos,
@@ -61,6 +62,33 @@ let knownAvatarHandles = new Set();
 /** @type {Set<string>} */
 let knownAvatarEmails = new Set();
 
+function clipDedupeKey(item) {
+  if (!item || typeof item !== "object") return "";
+  const key = String(item.videoKey || item.key || "").trim();
+  if (key) return `key:${key}`;
+  const url = String(item.videoUrl || item.src || "").trim();
+  if (url && !url.startsWith("blob:")) return `url:${url}`;
+  return `id:${String(item.id || "")}`;
+}
+
+function mergeUniqueClips(primaryList = [], secondaryList = []) {
+  const seen = new Set();
+  const merged = [];
+  for (const item of [...primaryList, ...secondaryList]) {
+    if (!item || isDummyClip(item)) continue;
+    const dedupe = clipDedupeKey(item);
+    if (dedupe && seen.has(dedupe)) continue;
+    if (dedupe) seen.add(dedupe);
+    merged.push({
+      ...item,
+      kind: item.kind || (item.mediaType === "image" ? "photo" : "video"),
+      src: item.videoUrl || item.src || "",
+      videoUrl: item.videoUrl || (String(item.src || "").startsWith("http") ? item.src : "")
+    });
+  }
+  return merged;
+}
+
 export function setHomeSessionState({
   posts: nextPosts,
   clips: nextClips,
@@ -69,7 +97,7 @@ export function setHomeSessionState({
   followed
 } = {}) {
   if (Array.isArray(nextPosts)) posts = nextPosts.filter((item) => !isDummyPost(item));
-  if (Array.isArray(nextClips)) clips = nextClips.filter((item) => !isDummyClip(item));
+  if (Array.isArray(nextClips)) clips = mergeUniqueClips(nextClips, clips);
   if (user !== undefined) activeUser = user;
   if (profile !== undefined) savedProfile = profile;
   if (Array.isArray(followed)) followedHandles = [...followed];
@@ -117,10 +145,14 @@ function normalizeEmail(email) {
   return String(email || "").trim().toLowerCase();
 }
 
-function resolvePlayableMediaSrc(src) {
-  const raw = String(src || "").trim();
-  if (!raw || raw.startsWith("blob:")) return "";
-  return raw;
+function resolvePlayableMediaSrc(itemOrSrc) {
+  const raw =
+    typeof itemOrSrc === "string"
+      ? itemOrSrc
+      : itemOrSrc?.videoUrl || itemOrSrc?.src || "";
+  const clean = String(raw || "").trim();
+  if (!clean || clean.startsWith("blob:")) return "";
+  return clean;
 }
 
 function resolveAvatarUrl(src) {
@@ -147,6 +179,7 @@ function isDummyClip(clip) {
     (handle === "@vezlivo" && caption.includes("short film & clip showcase #vezlivo")) ||
     (author === "rocky" &&
       !clip.src &&
+      !clip.videoUrl &&
       clip.mediaType !== "text-reel" &&
       Number(clip.likes || 0) === 0 &&
       Number(clip.comments || 0) === 0)
@@ -453,7 +486,7 @@ function canUserDeleteItem(item, currentUser) {
 
 function buildShareUrl(item) {
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
-  const srcStr = String(item?.src || "").trim();
+  const srcStr = String(item?.videoUrl || item?.src || "").trim();
   if (!srcStr || srcStr.startsWith("blob:")) return baseUrl;
   if (srcStr.startsWith("http")) return srcStr;
   return baseUrl;
@@ -814,7 +847,7 @@ export function mountHome(container, ctx = {}) {
         cardEl.querySelector("video.reel-video-el")
       );
       if (videoEl) {
-        reviveVideoForHome(videoEl, resolvePlayableMediaSrc(matchedClip?.src || ""));
+        reviveVideoForHome(videoEl, resolvePlayableMediaSrc(matchedClip));
       }
     });
     const detachObserver = observeReelVideos(reelCards, "video.reel-video-el", isHomeStillActive);
@@ -823,6 +856,24 @@ export function mountHome(container, ctx = {}) {
       if (typeof detachUnlock === "function") detachUnlock();
       if (typeof detachObserver === "function") detachObserver();
     });
+  };
+
+  const hydrateBackendVideos = async () => {
+    const stored = readStoredSession?.() || {};
+    const uid = String(activeUser?.uid || savedProfile?.uid || stored?.uid || "").trim();
+    const token = String(stored?.token || "").trim();
+    try {
+      const res = await fetchVideosBackend({ uid, token });
+      const remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
+      if (!remoteVideos.length || !isHomeStillActive()) return;
+
+      const beforeCount = clips.length;
+      clips = mergeUniqueClips(clips, remoteVideos);
+      if (clips.length !== beforeCount) {
+        rebuildAvatarMap();
+        renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
+      }
+    } catch (_) {}
   };
 
   const onProfileUpdated = (event) => {
@@ -852,6 +903,7 @@ export function mountHome(container, ctx = {}) {
       followed: detail.followed
     });
     renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
+    void hydrateBackendVideos();
   };
   window.addEventListener("vezlivo:account-hydrated", onAccountHydrated);
 
@@ -931,7 +983,7 @@ export function mountHome(container, ctx = {}) {
       onCreated: (kind, createdItem) => {
         if (!isHomeStillActive()) return;
         if (kind === "video" || kind === "photo") {
-          clips = [createdItem, ...clips];
+          clips = mergeUniqueClips([createdItem], clips);
         } else if (createdItem) {
           posts = [createdItem, ...posts];
         }
@@ -985,6 +1037,7 @@ export function mountHome(container, ctx = {}) {
   });
 
   renderHomeExperience(feedEl, "", isHomeStillActive, setObservers);
+  void hydrateBackendVideos();
 }
 
 function renderHomeExperience(
@@ -1061,7 +1114,7 @@ function renderHomeExperience(
       const displayAuthor = resolveDisplayAuthor(clip, "Creator");
       const clipWithCleanComments = { ...clip, commentsList: comments };
       const preloadMode = idx <= 1 ? "auto" : "metadata";
-      const playableSrc = resolvePlayableMediaSrc(clip.src);
+      const playableSrc = resolvePlayableMediaSrc(clip);
 
       const stageMediaHtml = playableSrc
         ? `<video
@@ -1190,7 +1243,7 @@ function renderHomeExperience(
       cardEl.querySelector("video.reel-video-el")
     );
     if (videoEl) {
-      reviveVideoForHome(videoEl, resolvePlayableMediaSrc(clipData?.src || ""));
+      reviveVideoForHome(videoEl, resolvePlayableMediaSrc(clipData));
 
       const clearLoadError = () => {
         cardEl.querySelector(".reel-load-error")?.remove();
@@ -1312,7 +1365,7 @@ function renderHomeExperience(
       onCreated: (kind, createdItem) => {
         if (!isHomeStillActive()) return;
         if (kind === "video" || kind === "photo") {
-          clips = [createdItem, ...clips];
+          clips = mergeUniqueClips([createdItem], clips);
         } else if (createdItem) {
           posts = [createdItem, ...posts];
         }
