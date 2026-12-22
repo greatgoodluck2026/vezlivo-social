@@ -7,6 +7,12 @@ import {
   renderBookmarkSvg,
   triggerFavoriteCycle
 } from "./favorites.js";
+import {
+  uploadAvatarFile,
+  updateProfileBackend,
+  extractAvatarUrl,
+  appendCacheBuster
+} from "./platform.js";
 
 let profileMountSeq = 0;
 
@@ -74,6 +80,26 @@ function resolveAvatarUrl(src) {
   const raw = String(src || "").trim();
   if (!raw || raw.startsWith("blob:")) return "";
   return raw;
+}
+
+function getUserUid(user, savedProfile) {
+  return String(
+    user?.uid ||
+      user?.id ||
+      savedProfile?.uid ||
+      savedProfile?.id ||
+      ""
+  ).trim();
+}
+
+function getUserToken(user, savedProfile) {
+  return (
+    user?.token ||
+    user?.idToken ||
+    savedProfile?.token ||
+    window.__VEZLIVO_AUTH_TOKEN__ ||
+    ""
+  );
 }
 
 function isOwnedByUser(item, user, savedProfile) {
@@ -277,12 +303,16 @@ export function mountProfile(container, options = {}) {
   const displayName = user?.name || savedProfile?.name || "Member";
   const displayHandle = user?.handle || savedProfile?.handle || "@member";
   const rawHandle = displayHandle.startsWith("@") ? displayHandle : `@${displayHandle}`;
-  // Bio is strictly user-authored; never inject a default bio for everyone.
   const displayBio = String(user?.bio ?? savedProfile?.bio ?? "").trim();
   const memberSinceLabel = formatMemberSince(user, savedProfile);
   const bannerUrl = resolveAvatarUrl(user?.banner || savedProfile?.banner || options.bannerUrl || "");
   const initials = getInitials(displayName);
-  const rawAvatar = user ? user.avatar || "" : savedProfile?.avatar || "";
+  const rawAvatar =
+    extractAvatarUrl(user) ||
+    extractAvatarUrl(savedProfile) ||
+    extractAvatarUrl(sessionState.user) ||
+    extractAvatarUrl(sessionState.profile) ||
+    "";
   const avatarSrc = resolveAvatarUrl(rawAvatar);
 
   const myPosts = savedPosts.filter((p) => isOwnedByUser(p, user, savedProfile));
@@ -626,6 +656,8 @@ export function mountProfile(container, options = {}) {
             <input id="profile-avatar-file" type="file" accept="image/*" class="hidden" />
           </div>
 
+          <div id="vz-profile-save-status" style="font-size:12px;color:#a1a1aa;text-align:center;min-height:16px;margin-bottom:6px;"></div>
+
           <div class="vz-edit-fields">
             <label>
               <span>Name</span>
@@ -650,9 +682,35 @@ export function mountProfile(container, options = {}) {
     cleanupProfileListeners();
     if (!isProfileStillActive()) return;
     const detail = event?.detail || {};
-    setProfileSessionState(detail);
+    const prevUser = sessionState.user || user;
+    const prevProfile = sessionState.profile || savedProfile;
+    const incomingUser = detail.user;
+    const incomingProfile = detail.profile;
+
+    const mergedUser = incomingUser
+      ? {
+          ...prevUser,
+          ...incomingUser,
+          avatar: extractAvatarUrl(incomingUser) || extractAvatarUrl(prevUser) || ""
+        }
+      : prevUser;
+
+    const mergedProfile = incomingProfile
+      ? {
+          ...prevProfile,
+          ...incomingProfile,
+          avatar: extractAvatarUrl(incomingProfile) || extractAvatarUrl(prevProfile) || ""
+        }
+      : prevProfile;
+
+    const nextDetail = {
+      ...detail,
+      user: mergedUser,
+      profile: mergedProfile
+    };
+    setProfileSessionState(nextDetail);
     stopBackgroundMediaForProfile();
-    mountProfile(container, { ...options, ...detail, activeTab });
+    mountProfile(container, { ...options, ...nextDetail, activeTab });
   };
   window.addEventListener("vezlivo:account-hydrated", onHydrated, { once: true });
 
@@ -744,17 +802,22 @@ export function mountProfile(container, options = {}) {
   const toggleBtn = container.querySelector("#toggle-edit-btn");
   const quickPhotoBtn = container.querySelector("#profile-avatar-quick-btn");
   const cancelEditBtn = container.querySelector("#cancel-edit-profile-btn");
-  const avatarFileInput = container.querySelector("#profile-avatar-file");
+  const saveProfileBtn = /** @type {HTMLButtonElement | null} */ (container.querySelector("#save-profile-btn"));
+  const statusEl = container.querySelector("#vz-profile-save-status");
+  const avatarFileInput = /** @type {HTMLInputElement | null} */ (container.querySelector("#profile-avatar-file"));
   const avatarPreviewEl = container.querySelector("#edit-avatar-preview");
   const nameInputEl = /** @type {HTMLInputElement | null} */ (container.querySelector("#profile-name-input"));
   const bioInputEl = /** @type {HTMLTextAreaElement | null} */ (container.querySelector("#profile-bio-input"));
+  let pendingAvatarFile = null;
   let pendingAvatarSrc = avatarSrc;
 
   const openEditModal = () => {
     if (!isProfileStillActive() || !editModal) return;
     const latestUser = sessionState.user || user;
     const latestProfile = sessionState.profile || savedProfile;
-    pendingAvatarSrc = resolveAvatarUrl(latestUser?.avatar || latestProfile?.avatar || "");
+    pendingAvatarFile = null;
+    pendingAvatarSrc = resolveAvatarUrl(extractAvatarUrl(latestUser) || extractAvatarUrl(latestProfile) || "");
+    if (statusEl) statusEl.textContent = "";
     if (nameInputEl) {
       nameInputEl.value = latestUser ? (latestUser.name || displayName) : "";
     }
@@ -781,12 +844,14 @@ export function mountProfile(container, options = {}) {
   avatarFileInput?.addEventListener("change", async () => {
     const file = avatarFileInput.files?.[0];
     if (!file) return;
+    pendingAvatarFile = file;
     try {
       const dataUrl = await fileToDataUrl(file);
       pendingAvatarSrc = dataUrl;
       if (avatarPreviewEl && isProfileStillActive()) {
         avatarPreviewEl.innerHTML = `<img src="${escapeHtml(dataUrl)}" alt="Preview" />`;
       }
+      if (statusEl) statusEl.textContent = "Photo ready — tap Save to upload to R2.";
     } catch (_) {}
   });
 
@@ -822,26 +887,91 @@ export function mountProfile(container, options = {}) {
   container.querySelector("#edit-open-camera-btn")?.addEventListener("click", openStudioFromProfile);
   container.querySelector("#edit-open-sound-btn")?.addEventListener("click", openStudioFromProfile);
 
-  container.querySelector("#save-profile-btn")?.addEventListener("click", () => {
+  saveProfileBtn?.addEventListener("click", async () => {
     if (!isProfileStillActive()) return;
+
+    const latestUser = sessionState.user || user;
+    const latestProfile = sessionState.profile || savedProfile;
+    const uid = getUserUid(latestUser, latestProfile);
+    const token = getUserToken(latestUser, latestProfile);
 
     const newName = nameInputEl?.value.trim() || "";
     const newBio = bioInputEl?.value.trim() || "";
     const finalName = newName || displayName;
-    const finalAvatar = pendingAvatarSrc || resolveAvatarUrl(user?.avatar || savedProfile?.avatar || "");
+
+    let finalAvatar = resolveAvatarUrl(extractAvatarUrl(latestUser) || extractAvatarUrl(latestProfile) || "");
+    let rawAvatarForDb = finalAvatar;
+
+    if (pendingAvatarFile) {
+      if (!uid) {
+        if (statusEl) {
+          statusEl.textContent = "Sign in first so your photo can save to R2.";
+        }
+        return;
+      }
+
+      saveProfileBtn.disabled = true;
+      if (statusEl) statusEl.textContent = "Uploading photo to R2...";
+
+      try {
+        const uploaded = await uploadAvatarFile(pendingAvatarFile, { uid, token });
+        const returnedUrl = extractAvatarUrl(uploaded) || uploaded.avatarUrl || "";
+        if (!returnedUrl) {
+          throw new Error("Upload succeeded without an avatar URL");
+        }
+        rawAvatarForDb = uploaded.rawAvatarUrl || returnedUrl;
+        finalAvatar = appendCacheBuster(rawAvatarForDb, Date.now());
+
+        await updateProfileBackend(
+          {
+            name: finalName,
+            bio: newBio,
+            avatar: rawAvatarForDb,
+            avatarUrl: rawAvatarForDb
+          },
+          { uid, token }
+        );
+      } catch (err) {
+        saveProfileBtn.disabled = false;
+        if (statusEl) {
+          statusEl.textContent = err?.message || "Could not save avatar to R2.";
+        }
+        return;
+      }
+
+      saveProfileBtn.disabled = false;
+    } else if (uid && (newName !== displayName || newBio !== displayBio)) {
+      saveProfileBtn.disabled = true;
+      if (statusEl) statusEl.textContent = "Saving profile...";
+      try {
+        await updateProfileBackend(
+          { name: finalName, bio: newBio },
+          { uid, token }
+        );
+      } catch (err) {
+        saveProfileBtn.disabled = false;
+        if (statusEl) {
+          statusEl.textContent = err?.message || "Could not save profile.";
+        }
+        return;
+      }
+      saveProfileBtn.disabled = false;
+    }
 
     const nextUser = {
-      ...(user || {}),
+      ...(latestUser || {}),
       name: finalName,
       bio: newBio,
-      avatar: finalAvatar
+      avatar: finalAvatar,
+      avatarUrl: rawAvatarForDb || finalAvatar
     };
     const nextProfile = {
-      ...(savedProfile || {}),
+      ...(latestProfile || {}),
       name: finalName,
-      handle: user?.handle || rawHandle,
+      handle: latestUser?.handle || rawHandle,
       bio: newBio,
-      avatar: finalAvatar
+      avatar: finalAvatar,
+      avatarUrl: rawAvatarForDb || finalAvatar
     };
 
     sessionState.user = nextUser;
