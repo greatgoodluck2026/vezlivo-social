@@ -47,13 +47,14 @@ function emitSessionEvent(name, detail = {}) {
   window.dispatchEvent(new CustomEvent(name, { detail }));
 }
 
-async function requestEmailSession({ email, mode, avatarKey }) {
+async function requestEmailSession({ email, password, mode, avatarKey }) {
   const endpoint = mode === "register" ? "/auth/register-email" : "/auth/login-email";
   const res = await fetch(`${API_BASE}${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       email,
+      password: password || undefined,
       avatarKey: avatarKey || AVATAR_KEYS.primary,
       secondaryAvatarKey: AVATAR_KEYS.secondary
     })
@@ -66,9 +67,7 @@ async function requestEmailSession({ email, mode, avatarKey }) {
 
 export async function hydrateSessionOnBoot() {
   const existing = getCurrentSession();
-  if (!existing) {
-    return null;
-  }
+  if (!existing) return null;
 
   const email = normalizeEmail(existing.email);
   const avatarKey = existing.avatarKey || AVATAR_KEYS.primary;
@@ -81,7 +80,10 @@ export async function hydrateSessionOnBoot() {
     avatarKey,
     secondaryAvatarKey,
     avatarUrl: resolveAvatarUrl(existing.avatarUrl || avatarKey, AVATAR_KEYS.primary),
-    secondaryAvatarUrl: resolveAvatarUrl(existing.secondaryAvatarUrl || secondaryAvatarKey, AVATAR_KEYS.secondary)
+    secondaryAvatarUrl: resolveAvatarUrl(
+      existing.secondaryAvatarUrl || secondaryAvatarKey,
+      AVATAR_KEYS.secondary
+    )
   };
 
   writeStoredSession(hydrated);
@@ -95,87 +97,200 @@ export function mountAuthModal(rootEl = document.body) {
     return { open: () => {}, close: () => {}, isOpen: () => false };
   }
 
-  let backdrop = rootEl.querySelector("#vz-login-modal");
-  if (!backdrop) {
-    backdrop = document.createElement("div");
-    backdrop.id = "vz-login-modal";
-    backdrop.setAttribute("aria-hidden", "true");
-    backdrop.style.cssText = [
+  let screen = rootEl.querySelector("#vz-login-screen");
+  if (!screen) {
+    screen = document.createElement("div");
+    screen.id = "vz-login-screen";
+    screen.setAttribute("aria-hidden", "true");
+    screen.style.cssText = [
       "position:fixed",
       "inset:0",
+      "width:100vw",
+      "height:100dvh",
       "display:none",
-      "align-items:center",
-      "justify-content:center",
-      "background:rgba(10,8,20,0.78)",
-      "z-index:9999",
-      "padding:16px"
+      "flex-direction:column",
+      "justify-content:space-between",
+      "padding:20px 22px 28px",
+      "box-sizing:border-box",
+      "overflow-y:auto",
+      "z-index:10000",
+      "color:#fff",
+      "font-family:system-ui,-apple-system,sans-serif",
+      "background:radial-gradient(circle at 85% 0%,rgba(139,61,255,0.42),transparent 42%),radial-gradient(circle at 50% 105%,rgba(124,58,237,0.52),transparent 48%),#07050d"
     ].join(";");
 
-    backdrop.innerHTML = `
-      <div style="width:100%;max-width:380px;background:#181326;color:#fff;border:1px solid rgba(255,255,255,0.14);border-radius:16px;padding:20px;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-          <h3 id="vz-login-title" style="margin:0;font-size:18px;">Sign in to Vezlivo</h3>
-          <button type="button" id="vz-login-close" style="background:none;border:none;color:#cfc7e6;font-size:20px;cursor:pointer;">✕</button>
+    screen.innerHTML = `
+      <div style="display:flex;justify-content:flex-end;">
+        <button type="button" id="vz-login-skip"
+          style="background:rgba(255,255,255,0.07);color:#f3efff;border:1px solid rgba(255,255,255,0.16);border-radius:999px;padding:8px 16px;font-size:14px;font-weight:600;cursor:pointer;">
+          Skip &gt;
+        </button>
+      </div>
+
+      <div style="width:100%;max-width:420px;margin:0 auto;display:flex;flex-direction:column;gap:14px;">
+        <div style="display:flex;flex-direction:column;align-items:center;text-align:center;margin-bottom:4px;">
+          <div style="position:relative;width:104px;height:104px;border-radius:999px;background:radial-gradient(circle at 35% 25%,rgba(180,155,235,0.28),rgba(24,18,40,0.92));border:2px solid rgba(168,85,247,0.45);display:flex;align-items:center;justify-content:center;box-shadow:0 0 36px rgba(139,61,255,0.35);">
+            <svg width="54" height="54" viewBox="0 0 24 24" fill="#d8d2e8" aria-hidden="true">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 20c0-3.8 3.6-6 8-6s8 2.2 8 6" />
+            </svg>
+            <div style="position:absolute;right:0;bottom:2px;width:34px;height:34px;border-radius:999px;background:#120d1f;border:2px solid rgba(192,132,252,0.55);display:flex;align-items:center;justify-content:center;font-size:15px;">
+              🔒
+            </div>
+          </div>
+          <h1 id="vz-login-title" style="margin:18px 0 4px;font-size:30px;font-weight:800;letter-spacing:-0.02em;">Welcome Back 👋</h1>
+          <p id="vz-login-subtitle" style="margin:0;color:#b8b0cc;font-size:15px;">Log in to continue</p>
         </div>
+
         <form id="vz-login-form" style="display:flex;flex-direction:column;gap:12px;">
-          <label style="font-size:13px;color:#cfc7e6;">
-            Email (KV account key)
-            <input id="vz-login-email" type="email" required placeholder="you@example.com"
-              style="width:100%;margin-top:6px;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:#0f0b1a;color:#fff;box-sizing:border-box;" />
-          </label>
-          <div style="display:flex;gap:8px;font-size:12px;color:#cfc7e6;">
-            <label style="flex:1;display:flex;align-items:center;gap:6px;padding:8px;border-radius:10px;border:1px solid rgba(255,255,255,0.16);cursor:pointer;">
+          <div style="position:relative;display:flex;align-items:center;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.14);border-radius:999px;padding:0 16px;">
+            <span style="color:#9e95b8;font-size:16px;margin-right:10px;">👤</span>
+            <input id="vz-login-email" type="email" required autocomplete="email" placeholder="Email or Username (KV)"
+              style="width:100%;height:52px;background:transparent;border:none;outline:none;color:#fff;font-size:15px;" />
+          </div>
+
+          <div style="position:relative;display:flex;align-items:center;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.14);border-radius:999px;padding:0 16px;">
+            <span style="color:#9e95b8;font-size:15px;margin-right:10px;">🔒</span>
+            <input id="vz-login-password" type="password" autocomplete="current-password" placeholder="Password"
+              style="width:100%;height:52px;background:transparent;border:none;outline:none;color:#fff;font-size:15px;" />
+            <button type="button" id="vz-toggle-pass" aria-label="Toggle password visibility"
+              style="background:none;border:none;color:#b8b0cc;font-size:16px;cursor:pointer;padding:4px;">
+              👁
+            </button>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:#cfc7e6;">
+            <label style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid rgba(168,85,247,0.4);cursor:pointer;">
               <input type="radio" name="vzAvatarKey" value="${AVATAR_KEYS.primary}" checked />
               Avatar 1 (R2)
             </label>
-            <label style="flex:1;display:flex;align-items:center;gap:6px;padding:8px;border-radius:10px;border:1px solid rgba(255,255,255,0.16);cursor:pointer;">
+            <label style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.14);cursor:pointer;">
               <input type="radio" name="vzAvatarKey" value="${AVATAR_KEYS.secondary}" />
               Avatar 2 (R2)
             </label>
           </div>
-          <div id="vz-login-error" style="display:none;color:#ff8a9e;font-size:12px;"></div>
+
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" id="vz-forgot-pass"
+              style="background:none;border:none;color:#c084fc;font-size:13px;font-weight:600;cursor:pointer;padding:0;">
+              Forgot password?
+            </button>
+          </div>
+
+          <div id="vz-login-error" style="display:none;color:#ff8a9e;font-size:13px;text-align:center;"></div>
+
           <button type="submit" id="vz-login-submit"
-            style="padding:11px 14px;border:none;border-radius:10px;background:#7c4dff;color:#fff;font-weight:600;cursor:pointer;">
-            Continue
+            style="width:100%;height:54px;border:none;border-radius:999px;background:linear-gradient(90deg,#d8d4f0 0%,#ffffff 100%);color:#120d1f;font-size:16px;font-weight:700;cursor:pointer;">
+            Log In &gt;
           </button>
         </form>
+
+        <div style="display:flex;align-items:center;gap:12px;color:#8e85a8;font-size:13px;margin:2px 0;">
+          <span style="flex:1;height:1px;background:rgba(255,255,255,0.12);"></span>
+          <span>or</span>
+          <span style="flex:1;height:1px;background:rgba(255,255,255,0.12);"></span>
+        </div>
+
+        <button type="button" id="vz-google-btn"
+          style="width:100%;height:54px;border-radius:999px;background:rgba(255,255,255,0.05);border:1.5px solid rgba(168,85,247,0.65);color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:10px;cursor:pointer;">
+          <span style="font-weight:800;font-size:17px;">G</span>
+          <span>Continue with Google</span>
+        </button>
+
+        <div style="text-align:center;font-size:14px;color:#b8b0cc;margin-top:4px;">
+          <span id="vz-switch-text">Don't have an account?</span>
+          <button type="button" id="vz-switch-mode"
+            style="background:none;border:none;color:#c084fc;font-weight:700;font-size:14px;cursor:pointer;margin-left:4px;">
+            Sign Up
+          </button>
+        </div>
       </div>
+
+      <div style="height:8px;"></div>
     `;
-    rootEl.appendChild(backdrop);
+    rootEl.appendChild(screen);
   }
 
   let currentMode = "login";
-  const titleEl = backdrop.querySelector("#vz-login-title");
-  const formEl = backdrop.querySelector("#vz-login-form");
-  const emailEl = backdrop.querySelector("#vz-login-email");
-  const errorEl = backdrop.querySelector("#vz-login-error");
-  const closeBtn = backdrop.querySelector("#vz-login-close");
+  const titleEl = screen.querySelector("#vz-login-title");
+  const subtitleEl = screen.querySelector("#vz-login-subtitle");
+  const formEl = screen.querySelector("#vz-login-form");
+  const emailEl = screen.querySelector("#vz-login-email");
+  const passEl = screen.querySelector("#vz-login-password");
+  const togglePassBtn = screen.querySelector("#vz-toggle-pass");
+  const forgotBtn = screen.querySelector("#vz-forgot-pass");
+  const submitBtn = screen.querySelector("#vz-login-submit");
+  const googleBtn = screen.querySelector("#vz-google-btn");
+  const switchTextEl = screen.querySelector("#vz-switch-text");
+  const switchModeBtn = screen.querySelector("#vz-switch-mode");
+  const skipBtn = screen.querySelector("#vz-login-skip");
+  const errorEl = screen.querySelector("#vz-login-error");
 
-  const close = () => {
-    backdrop.style.display = "none";
-    backdrop.setAttribute("aria-hidden", "true");
-    if (errorEl) {
+  const setError = (msg) => {
+    if (!errorEl) return;
+    if (!msg) {
       errorEl.style.display = "none";
       errorEl.textContent = "";
+      return;
     }
+    errorEl.textContent = msg;
+    errorEl.style.display = "block";
+  };
+
+  const applyMode = (mode) => {
+    currentMode = mode === "register" ? "register" : "login";
+    if (titleEl) {
+      titleEl.textContent = currentMode === "register" ? "Create Account ✨" : "Welcome Back 👋";
+    }
+    if (subtitleEl) {
+      subtitleEl.textContent =
+        currentMode === "register" ? "Sign up with email & R2 avatar" : "Log in to continue";
+    }
+    if (submitBtn) {
+      submitBtn.textContent = currentMode === "register" ? "Sign Up >" : "Log In >";
+    }
+    if (switchTextEl) {
+      switchTextEl.textContent =
+        currentMode === "register" ? "Already have an account?" : "Don't have an account?";
+    }
+    if (switchModeBtn) {
+      switchModeBtn.textContent = currentMode === "register" ? "Log In" : "Sign Up";
+    }
+    setError("");
+  };
+
+  const close = () => {
+    screen.style.display = "none";
+    screen.setAttribute("aria-hidden", "true");
+    setError("");
   };
 
   const open = (mode = "login") => {
-    currentMode = mode === "register" ? "register" : "login";
-    if (titleEl) {
-      titleEl.textContent = currentMode === "register" ? "Create Vezlivo Account" : "Sign in to Vezlivo";
-    }
+    applyMode(mode);
     const existing = getCurrentSession();
-    if (emailEl && existing?.email) {
-      emailEl.value = existing.email;
-    }
-    backdrop.style.display = "flex";
-    backdrop.setAttribute("aria-hidden", "false");
+    if (emailEl && existing?.email) emailEl.value = existing.email;
+    screen.style.display = "flex";
+    screen.setAttribute("aria-hidden", "false");
   };
 
-  closeBtn?.addEventListener("click", close);
-  backdrop.addEventListener("click", (e) => {
-    if (e.target === backdrop) close();
+  skipBtn?.addEventListener("click", close);
+
+  togglePassBtn?.addEventListener("click", () => {
+    if (!passEl) return;
+    passEl.type = passEl.type === "password" ? "text" : "password";
+  });
+
+  switchModeBtn?.addEventListener("click", () => {
+    applyMode(currentMode === "login" ? "register" : "login");
+  });
+
+  forgotBtn?.addEventListener("click", () => {
+    setError("Password reset is handled through your Worker email flow.");
+  });
+
+  googleBtn?.addEventListener("click", () => {
+    emitSessionEvent("vezlivo:google-auth-requested", { mode: currentMode });
+    setError("Google sign-in hook dispatched — connect OAuth callback to complete.");
   });
 
   formEl?.addEventListener("submit", async (e) => {
@@ -183,14 +298,19 @@ export function mountAuthModal(rootEl = document.body) {
     const email = normalizeEmail(emailEl?.value);
     if (!email) return;
 
+    const password = String(passEl?.value || "");
     const selectedAvatarKey =
-      backdrop.querySelector('input[name="vzAvatarKey"]:checked')?.value || AVATAR_KEYS.primary;
+      screen.querySelector('input[name="vzAvatarKey"]:checked')?.value || AVATAR_KEYS.primary;
+
+    setError("");
+    if (submitBtn) submitBtn.disabled = true;
 
     try {
       let sessionData;
       try {
         sessionData = await requestEmailSession({
           email,
+          password,
           mode: currentMode,
           avatarKey: selectedAvatarKey
         });
@@ -226,17 +346,16 @@ export function mountAuthModal(rootEl = document.body) {
       emitSessionEvent("vezlivo:account-hydrated", { session: nextSession });
       close();
     } catch (err) {
-      if (errorEl) {
-        errorEl.textContent = err?.message || "Could not sign in.";
-        errorEl.style.display = "block";
-      }
+      setError(err?.message || "Could not sign in.");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
   const api = {
     open,
     close,
-    isOpen: () => backdrop.style.display === "flex",
+    isOpen: () => screen.style.display === "flex",
     logout: () => {
       writeStoredSession(null);
       window.vezlivoSession = null;
@@ -247,3 +366,4 @@ export function mountAuthModal(rootEl = document.body) {
   window.vezlivoAuth = api;
   return api;
 }
+
