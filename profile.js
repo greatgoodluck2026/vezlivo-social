@@ -126,6 +126,29 @@ function resolveAvatarUrl(src) {
   return raw;
 }
 
+function extractAnyAvatar(obj) {
+  if (!obj || typeof obj !== "object") return "";
+  return (
+    extractAvatarUrl(obj) ||
+    obj.avatarUrl ||
+    obj.avatar_url ||
+    obj.photoURL ||
+    obj.photoUrl ||
+    obj.r2Url ||
+    obj.avatar ||
+    ""
+  );
+}
+
+function getAvatarStamp(...objs) {
+  for (const obj of objs) {
+    if (!obj || typeof obj !== "object") continue;
+    const stamp = obj.avatarUpdatedAt || obj.updatedAt || obj.avatar_updated_at;
+    if (stamp) return stamp;
+  }
+  return "";
+}
+
 function readStoredSessionJson(keys) {
   if (typeof window === "undefined") return [];
   const results = [];
@@ -442,9 +465,43 @@ export function mountProfile(container, options = {}) {
   const storedSession = readStoredSession?.() || null;
   const activeTab = options.activeTab || "videos";
   const onNavigate = typeof options.onNavigate === "function" ? options.onNavigate : null;
-  const user = options.user !== undefined ? options.user : sessionState.user || storedSession;
-  const savedProfile =
+
+  // Prefer hydrated sessionState when it matches the stored/passed uid so re-mounts after login keep fresh R2 data
+  const candidateUser = options.user !== undefined ? options.user : sessionState.user || storedSession;
+  const candidateProfile =
     options.profile !== undefined ? options.profile : sessionState.profile || storedSession;
+  const activeUid = getUserUid(candidateUser, candidateProfile);
+  const stateMatchesUid =
+    activeUid &&
+    (String(sessionState.user?.uid || sessionState.user?.id || "") === activeUid ||
+      String(sessionState.profile?.uid || sessionState.profile?.id || "") === activeUid);
+
+  const user =
+    options.user !== undefined
+      ? stateMatchesUid && extractAnyAvatar(sessionState.user)
+        ? {
+            ...options.user,
+            avatarKey: options.user?.avatarKey || sessionState.user?.avatarKey || "",
+            avatarUrl: extractAnyAvatar(options.user) || extractAnyAvatar(sessionState.user),
+            avatar: extractAnyAvatar(options.user) || extractAnyAvatar(sessionState.user),
+            avatarUpdatedAt: getAvatarStamp(options.user, sessionState.user)
+          }
+        : options.user
+      : sessionState.user || storedSession;
+
+  const savedProfile =
+    options.profile !== undefined
+      ? stateMatchesUid && extractAnyAvatar(sessionState.profile)
+        ? {
+            ...options.profile,
+            avatarKey: options.profile?.avatarKey || sessionState.profile?.avatarKey || "",
+            avatarUrl: extractAnyAvatar(options.profile) || extractAnyAvatar(sessionState.profile),
+            avatar: extractAnyAvatar(options.profile) || extractAnyAvatar(sessionState.profile),
+            avatarUpdatedAt: getAvatarStamp(options.profile, sessionState.profile)
+          }
+        : options.profile
+      : sessionState.profile || storedSession;
+
   const followedCreators = Array.isArray(options.followedCreators)
     ? options.followedCreators
     : sessionState.followedCreators;
@@ -463,16 +520,23 @@ export function mountProfile(container, options = {}) {
   const memberSinceLabel = formatMemberSince(user, savedProfile);
   const bannerUrl = resolveAvatarUrl(user?.banner || savedProfile?.banner || options.bannerUrl || "");
   const initials = getInitials(displayName);
+
   const rawAvatar =
-    extractAvatarUrl(user) ||
-    extractAvatarUrl(savedProfile) ||
-    extractAvatarUrl(sessionState.user) ||
-    extractAvatarUrl(sessionState.profile) ||
-    extractAvatarUrl(storedSession) ||
+    extractAnyAvatar(user) ||
+    extractAnyAvatar(savedProfile) ||
+    (stateMatchesUid ? extractAnyAvatar(sessionState.user) || extractAnyAvatar(sessionState.profile) : "") ||
+    extractAnyAvatar(storedSession) ||
     user?.avatarKey ||
     savedProfile?.avatarKey ||
     DEFAULT_AVATAR_KEYS.primary;
-  const avatarSrc = resolveAvatarUrl(rawAvatar);
+
+  const resolvedAvatar = resolveAvatarUrl(rawAvatar);
+  const avatarStamp = getAvatarStamp(user, savedProfile, sessionState.user, sessionState.profile, storedSession);
+  const avatarSrc = resolvedAvatar
+    ? avatarStamp
+      ? appendCacheBuster(resolvedAvatar, avatarStamp)
+      : resolvedAvatar
+    : "";
 
   const myPosts = savedPosts.filter((p) => isOwnedByUser(p, user, savedProfile));
   const myClips = savedClips.filter((c) => isOwnedByUser(c, user, savedProfile));
@@ -725,7 +789,7 @@ export function mountProfile(container, options = {}) {
           <div class="vz-profile-avatar vz-profile-avatar--mono">
             ${
               avatarSrc
-                ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" onerror="this.style.display='none';" />`
+                ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" data-avatar-img="1" onerror="this.remove(); const p = this.parentElement; if (p && !p.textContent.trim()) p.textContent = '${escapeHtml(initials)}';" />`
                 : escapeHtml(initials)
             }
           </div>
@@ -939,13 +1003,24 @@ export function mountProfile(container, options = {}) {
     const incomingUser = detail.user;
     const incomingProfile = detail.profile;
 
+    const incomingUserAvatar = extractAnyAvatar(incomingUser);
+    const prevUserAvatar = extractAnyAvatar(prevUser);
+    const resolvedUserAvatar = incomingUserAvatar || prevUserAvatar || "";
+    const userStamp = getAvatarStamp(incomingUser, prevUser) || Date.now();
+
+    const incomingProfileAvatar = extractAnyAvatar(incomingProfile);
+    const prevProfileAvatar = extractAnyAvatar(prevProfile);
+    const resolvedProfileAvatar = incomingProfileAvatar || prevProfileAvatar || resolvedUserAvatar || "";
+    const profileStamp = getAvatarStamp(incomingProfile, prevProfile) || userStamp;
+
     const mergedUser = incomingUser
       ? {
           ...prevUser,
           ...incomingUser,
           avatarKey: incomingUser.avatarKey || prevUser?.avatarKey || "",
-          avatarUrl: extractAvatarUrl(incomingUser) || extractAvatarUrl(prevUser) || "",
-          avatar: extractAvatarUrl(incomingUser) || extractAvatarUrl(prevUser) || ""
+          avatarUrl: resolvedUserAvatar,
+          avatar: resolvedUserAvatar,
+          avatarUpdatedAt: userStamp
         }
       : prevUser;
 
@@ -954,8 +1029,9 @@ export function mountProfile(container, options = {}) {
           ...prevProfile,
           ...incomingProfile,
           avatarKey: incomingProfile.avatarKey || prevProfile?.avatarKey || "",
-          avatarUrl: extractAvatarUrl(incomingProfile) || extractAvatarUrl(prevProfile) || "",
-          avatar: extractAvatarUrl(incomingProfile) || extractAvatarUrl(prevProfile) || ""
+          avatarUrl: resolvedProfileAvatar,
+          avatar: resolvedProfileAvatar,
+          avatarUpdatedAt: profileStamp
         }
       : prevProfile;
 
@@ -965,6 +1041,9 @@ export function mountProfile(container, options = {}) {
       profile: mergedProfile
     };
     setProfileSessionState(nextDetail);
+    if (mergedUser) {
+      writeStoredSession?.(mergedUser);
+    }
     stopBackgroundMediaForProfile();
     mountProfile(container, { ...options, ...nextDetail, activeTab });
   };
@@ -1193,9 +1272,10 @@ export function mountProfile(container, options = {}) {
     const newBio = bioInputEl?.value.trim() || "";
     const finalName = newName || displayName;
 
-    let finalAvatar = resolveAvatarUrl(extractAvatarUrl(latestUser) || extractAvatarUrl(latestProfile) || "");
+    let finalAvatar = resolveAvatarUrl(extractAnyAvatar(latestUser) || extractAnyAvatar(latestProfile) || "");
     let rawAvatarForDb = finalAvatar;
     let avatarKey = latestUser?.avatarKey || latestProfile?.avatarKey || DEFAULT_AVATAR_KEYS.primary;
+    const nowStamp = Date.now();
 
     saveProfileBtn.disabled = true;
 
@@ -1203,13 +1283,13 @@ export function mountProfile(container, options = {}) {
       if (pendingAvatarFile) {
         if (statusEl) statusEl.textContent = "Uploading photo to R2...";
         const uploaded = await uploadAvatarFile(pendingAvatarFile, { uid, token });
-        const returnedUrl = extractAvatarUrl(uploaded) || uploaded.avatarUrl || "";
+        const returnedUrl = extractAnyAvatar(uploaded) || "";
         if (!returnedUrl) {
           throw new Error("Upload succeeded without an avatar URL");
         }
         avatarKey = uploaded.key || uploaded.objectKey || avatarKey;
         rawAvatarForDb = uploaded.rawAvatarUrl || returnedUrl;
-        finalAvatar = appendCacheBuster(rawAvatarForDb, Date.now());
+        finalAvatar = appendCacheBuster(rawAvatarForDb, nowStamp);
 
         await updateProfileBackend(
           {
@@ -1225,7 +1305,7 @@ export function mountProfile(container, options = {}) {
         if (statusEl) statusEl.textContent = "Saving R2 avatar...";
         avatarKey = pendingAvatarKey;
         rawAvatarForDb = buildDefaultAvatarUrl(avatarKey);
-        finalAvatar = appendCacheBuster(rawAvatarForDb, Date.now());
+        finalAvatar = appendCacheBuster(rawAvatarForDb, nowStamp);
 
         await updateProfileBackend(
           {
@@ -1259,7 +1339,8 @@ export function mountProfile(container, options = {}) {
       bio: newBio,
       avatarKey,
       avatar: finalAvatar,
-      avatarUrl: rawAvatarForDb || finalAvatar
+      avatarUrl: rawAvatarForDb || finalAvatar,
+      avatarUpdatedAt: nowStamp
     };
     const nextProfile = {
       ...(latestProfile || {}),
@@ -1270,7 +1351,8 @@ export function mountProfile(container, options = {}) {
       bio: newBio,
       avatarKey,
       avatar: finalAvatar,
-      avatarUrl: rawAvatarForDb || finalAvatar
+      avatarUrl: rawAvatarForDb || finalAvatar,
+      avatarUpdatedAt: nowStamp
     };
 
     sessionState.user = nextUser;
