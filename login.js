@@ -2,7 +2,7 @@ import { readStoredSession } from "./platform.js";
 
 const SESSION_STORAGE_KEY = "vezlivo_session_v1";
 const API_BASE = "https://vezlivo-api.workers.dev";
-const R2_PUBLIC_BASE = "https://pub-YOUR_R2_BUCKET_ID.r2.dev"; // Replace with your R2 public URL or Worker /r2 proxy
+const R2_PUBLIC_BASE = API_BASE; // Serves default R2 avatars from Worker /avatars/*
 
 const AVATAR_KEYS = {
   primary: "avatars/default-1.png",
@@ -17,7 +17,11 @@ function resolveAvatarUrl(keyOrUrl, fallbackKey = AVATAR_KEYS.primary) {
   const raw = String(keyOrUrl || "").trim();
   if (/^https?:\/\//i.test(raw)) return raw;
   const key = (raw || fallbackKey).replace(/^\/+/, "");
-  return `${R2_PUBLIC_BASE.replace(/\/+$/, "")}/${key}`;
+  const base = R2_PUBLIC_BASE.replace(/\/+$/, "");
+  if (key.startsWith("avatars/")) {
+    return `${base}/avatars/${encodeURIComponent(key)}`;
+  }
+  return `${base}/${key}`;
 }
 
 function writeStoredSession(session) {
@@ -59,10 +63,15 @@ async function requestEmailSession({ email, password, mode, avatarKey }) {
       secondaryAvatarKey: AVATAR_KEYS.secondary
     })
   });
+
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(`Auth request failed (${res.status})`);
+    const err = new Error(data?.error || `Auth request failed (${res.status})`);
+    err.status = res.status;
+    err.code = data?.code || "";
+    throw err;
   }
-  return res.json();
+  return data;
 }
 
 export async function hydrateSessionOnBoot() {
@@ -316,23 +325,12 @@ export function mountAuthModal(rootEl = document.body) {
     if (submitBtn) submitBtn.disabled = true;
 
     try {
-      let sessionData;
-      try {
-        sessionData = await requestEmailSession({
-          email,
-          password,
-          mode: currentMode,
-          avatarKey: selectedAvatarKey
-        });
-      } catch (_) {
-        sessionData = {
-          uid: `email:${email}`,
-          email,
-          avatarKey: selectedAvatarKey,
-          secondaryAvatarKey: AVATAR_KEYS.secondary,
-          source: "local-fallback"
-        };
-      }
+      const sessionData = await requestEmailSession({
+        email,
+        password,
+        mode: currentMode,
+        avatarKey: selectedAvatarKey
+      });
 
       const resolvedEmail = normalizeEmail(sessionData?.email || email);
       const resolvedAvatarKey = sessionData?.avatarKey || selectedAvatarKey;
@@ -356,6 +354,16 @@ export function mountAuthModal(rootEl = document.body) {
       emitSessionEvent("vezlivo:account-hydrated", { session: nextSession });
       close();
     } catch (err) {
+      if (currentMode === "login" && (err?.status === 404 || err?.code === "ACCOUNT_NOT_FOUND")) {
+        applyMode("register");
+        setError("No account found for that email. Switched to Sign Up — enter a 6+ char password.");
+        return;
+      }
+      if (currentMode === "register" && (err?.status === 409 || err?.code === "EMAIL_EXISTS")) {
+        applyMode("login");
+        setError("That email is already registered. Switched to Log In.");
+        return;
+      }
       setError(err?.message || "Could not sign in.");
     } finally {
       if (submitBtn) submitBtn.disabled = false;
