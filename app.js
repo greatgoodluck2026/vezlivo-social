@@ -14,7 +14,7 @@ import { isNativeApp, readStoredSession } from "./platform.js";
 
 window.__vzBootReport?.("APP_LOADED", "module evaluated");
 
-const GATED_PAGES = new Set(["activity", "profile"]);
+const GATED_PAGES = new Set();
 
 let activePage = "home";
 let navigationSeq = 0;
