@@ -265,6 +265,25 @@ function ensureCreateModal() {
 }
 
 export async function openCreateModal(options = {}) {
+  const isAuthed =
+    typeof window.vezlivoIsSignedIn === "function"
+      ? Boolean(window.vezlivoIsSignedIn())
+      : Boolean(
+          window.vezlivoSession &&
+            (window.vezlivoSession.token || window.vezlivoSession.uid)
+        );
+
+  if (!isAuthed) {
+    if (typeof window.vezlivoRequireAuth === "function") {
+      window.vezlivoRequireAuth("register");
+    } else {
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:open-auth", { detail: { mode: "register" } })
+      );
+    }
+    return;
+  }
+
   const activeUser = options?.currentUser || {
     name: "Member",
     handle: "",
