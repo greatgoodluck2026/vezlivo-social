@@ -4,6 +4,8 @@ const MAX_VIDEO_SIZE_MESSAGE = "This video is more than 500 MB. Please choose a 
 const MAX_VIDEO_DURATION_SECONDS = 30 * 60;
 const MAX_VIDEO_DURATION_MESSAGE = "This video is longer than 30 minutes. Please choose a video up to 30 minutes long.";
 
+import { uploadVideoFile, readStoredSession } from "./platform.js";
+
 let sessionPosts = [];
 let sessionClips = [];
 let sessionDrafts = [];
@@ -113,6 +115,17 @@ function describeCameraError(err) {
     return "Camera is in use by another app or tab. Close other camera apps or pick from Gallery.";
   }
   return "Camera not active in browser. Tap Gallery or Retry Camera.";
+}
+
+function resolveAuthContext(activeUser) {
+  const stored = readStoredSession?.() || window.vezlivoSession || {};
+  const uid = String(
+    activeUser?.uid || activeUser?.id || stored?.uid || stored?.id || ""
+  ).trim();
+  const token = String(
+    activeUser?.token || stored?.token || stored?.idToken || ""
+  ).trim();
+  return { uid, token };
 }
 
 function ensureCreateModal() {
@@ -371,14 +384,16 @@ export async function openCreateModal(options = {}) {
     submitBtn.disabled = locked;
     draftBtn.disabled = locked;
     submitBtn.style.opacity = locked ? "0.6" : "1";
-    submitBtn.textContent = locked ? "Posting..." : label;
+    submitBtn.textContent = label;
   };
 
-  const setPublishError = (msg) => {
+  const setPublishStatus = (msg, isError = false) => {
     if (!publishStatusEl) return;
-    publishStatusEl.style.color = "#fca5a5";
+    publishStatusEl.style.color = isError ? "#fca5a5" : "#93c5fd";
     publishStatusEl.textContent = msg;
   };
+
+  const setPublishError = (msg) => setPublishStatus(msg, true);
 
   const stopCamera = () => {
     if (recordTimer) {
@@ -556,7 +571,7 @@ export async function openCreateModal(options = {}) {
       recTimerEl.textContent = "Video";
     }
 
-    if (file.size <= MAX_INLINE_DATA_URL_BYTES) {
+    if (file.size <= MAX_INLINE_DATA_URL_BYTES && file.type.startsWith("image/")) {
       try {
         selectedMediaSrc = await fileToDataUrl(file);
         videoNameEl.textContent = `${file.name} (ready)`;
@@ -566,7 +581,7 @@ export async function openCreateModal(options = {}) {
       }
     } else {
       selectedMediaSrc = tempUrl;
-      videoNameEl.textContent = `${file.name} (ready in session)`;
+      videoNameEl.textContent = `${file.name} (ready to upload)`;
     }
   };
 
@@ -860,7 +875,40 @@ export async function openCreateModal(options = {}) {
     const allowReuse = Boolean(allowReuseEl.checked);
 
     if (currentType !== "Post" && selectedMediaKind !== "none" && (selectedMediaFile || selectedMediaSrc)) {
-      setSubmitLocked(true, "Posting...");
+      setSubmitLocked(true, "Uploading...");
+      setPublishStatus(
+        selectedMediaKind === "video"
+          ? "Uploading video to R2 (videos/)..."
+          : "Preparing photo..."
+      );
+
+      let finalSrc = String(selectedMediaSrc || "").startsWith("blob:") ? "" : selectedMediaSrc;
+      let videoKey = "";
+
+      if (selectedMediaKind === "video" && selectedMediaFile) {
+        const { uid, token } = resolveAuthContext(activeUser);
+        if (!uid) {
+          setSubmitLocked(false, "Post");
+          setPublishError("Please sign in again before uploading a video.");
+          return;
+        }
+
+        try {
+          const uploaded = await uploadVideoFile(selectedMediaFile, {
+            uid,
+            token,
+            onProgress: (pct) => {
+              if (pct < 100) setPublishStatus(`Uploading video to R2... ${pct}%`);
+            }
+          });
+          finalSrc = uploaded.videoUrl || "";
+          videoKey = uploaded.key || "";
+        } catch (err) {
+          setSubmitLocked(false, "Post");
+          setPublishError(err?.message || "Could not upload video.");
+          return;
+        }
+      }
 
       const postId = Date.now();
       const startSec = selectedMediaKind === "video" ? Math.max(0, Number(trimStartInput.value || 0)) : 0;
@@ -880,7 +928,9 @@ export async function openCreateModal(options = {}) {
         avatar: activeUser.avatar || "",
         category: currentType === "Photo" ? "Reel" : currentType,
         caption: text,
-        src: String(selectedMediaSrc || "").startsWith("blob:") ? "" : selectedMediaSrc,
+        src: finalSrc,
+        videoUrl: selectedMediaKind === "video" ? finalSrc : "",
+        videoKey,
         filterCss: activeFilterCss,
         startAt: startSec,
         durationSeconds: resolvedDurationSec ?? undefined,
