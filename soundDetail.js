@@ -1,4 +1,5 @@
 import { openCreateModal } from "./create.js";
+import { readStoredSession, extractAvatarUrl, appendCacheBuster } from "./platform.js";
 
 let previewPlayer = null;
 let isPreviewPlaying = false;
@@ -59,6 +60,29 @@ function resolveMediaUrl(src) {
   return raw;
 }
 
+function getLiveAvatar(obj) {
+  if (!obj || typeof obj !== "object") return "";
+  const raw = resolveMediaUrl(
+    extractAvatarUrl(obj) ||
+      obj.avatarUrl ||
+      obj.avatar_url ||
+      obj.photoURL ||
+      obj.photoUrl ||
+      obj.avatar ||
+      ""
+  );
+  if (!raw) return "";
+  const version = obj.avatarUpdatedAt || obj.updatedAt || "";
+  return version ? appendCacheBuster(raw, version) : raw;
+}
+
+function getLiveSources() {
+  const stored = readStoredSession?.() || null;
+  return [sessionState.profile, sessionState.user, stored].filter(
+    (item) => item && typeof item === "object"
+  );
+}
+
 function resolveSoundCreatorInfo(clip, originalSourceClip) {
   const targetEmail = normalizeEmail(
     clip?.soundEmail || originalSourceClip?.email || clip?.email
@@ -72,18 +96,16 @@ function resolveSoundCreatorInfo(clip, originalSourceClip) {
     .trim()
     .toLowerCase();
 
-  let resolvedAuthor = String(
-    clip?.soundAuthor || originalSourceClip?.author || clip?.author || "Creator"
-  ).trim() || "Creator";
-  let resolvedHandle = normalizeHandle(
-    clip?.soundHandle || originalSourceClip?.handle || clip?.handle
-  ) || "@member";
+  let resolvedAuthor =
+    String(
+      clip?.soundAuthor || originalSourceClip?.author || clip?.author || "Creator"
+    ).trim() || "Creator";
+  let resolvedHandle =
+    normalizeHandle(clip?.soundHandle || originalSourceClip?.handle || clip?.handle) ||
+    "@member";
   let resolvedEmail = targetEmail;
 
-  const liveSources = [sessionState.profile, sessionState.user];
-
-  for (const srcObj of liveSources) {
-    if (!srcObj || typeof srcObj !== "object") continue;
+  for (const srcObj of getLiveSources()) {
     const profEmail = normalizeEmail(srcObj.email);
     const profHandle = normalizeHandle(srcObj.handle);
     const profName = String(srcObj.name || "").trim();
@@ -130,10 +152,7 @@ function resolveSoundOwnerAvatarSrc(clip, originalSourceClip, allClips = []) {
     .trim()
     .toLowerCase();
 
-  const liveSources = [sessionState.profile, sessionState.user];
-
-  for (const srcObj of liveSources) {
-    if (!srcObj || typeof srcObj !== "object") continue;
+  for (const srcObj of getLiveSources()) {
     const profEmail = normalizeEmail(srcObj.email);
     const profHandle = normalizeHandle(srcObj.handle);
     const profName = String(srcObj.name || "").trim().toLowerCase();
@@ -143,7 +162,8 @@ function resolveSoundOwnerAvatarSrc(clip, originalSourceClip, allClips = []) {
       (targetAuthor && profName && targetAuthor === profName);
 
     if (matchesOwner) {
-      return resolveMediaUrl(srcObj.avatar);
+      const liveAvatar = getLiveAvatar(srcObj);
+      if (liveAvatar) return liveAvatar;
     }
   }
 
@@ -341,7 +361,6 @@ export function openSoundDetailSheet({ clip, allClips = [], onCreated, onSelectC
     clip;
 
   const sameSoundClips = safeList.filter((item) => getClipSoundKey(item) === soundKey);
-
   const reusedClips = sameSoundClips.filter(
     (item) => String(item.id) !== String(originalSourceClip.id)
   );
@@ -356,10 +375,7 @@ export function openSoundDetailSheet({ clip, allClips = [], onCreated, onSelectC
     clip.soundUrl || clip.audioSrc || originalSourceClip.src || clip.src || ""
   );
 
-  const clipsForGrid = [
-    originalSourceClip,
-    ...reusedClips
-  ].filter(
+  const clipsForGrid = [originalSourceClip, ...reusedClips].filter(
     (item, index, arr) =>
       arr.findIndex((other) => String(other.id) === String(item.id)) === index
   );
@@ -405,7 +421,7 @@ export function openSoundDetailSheet({ clip, allClips = [], onCreated, onSelectC
     window.removeEventListener("vezlivo:profile-updated", backdrop._onProfileUpdated);
   }
   backdrop._onProfileUpdated = (event) => {
-    if (!backdrop.isConnected || backdrop.classList.contains("hidden")) {
+    if (!backdrop.isConnected) {
       window.removeEventListener("vezlivo:profile-updated", backdrop._onProfileUpdated);
       return;
     }
@@ -419,7 +435,7 @@ export function openSoundDetailSheet({ clip, allClips = [], onCreated, onSelectC
     window.removeEventListener("vezlivo:account-hydrated", backdrop._onAccountHydrated);
   }
   backdrop._onAccountHydrated = (event) => {
-    if (!backdrop.isConnected || backdrop.classList.contains("hidden")) {
+    if (!backdrop.isConnected) {
       window.removeEventListener("vezlivo:account-hydrated", backdrop._onAccountHydrated);
       return;
     }
