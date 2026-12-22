@@ -45,6 +45,22 @@ export function requireAuth(mode = "login", onAuthed = null) {
   return false;
 }
 
+async function initAuthLayer() {
+  try {
+    const authMod = await import("./login.js");
+    if (typeof authMod.mountAuthModal === "function") {
+      const mounted = authMod.mountAuthModal(document.body);
+      window.vezlivoAuth = mounted;
+    }
+    if (typeof authMod.hydrateSessionOnBoot === "function") {
+      await authMod.hydrateSessionOnBoot();
+    }
+    window.__vzBootReport?.("AUTH_OK", "login.js ready");
+  } catch (err) {
+    window.__vzBootReport?.("AUTH_FAIL", err?.message || String(err));
+  }
+}
+
 function silenceAllDocumentMedia({ unload = false } = {}) {
   document.querySelectorAll("video, audio").forEach((el) => {
     try {
@@ -215,6 +231,10 @@ document.addEventListener("DOMContentLoaded", () => {
       renderPageNow(page, seq);
     };
 
+    window.addEventListener("vezlivo:open-auth", (e) => {
+      window.vezlivoAuth?.open?.(e?.detail?.mode || "login");
+    });
+
     window.addEventListener("vezlivo:activity-counts", (e) => {
       const { unreadActivity = 0 } = e.detail || {};
       syncActivityNavBadge(unreadActivity);
@@ -316,6 +336,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const initialSeq = ++navigationSeq;
     renderPageNow("home", initialSeq);
+    void initAuthLayer();
     window.__vzBootReport?.("BOOT_OK", `activePage=${activePage}`);
   } catch (err) {
     console.error("Vezlivo boot error:", err);
