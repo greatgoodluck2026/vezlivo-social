@@ -10,6 +10,7 @@ import {
 import {
   uploadAvatarFile,
   updateProfileBackend,
+  fetchVideosBackend,
   extractAvatarUrl,
   appendCacheBuster,
   getBackendUrl,
@@ -33,6 +34,32 @@ let sessionState = {
   drafts: []
 };
 
+function clipDedupeKey(item) {
+  if (!item || typeof item !== "object") return "";
+  const key = String(item.videoKey || item.key || "").trim();
+  if (key) return `key:${key}`;
+  const url = String(item.videoUrl || item.src || "").trim();
+  if (url && !url.startsWith("blob:")) return `url:${url}`;
+  return `id:${String(item.id || "")}`;
+}
+
+function mergeUniqueProfileClips(primaryList = [], secondaryList = []) {
+  const seen = new Set();
+  const merged = [];
+  for (const item of [...primaryList, ...secondaryList]) {
+    if (!item || typeof item !== "object") continue;
+    const dedupe = clipDedupeKey(item);
+    if (dedupe && seen.has(dedupe)) continue;
+    if (dedupe) seen.add(dedupe);
+    merged.push({
+      ...item,
+      src: item.videoUrl || item.src || "",
+      videoUrl: item.videoUrl || (String(item.src || "").startsWith("http") ? item.src : "")
+    });
+  }
+  return merged;
+}
+
 export function setProfileSessionState(next = {}) {
   sessionState = {
     user: next.user !== undefined ? next.user : sessionState.user,
@@ -41,7 +68,9 @@ export function setProfileSessionState(next = {}) {
       ? [...next.followedCreators]
       : sessionState.followedCreators,
     posts: Array.isArray(next.posts) ? [...next.posts] : sessionState.posts,
-    clips: Array.isArray(next.clips) ? [...next.clips] : sessionState.clips,
+    clips: Array.isArray(next.clips)
+      ? mergeUniqueProfileClips(next.clips, sessionState.clips)
+      : sessionState.clips,
     drafts: Array.isArray(next.drafts) ? [...next.drafts] : sessionState.drafts
   };
 }
@@ -194,10 +223,39 @@ function requestAuthPrompt(mode = "login") {
   window.dispatchEvent(new CustomEvent("vezlivo:open-auth", { detail: { mode } }));
 }
 
+function normalizeHandle(val) {
+  const clean = String(val || "").trim().toLowerCase();
+  if (!clean) return "";
+  return clean.startsWith("@") ? clean : `@${clean}`;
+}
+
 function isOwnedByUser(item, user, savedProfile) {
+  const stored = readStoredSession?.() || {};
+  const uids = [
+    user?.uid,
+    user?.id,
+    savedProfile?.uid,
+    savedProfile?.id,
+    sessionState.user?.uid,
+    sessionState.profile?.uid,
+    stored?.uid
+  ]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean);
+
+  const itemUid = String(item?.uid || item?.authorUid || "").trim();
+  if (itemUid && uids.includes(itemUid)) return true;
+
+  const emails = [user?.email, savedProfile?.email, stored?.email]
+    .map((v) => String(v || "").trim().toLowerCase())
+    .filter(Boolean);
+  const itemEmail = String(item?.email || "").trim().toLowerCase();
+  if (itemEmail && emails.includes(itemEmail)) return true;
+
   const handles = [
-    String(user?.handle || "").trim().toLowerCase(),
-    String(savedProfile?.handle || "").trim().toLowerCase()
+    normalizeHandle(user?.handle),
+    normalizeHandle(savedProfile?.handle),
+    normalizeHandle(stored?.handle)
   ].filter(Boolean);
 
   const names = [
@@ -205,7 +263,7 @@ function isOwnedByUser(item, user, savedProfile) {
     String(savedProfile?.name || "").trim().toLowerCase()
   ].filter(Boolean);
 
-  const itemHandle = String(item?.handle || "").trim().toLowerCase();
+  const itemHandle = normalizeHandle(item?.handle);
   const itemAuthor = String(item?.author || "").trim().toLowerCase();
 
   if (itemHandle && handles.includes(itemHandle)) return true;
@@ -322,17 +380,18 @@ function renderGridTile(item) {
   const isVideo = item.kind === "video";
   const isTextReel = item.mediaType === "text-reel";
   const label = item.body || item.title || "Clip";
+  const mediaSrc = String(item.videoUrl || item.src || "").trim();
   const viewsOrLikes = isVideo
     ? Number(item.views ?? item.likes ?? 0)
     : Number(item.likes ?? 0);
 
-  if (item.src && item.mediaType !== "image") {
+  if (mediaSrc && item.mediaType !== "image") {
     return `
       <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}">
         <video
           class="vz-profile-tile-media"
-          src="${escapeHtml(item.src)}#t=0.3"
-          preload="none"
+          src="${escapeHtml(mediaSrc)}#t=0.3"
+          preload="metadata"
           muted
           playsinline
         ></video>
@@ -341,10 +400,10 @@ function renderGridTile(item) {
     `;
   }
 
-  if (item.src && item.mediaType === "image") {
+  if (mediaSrc && item.mediaType === "image") {
     return `
       <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}">
-        <img class="vz-profile-tile-media" src="${escapeHtml(item.src)}" alt="${escapeHtml(label)}" loading="lazy" />
+        <img class="vz-profile-tile-media" src="${escapeHtml(mediaSrc)}" alt="${escapeHtml(label)}" loading="lazy" />
         <span class="vz-profile-tile-badge">${renderIcon("heart", 11)} ${formatFavoriteCount(viewsOrLikes)}</span>
       </article>
     `;
@@ -391,7 +450,10 @@ export function mountProfile(container, options = {}) {
     : sessionState.followedCreators;
 
   let savedPosts = Array.isArray(options.posts) ? [...options.posts] : [...sessionState.posts];
-  let savedClips = Array.isArray(options.clips) ? [...options.clips] : [...sessionState.clips];
+  let savedClips = mergeUniqueProfileClips(
+    Array.isArray(options.clips) ? options.clips : [],
+    sessionState.clips
+  );
   const savedDrafts = Array.isArray(options.drafts) ? [...options.drafts] : [...sessionState.drafts];
 
   const displayName = user?.name || savedProfile?.name || "Member";
@@ -422,7 +484,8 @@ export function mountProfile(container, options = {}) {
       title: c.author || displayName,
       meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
       body: c.caption || c.text || "Reel",
-      src: c.src || "",
+      src: c.videoUrl || c.src || "",
+      videoUrl: c.videoUrl || c.src || "",
       mediaType: c.mediaType || "video",
       bgStyle: c.bgStyle || "",
       soundTitle: c.soundTitle || "",
@@ -443,7 +506,7 @@ export function mountProfile(container, options = {}) {
       likes: Number(p.likes || 0),
       time: p.time || ""
     }))
-  ].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+  ].sort((a, b) => Number(b.createdAt || b.id || 0) - Number(a.createdAt || a.id || 0));
 
   const totalLikesCount = allMyItems.reduce((sum, item) => sum + Number(item.likes || 0), 0);
   const ageLabel = user?.age ? ` • Age ${user.age}` : "";
@@ -470,7 +533,8 @@ export function mountProfile(container, options = {}) {
       title: c.author || "Creator",
       meta: `${c.handle || "@member"} • Reel`,
       body: c.caption || c.text || "Video Reel",
-      src: c.src || "",
+      src: c.videoUrl || c.src || "",
+      videoUrl: c.videoUrl || c.src || "",
       mediaType: c.mediaType || "video",
       bgStyle: c.bgStyle || "",
       likes: Number(c.likes || 0),
@@ -488,7 +552,8 @@ export function mountProfile(container, options = {}) {
         title: c.author || "Creator",
         meta: `${c.handle || "@member"} • Reel`,
         body: c.caption || c.text || "Video Reel",
-        src: c.src || "",
+        src: c.videoUrl || c.src || "",
+        videoUrl: c.videoUrl || c.src || "",
         mediaType: c.mediaType || "video",
         bgStyle: c.bgStyle || "",
         likes: Number(c.likes || 0)
@@ -508,7 +573,7 @@ export function mountProfile(container, options = {}) {
       }))
   ];
 
-  const isGridItem = (item) => Boolean(item.src) || item.mediaType === "text-reel";
+  const isGridItem = (item) => Boolean(item.videoUrl || item.src) || item.mediaType === "text-reel";
 
   const renderTabContent = () => {
     if (activeTab === "drafts") {
@@ -779,6 +844,92 @@ export function mountProfile(container, options = {}) {
   `;
 
   let cleanedUp = false;
+  let hydrationInFlight = false;
+
+  const hydrateBackendVideos = async () => {
+    if (hydrationInFlight || !isProfileStillActive()) return;
+    const uid = getUserUid(user, savedProfile);
+    const token = getUserToken(user, savedProfile);
+    hydrationInFlight = true;
+    try {
+      const res = await fetchVideosBackend({ uid, token });
+      const remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
+      if (!remoteVideos.length || !isProfileStillActive()) return;
+
+      const beforeCount = savedClips.length;
+      savedClips = mergeUniqueProfileClips(savedClips, remoteVideos);
+      sessionState.clips = [...savedClips];
+
+      if (savedClips.length !== beforeCount && activeTab === "videos") {
+        const panelEl = container.querySelector(".profile-tab-panel");
+        if (panelEl) {
+          const updatedMine = savedClips.filter((c) => isOwnedByUser(c, user, savedProfile));
+          const updatedItems = [
+            ...updatedMine.map((c) => ({
+              kind: "video",
+              id: c.id,
+              title: c.author || displayName,
+              meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
+              body: c.caption || c.text || "Reel",
+              src: c.videoUrl || c.src || "",
+              videoUrl: c.videoUrl || c.src || "",
+              mediaType: c.mediaType || "video",
+              bgStyle: c.bgStyle || "",
+              soundTitle: c.soundTitle || "",
+              likes: Number(c.likes || 0),
+              views: Number(c.views || c.likes || 0),
+              time: c.time || ""
+            })),
+            ...myPosts.map((p) => ({
+              kind: "post",
+              id: p.id,
+              title: p.author || displayName,
+              meta: `${p.handle || rawHandle} • ${p.time || "Post"}`,
+              body: p.text || "",
+              src: p.src || "",
+              mediaType: p.mediaType || "text",
+              bgStyle: p.bgStyle || "",
+              soundTitle: p.soundTitle || "",
+              likes: Number(p.likes || 0),
+              time: p.time || ""
+            }))
+          ].sort((a, b) => Number(b.createdAt || b.id || 0) - Number(a.createdAt || a.id || 0));
+
+          if (updatedItems.length) {
+            const mediaPosts = updatedItems.filter(isGridItem);
+            const textOnlyPosts = updatedItems.filter((item) => !isGridItem(item));
+            panelEl.innerHTML = `
+              ${mediaPosts.length ? `<div class="vz-profile-grid">${mediaPosts.map(renderGridTile).join("")}</div>` : ""}
+              ${
+                textOnlyPosts.length
+                  ? `<div class="feed-list" style="margin-top:10px;">
+                      ${textOnlyPosts
+                        .map(
+                          (p) => `
+                        <article class="post-card vz-profile-card-mono">
+                          <div class="post-meta">${escapeHtml(p.time || "")}</div>
+                          <p class="post-body">${escapeHtml(p.body || "")}</p>
+                          <div class="post-stats"><span>${renderIcon("heart", 12)} ${formatFavoriteCount(p.likes)} Likes</span></div>
+                        </article>
+                      `
+                        )
+                        .join("")}
+                    </div>`
+                  : ""
+              }
+            `;
+            panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
+              btn.addEventListener("click", openStudioFromProfile);
+            });
+          }
+        }
+      }
+    } catch (_) {
+    } finally {
+      hydrationInFlight = false;
+    }
+  };
+
   const onHydrated = (event) => {
     cleanupProfileListeners();
     if (!isProfileStillActive()) return;
@@ -992,7 +1143,7 @@ export function mountProfile(container, options = {}) {
     } catch (_) {}
   });
 
-  const openStudioFromProfile = () => {
+  function openStudioFromProfile() {
     if (!isProfileStillActive()) return;
     closeEditModal();
     stopBackgroundMediaForProfile();
@@ -1001,7 +1152,7 @@ export function mountProfile(container, options = {}) {
       onCreated: (kind, createdItem) => {
         if (!isProfileStillActive()) return;
         if (kind === "video" || kind === "photo") {
-          savedClips = [createdItem, ...savedClips];
+          savedClips = mergeUniqueProfileClips([createdItem], savedClips);
           sessionState.clips = [...savedClips];
         } else if (createdItem) {
           savedPosts = [createdItem, ...savedPosts];
@@ -1016,7 +1167,7 @@ export function mountProfile(container, options = {}) {
         });
       }
     });
-  };
+  }
 
   container.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
     btn.addEventListener("click", openStudioFromProfile);
@@ -1148,6 +1299,8 @@ export function mountProfile(container, options = {}) {
       activeTab
     });
   });
+
+  void hydrateBackendVideos();
 }
 
 export default mountProfile;
