@@ -10,14 +10,38 @@ import {
   mergeInboxMessages
 } from "./activity.js";
 import { openCreateModal } from "./create.js";
-import { isNativeApp } from "./platform.js";
+import { isNativeApp, readStoredSession } from "./platform.js";
+import { hydrateSessionOnBoot, mountAuthModal } from "./auth-ui.js";
+
+const GATED_PAGES = new Set(["activity", "profile"]);
 
 let activePage = "home";
 let navigationSeq = 0;
 let homeSessionActive = true;
+let authUI = null;
 
 export function isHomePageActive() {
   return activePage === "home" && homeSessionActive && !document.hidden;
+}
+
+export function isSignedIn() {
+  const session = readStoredSession();
+  return Boolean(session && (session.token || session.uid));
+}
+
+export function requireAuth(mode = "login", onAuthed = null) {
+  if (isSignedIn()) {
+    if (typeof onAuthed === "function") {
+      onAuthed(readStoredSession());
+    }
+    return true;
+  }
+  if (authUI && typeof authUI.open === "function") {
+    authUI.open(mode);
+  } else {
+    window.dispatchEvent(new CustomEvent("vezlivo:open-auth", { detail: { mode } }));
+  }
+  return false;
 }
 
 function silenceAllDocumentMedia({ unload = false } = {}) {
@@ -114,6 +138,11 @@ function syncActivityNavBadge(unreadActivity = 0) {
 document.addEventListener("DOMContentLoaded", () => {
   document.body.classList.toggle("vezlivo-native", isNativeApp());
   document.body.classList.add("vz-purple-theme");
+
+  authUI = mountAuthModal(document.body);
+  window.vezlivoAuth = authUI;
+  window.vezlivoRequireAuth = requireAuth;
+
   runSplash(2000);
 
   const viewContainer = /** @type {HTMLElement | null} */ (document.getElementById("app-view"));
@@ -154,6 +183,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const navigateTo = async (page) => {
     if (!PAGES[page] || !viewContainer) return;
+
+    if (GATED_PAGES.has(page) && !requireAuth("login")) {
+      setActiveNav(activePage, navButtons);
+      return;
+    }
+
     const seq = ++navigationSeq;
 
     if (page !== "home") {
@@ -172,6 +207,10 @@ document.addEventListener("DOMContentLoaded", () => {
     renderPageNow(page, seq);
   };
 
+  window.addEventListener("vezlivo:open-auth", (e) => {
+    authUI.open(e?.detail?.mode || "login");
+  });
+
   window.addEventListener("vezlivo:activity-counts", (e) => {
     const { unreadActivity = 0 } = e.detail || {};
     syncActivityNavBadge(unreadActivity);
@@ -179,6 +218,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.addEventListener("vezlivo:account-hydrated", () => {
     remountNonHomeOrInitialPage();
+  });
+
+  window.addEventListener("vezlivo:account-logged-out", () => {
+    if (GATED_PAGES.has(activePage)) {
+      const seq = ++navigationSeq;
+      renderPageNow("home", seq);
+    }
   });
 
   window.addEventListener("vezlivo:create-closed", () => {
@@ -191,6 +237,24 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  // Block reactions for guests before any reaction handler runs
+  document.addEventListener(
+    "click",
+    (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+      const reactionEl = target.closest(
+        "[data-action='like'], [data-action='favorite'], [data-action='comment'], [data-action='react'], .like-btn, .favorite-btn, .comment-btn, .react-btn"
+      );
+      if (reactionEl && !isSignedIn()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        authUI.open("register");
+      }
+    },
+    true
+  );
+
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       homeSessionActive = false;
@@ -201,9 +265,15 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   navButtons.forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", (e) => {
       const page = btn.getAttribute("data-page");
       if (!page) return;
+      if (GATED_PAGES.has(page) && !requireAuth("login")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setActiveNav(activePage, navButtons);
+        return;
+      }
       if (page !== "home") {
         activePage = page;
         homeSessionActive = false;
@@ -217,6 +287,12 @@ document.addEventListener("DOMContentLoaded", () => {
     createNavBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
+
+      if (!requireAuth("register")) {
+        setActiveNav(activePage, navButtons);
+        return;
+      }
+
       ++navigationSeq;
       activePage = "create";
       homeSessionActive = false;
@@ -236,6 +312,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const initialSeq = ++navigationSeq;
   renderPageNow("home", initialSeq);
+  hydrateSessionOnBoot();
 });
 
 export { getInboxMessages, saveInboxMessages, mergeInboxMessages };
