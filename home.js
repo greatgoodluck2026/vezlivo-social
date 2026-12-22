@@ -1,7 +1,7 @@
 import { openCreateModal } from "./create.js";
 import { openSoundDetailSheet } from "./soundDetail.js";
 import { isHomePageActive } from "./app.js";
-import { fetchVideosBackend, readStoredSession } from "./platform.js";
+import { fetchVideosBackend, readStoredSession, extractAvatarUrl } from "./platform.js";
 import {
   attachReelGestures,
   observeReelVideos,
@@ -55,7 +55,7 @@ let lastWatchedClipId = null;
 let lastWatchedClipTime = 0;
 /** @type {Map<string, string>} */
 let avatarMap = new Map();
-/** @type {Map<string, { name?: string, handle?: string, email?: string }>} */
+/** @type {Map<string, { name?: string, handle?: string, email?: string, uid?: string }>} */
 let identityMap = new Map();
 /** @type {Set<string>} */
 let knownAvatarHandles = new Set();
@@ -145,6 +145,10 @@ function normalizeEmail(email) {
   return String(email || "").trim().toLowerCase();
 }
 
+function normalizeUid(uid) {
+  return String(uid || "").trim();
+}
+
 function resolvePlayableMediaSrc(itemOrSrc) {
   const raw =
     typeof itemOrSrc === "string"
@@ -159,6 +163,19 @@ function resolveAvatarUrl(src) {
   const raw = String(src || "").trim();
   if (!raw || raw.startsWith("blob:")) return "";
   return raw;
+}
+
+function getAnyAvatar(rec) {
+  if (!rec || typeof rec !== "object") return "";
+  return resolveAvatarUrl(
+    extractAvatarUrl(rec) ||
+      rec.avatarUrl ||
+      rec.avatar_url ||
+      rec.photoURL ||
+      rec.photoUrl ||
+      rec.avatar ||
+      ""
+  );
 }
 
 function isDummyPost(post) {
@@ -205,17 +222,21 @@ function registerIdentityRecord(rec) {
   const name = String(rec.name || rec.author || "").trim();
   const handle = normalizeHandle(rec.handle);
   const email = normalizeEmail(rec.email);
+  const uid = normalizeUid(rec.uid || rec.id || rec.userId);
 
+  const existingByUid = uid ? identityMap.get(`uid:${uid}`) : null;
   const existingByEmail = email ? identityMap.get(`email:${email}`) : null;
   const existingByHandle = handle ? identityMap.get(`handle:${handle}`) : null;
-  const base = existingByEmail || existingByHandle || {};
+  const base = existingByUid || existingByEmail || existingByHandle || {};
 
   const merged = {
     name: name || base.name || "",
     handle: handle || base.handle || "",
-    email: email || base.email || ""
+    email: email || base.email || "",
+    uid: uid || base.uid || ""
   };
 
+  if (uid) identityMap.set(`uid:${uid}`, merged);
   if (email) {
     identityMap.set(`email:${email}`, merged);
     knownAvatarEmails.add(email);
@@ -226,25 +247,29 @@ function registerIdentityRecord(rec) {
   }
   if (merged.name) identityMap.set(`author:${merged.name.toLowerCase()}`, merged);
 
-  const avatarSrc = resolveAvatarUrl(rec.avatar);
+  const avatarSrc = getAnyAvatar(rec);
   if (avatarSrc) {
+    if (uid) avatarMap.set(`uid:${uid}`, avatarSrc);
     if (handle) avatarMap.set(`handle:${handle}`, avatarSrc);
     if (merged.name) avatarMap.set(`author:${merged.name.toLowerCase()}`, avatarSrc);
     if (email) avatarMap.set(`email:${email}`, avatarSrc);
-  } else {
-    if (handle) avatarMap.delete(`handle:${handle}`);
-    if (merged.name) avatarMap.delete(`author:${merged.name.toLowerCase()}`);
-    if (email) avatarMap.delete(`email:${email}`);
   }
 }
 
 function rebuildAvatarMap() {
   resetIdentityAndAvatarMaps();
+  const stored = readStoredSession?.() || null;
+  registerIdentityRecord(stored);
   registerIdentityRecord(savedProfile);
   registerIdentityRecord(activeUser);
 }
 
 function resolveIdentityProfile(item) {
+  const uidKey = normalizeUid(item?.uid || item?.authorUid);
+  if (uidKey && identityMap.has(`uid:${uidKey}`)) {
+    return identityMap.get(`uid:${uidKey}`) || null;
+  }
+
   const emailKey = normalizeEmail(item?.email);
   if (emailKey && identityMap.has(`email:${emailKey}`)) {
     return identityMap.get(`email:${emailKey}`) || null;
@@ -265,15 +290,18 @@ function resolveIdentityProfile(item) {
 
 function resolveDisplayAuthor(item, fallback = "Creator") {
   const profile = resolveIdentityProfile(item);
+  const itemUid = normalizeUid(item?.uid || item?.authorUid);
   const itemEmail = normalizeEmail(item?.email);
   const itemHandle = normalizeHandle(item?.handle);
   const itemAuthor = String(item?.author || item?.name || "").trim().toLowerCase();
 
+  const currentUid = normalizeUid(activeUser?.uid || savedProfile?.uid);
   const currentEmail = normalizeEmail(activeUser?.email || savedProfile?.email);
   const currentHandle = normalizeHandle(activeUser?.handle || savedProfile?.handle);
   const currentName = String(activeUser?.name || savedProfile?.name || "").trim();
 
   if (
+    (itemUid && currentUid && itemUid === currentUid) ||
     (itemEmail && currentEmail && itemEmail === currentEmail) ||
     (itemHandle && currentHandle && itemHandle === currentHandle) ||
     (!itemEmail && !itemHandle && itemAuthor && currentName && itemAuthor === currentName.toLowerCase())
@@ -300,12 +328,16 @@ function resolveDisplayHandle(item, fallback = "@member") {
 
 function resolveAvatarSrc(item) {
   const profile = resolveIdentityProfile(item);
+  const uidKey = normalizeUid(profile?.uid || item?.uid || item?.authorUid);
   const handleKey = normalizeHandle(profile?.handle || item?.handle);
   const emailKey = normalizeEmail(profile?.email || item?.email);
   const authorKey = String(profile?.name || item?.author || item?.name || "")
     .trim()
     .toLowerCase();
 
+  if (uidKey && avatarMap.has(`uid:${uidKey}`)) {
+    return resolveAvatarUrl(avatarMap.get(`uid:${uidKey}`) || "");
+  }
   if (emailKey && avatarMap.has(`email:${emailKey}`)) {
     return resolveAvatarUrl(avatarMap.get(`email:${emailKey}`) || "");
   }
@@ -316,16 +348,19 @@ function resolveAvatarSrc(item) {
     return resolveAvatarUrl(avatarMap.get(`author:${authorKey}`) || "");
   }
 
-  const currentEmail = normalizeEmail(activeUser?.email || savedProfile?.email);
-  const currentHandle = normalizeHandle(activeUser?.handle || savedProfile?.handle);
-  const currentName = String(activeUser?.name || savedProfile?.name || "").trim().toLowerCase();
+  const stored = readStoredSession?.() || null;
+  const currentUid = normalizeUid(activeUser?.uid || savedProfile?.uid || stored?.uid);
+  const currentEmail = normalizeEmail(activeUser?.email || savedProfile?.email || stored?.email);
+  const currentHandle = normalizeHandle(activeUser?.handle || savedProfile?.handle || stored?.handle);
+  const currentName = String(activeUser?.name || savedProfile?.name || stored?.name || "").trim().toLowerCase();
 
   if (
+    (uidKey && currentUid && uidKey === currentUid) ||
     (emailKey && currentEmail && emailKey === currentEmail) ||
     (handleKey && currentHandle && handleKey === currentHandle) ||
     (!emailKey && !handleKey && authorKey && currentName && authorKey === currentName)
   ) {
-    return resolveAvatarUrl(activeUser?.avatar || savedProfile?.avatar || "");
+    return getAnyAvatar(activeUser) || getAnyAvatar(savedProfile) || getAnyAvatar(stored) || "";
   }
 
   if (
@@ -335,7 +370,7 @@ function resolveAvatarSrc(item) {
     return "";
   }
 
-  return resolveAvatarUrl(item?.avatar || "");
+  return getAnyAvatar(item);
 }
 
 function renderAvatarContent(item, fallbackName) {
@@ -877,23 +912,19 @@ export function mountHome(container, ctx = {}) {
   };
 
   const onProfileUpdated = (event) => {
-    if (!isRouteHomeSafe() || !isHomeStillActive()) {
-      stopAllHomeVideos();
-      return;
-    }
     const detail = event?.detail || {};
     if (detail.profile) savedProfile = detail.profile;
     if (detail.user) activeUser = detail.user;
     rebuildAvatarMap();
+    if (!isRouteHomeSafe() || !isHomeStillActive()) {
+      stopAllHomeVideos();
+      return;
+    }
     renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
   };
   window.addEventListener("vezlivo:profile-updated", onProfileUpdated);
 
   const onAccountHydrated = (event) => {
-    if (!isRouteHomeSafe() || !isHomeStillActive()) {
-      stopAllHomeVideos();
-      return;
-    }
     const detail = event?.detail || {};
     setHomeSessionState({
       posts: detail.posts,
@@ -902,6 +933,10 @@ export function mountHome(container, ctx = {}) {
       profile: detail.profile,
       followed: detail.followed
     });
+    if (!isRouteHomeSafe() || !isHomeStillActive()) {
+      stopAllHomeVideos();
+      return;
+    }
     renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
     void hydrateBackendVideos();
   };
