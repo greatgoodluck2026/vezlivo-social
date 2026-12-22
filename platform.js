@@ -1,6 +1,7 @@
 export const BACKEND_API_URL = "https://vezlive-backend.vezlivo-api.workers.dev";
 
 const SESSION_STORAGE_KEYS = [
+  "vezlivo_session_v1",
   "vezlivo_user",
   "vezlivo_session",
   "vezlivo_auth_user",
@@ -82,8 +83,9 @@ export function readStoredSession() {
           const user = parsed.user && typeof parsed.user === "object" ? parsed.user : parsed;
           const uid = String(user.uid || user.id || parsed.uid || "").trim();
           const token = String(parsed.token || user.token || "").trim();
-          if (uid || token) {
-            return { ...user, uid, token };
+          const email = String(user.email || parsed.email || "").trim().toLowerCase();
+          if (uid || token || email) {
+            return { ...user, ...parsed, uid, token, email };
           }
         }
       } catch (_) {}
@@ -99,17 +101,21 @@ export function writeStoredSession(session = {}) {
     ...existing,
     ...session,
     uid: String(session.uid || session.user?.uid || existing.uid || "").trim(),
-    token: String(session.token || existing.token || "").trim()
+    token: String(session.token || existing.token || "").trim(),
+    email: String(session.email || session.user?.email || existing.email || "").trim().toLowerCase()
   };
   const serialized = JSON.stringify(merged);
-  for (const store of [localStorage, sessionStorage]) {
-    try {
-      store?.setItem("vezlivo_user", serialized);
-    } catch (_) {}
+  for (const key of ["vezlivo_session_v1", "vezlivo_user"]) {
+    for (const store of [localStorage, sessionStorage]) {
+      try {
+        store?.setItem(key, serialized);
+      } catch (_) {}
+    }
   }
   try {
     window.__VEZLIVO_UID__ = merged.uid;
     window.__VEZLIVO_AUTH_TOKEN__ = merged.token;
+    window.vezlivoSession = merged;
   } catch (_) {}
 }
 
@@ -125,6 +131,7 @@ export function clearStoredSession() {
   try {
     window.__VEZLIVO_UID__ = "";
     window.__VEZLIVO_AUTH_TOKEN__ = "";
+    window.vezlivoSession = null;
   } catch (_) {}
 }
 
@@ -153,12 +160,37 @@ export async function backendRequest(path, { method = "GET", body, uid, token, t
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) {
-      throw new Error(data.error || `Backend request failed (${res.status})`);
+      const err = new Error(data.error || `Backend request failed (${res.status})`);
+      err.status = res.status;
+      err.code = data.code || "";
+      throw err;
     }
     return data;
   } finally {
     timeout.clear();
   }
+}
+
+export async function registerEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 8000 } = {}) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const data = await backendRequest("/auth/register-email", {
+    method: "POST",
+    body: { email: cleanEmail, password, name, handle, avatarKey, secondaryAvatarKey },
+    timeoutMs
+  });
+  writeStoredSession({ ...data, ...(data.user || {}), email: cleanEmail });
+  return data;
+}
+
+export async function loginEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 8000 } = {}) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const data = await backendRequest("/auth/login-email", {
+    method: "POST",
+    body: { email: cleanEmail, password, name, handle, avatarKey, secondaryAvatarKey },
+    timeoutMs
+  });
+  writeStoredSession({ ...data, ...(data.user || {}), email: cleanEmail });
+  return data;
 }
 
 export async function registerAccount({ email, name, handle, password, timeoutMs = 8000 } = {}) {
