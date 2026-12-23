@@ -175,6 +175,23 @@ export function getBackendUrl() {
   return normalizeUrl(BACKEND_API_URL);
 }
 
+export function getStoredAuthToken() {
+  const stored = readStoredSession();
+  const fromSession = String(stored?.token || "").trim();
+  if (fromSession) return fromSession;
+  if (typeof window === "undefined") return "";
+  try {
+    return String(
+      window.__VEZLIVO_AUTH_TOKEN__ ||
+        localStorage.getItem("vz_auth_token") ||
+        sessionStorage.getItem("vz_auth_token") ||
+        ""
+    ).trim();
+  } catch (_) {
+    return "";
+  }
+}
+
 export function readStoredSession() {
   if (typeof window === "undefined") return null;
   for (const key of SESSION_STORAGE_KEYS) {
@@ -187,7 +204,9 @@ export function readStoredSession() {
           const user = parsed.user && typeof parsed.user === "object" ? parsed.user : {};
           const profile = parsed.profile && typeof parsed.profile === "object" ? parsed.profile : {};
           const uid = String(user.uid || user.id || profile.uid || parsed.uid || parsed.id || "").trim();
-          const token = String(parsed.token || user.token || "").trim();
+          const token = String(
+            parsed.token || user.token || parsed.authToken || user.authToken || ""
+          ).trim();
           const email = String(user.email || profile.email || parsed.email || "").trim().toLowerCase();
           const handle = String(user.handle || profile.handle || parsed.handle || "").trim();
           if (uid || token || email) {
@@ -270,7 +289,7 @@ export function writeStoredSession(session = {}) {
     ...existing,
     ...session,
     uid,
-    token: String(session.token || existing.token || "").trim(),
+    token: String(session.token || session.user?.token || existing.token || "").trim(),
     email,
     handle,
     avatar: incomingAvatar,
@@ -321,7 +340,7 @@ export async function backendRequest(path, { method = "GET", body, uid, token, t
   const headers = { "Content-Type": "application/json" };
 
   const stored = readStoredSession();
-  const effectiveToken = String(token || stored?.token || "").trim();
+  const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
   const effectiveUid = String(uid || stored?.uid || "").trim();
 
   if (effectiveToken) {
