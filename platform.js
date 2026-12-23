@@ -9,6 +9,8 @@ const SESSION_STORAGE_KEYS = [
   "vz_session_user"
 ];
 
+const AVATAR_VAULT_KEY = "vezlivo_avatar_vault_v1";
+
 export function isNativeApp() {
   return Boolean(
     typeof window !== "undefined" &&
@@ -36,6 +38,81 @@ export function appendCacheBuster(url, version = Date.now()) {
   }
 }
 
+function readAvatarVault() {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(AVATAR_VAULT_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function vaultKeysForIdentity({ uid = "", email = "", handle = "" } = {}) {
+  const keys = [];
+  const cleanUid = String(uid || "").trim();
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanHandle = String(handle || "").trim().toLowerCase();
+  if (cleanUid) keys.push(`uid:${cleanUid}`);
+  if (cleanEmail) keys.push(`email:${cleanEmail}`);
+  if (cleanHandle) {
+    keys.push(`handle:${cleanHandle.startsWith("@") ? cleanHandle : `@${cleanHandle}`}`);
+  }
+  return keys;
+}
+
+export function readVaultedAvatar(identity = {}) {
+  const vault = readAvatarVault();
+  for (const k of vaultKeysForIdentity(identity)) {
+    const entry = vault[k];
+    if (entry && (entry.avatarUrl || entry.avatarKey)) {
+      return {
+        avatarUrl: String(entry.avatarUrl || "").trim(),
+        avatarKey: String(entry.avatarKey || "").trim(),
+        avatarUpdatedAt: entry.avatarUpdatedAt || ""
+      };
+    }
+  }
+  return { avatarUrl: "", avatarKey: "", avatarUpdatedAt: "" };
+}
+
+export function saveVaultedAvatar(identity = {}, { avatarUrl = "", avatarKey = "", avatarUpdatedAt = "" } = {}) {
+  if (typeof window === "undefined") return;
+  const cleanUrl = String(avatarUrl || "").trim();
+  const cleanKey = String(avatarKey || "").trim();
+  if (!cleanUrl && !cleanKey) return;
+
+  const keys = vaultKeysForIdentity(identity);
+  if (!keys.length) return;
+
+  const vault = readAvatarVault();
+  const existing = readVaultedAvatar(identity);
+  const record = {
+    avatarUrl: cleanUrl || existing.avatarUrl || "",
+    avatarKey: cleanKey || existing.avatarKey || "",
+    avatarUpdatedAt: avatarUpdatedAt || existing.avatarUpdatedAt || Date.now()
+  };
+
+  for (const k of keys) {
+    vault[k] = record;
+  }
+
+  try {
+    localStorage.setItem(AVATAR_VAULT_KEY, JSON.stringify(vault));
+  } catch (_) {}
+}
+
+export function buildAvatarUrlFromKey(avatarKey, baseUrl = getBackendUrl()) {
+  const cleanKey = String(avatarKey || "").trim().replace(/^\/+/, "");
+  if (!cleanKey) return "";
+  if (/^https?:\/\//i.test(cleanKey)) return cleanKey;
+  const base = normalizeUrl(baseUrl);
+  if (!base) return "";
+  return `${base}/profile/avatar?key=${encodeURIComponent(cleanKey)}`;
+}
+
 export function extractAvatarUrl(payload) {
   if (!payload) return "";
   if (typeof payload === "string") return payload.trim();
@@ -59,7 +136,13 @@ export function extractAvatarUrl(payload) {
     user.picture ||
     user.image ||
     "";
-  return String(candidate || "").trim();
+  const clean = String(candidate || "").trim();
+  if (clean && !clean.startsWith("blob:")) return clean;
+
+  const key = String(
+    payload.avatarKey || profile.avatarKey || user.avatarKey || ""
+  ).trim();
+  return key ? buildAvatarUrlFromKey(key) : "";
 }
 
 export function createTimeoutController(timeoutMs = 25000) {
@@ -106,13 +189,24 @@ export function readStoredSession() {
           const uid = String(user.uid || user.id || profile.uid || parsed.uid || parsed.id || "").trim();
           const token = String(parsed.token || user.token || "").trim();
           const email = String(user.email || profile.email || parsed.email || "").trim().toLowerCase();
+          const handle = String(user.handle || profile.handle || parsed.handle || "").trim();
           if (uid || token || email) {
-            const avatar = extractAvatarUrl(parsed) || extractAvatarUrl(user) || extractAvatarUrl(profile);
+            const vaulted = readVaultedAvatar({ uid, email, handle });
             const avatarKey = String(
-              parsed.avatarKey || user.avatarKey || profile.avatarKey || ""
+              parsed.avatarKey || user.avatarKey || profile.avatarKey || vaulted.avatarKey || ""
             ).trim();
+            const avatar =
+              extractAvatarUrl(parsed) ||
+              extractAvatarUrl(user) ||
+              extractAvatarUrl(profile) ||
+              vaulted.avatarUrl ||
+              (avatarKey ? buildAvatarUrlFromKey(avatarKey) : "");
             const avatarUpdatedAt =
-              parsed.avatarUpdatedAt || user.avatarUpdatedAt || profile.avatarUpdatedAt || "";
+              parsed.avatarUpdatedAt ||
+              user.avatarUpdatedAt ||
+              profile.avatarUpdatedAt ||
+              vaulted.avatarUpdatedAt ||
+              "";
             return {
               ...parsed,
               ...profile,
@@ -120,6 +214,7 @@ export function readStoredSession() {
               uid,
               token,
               email,
+              handle,
               avatar,
               avatarUrl: avatar,
               avatarKey,
@@ -136,32 +231,59 @@ export function readStoredSession() {
 export function writeStoredSession(session = {}) {
   if (typeof window === "undefined") return;
   const existing = readStoredSession() || {};
-  const incomingAvatar = extractAvatarUrl(session) || existing.avatarUrl || existing.avatar || "";
+  const uid = String(
+    session.uid || session.user?.uid || session.profile?.uid || existing.uid || ""
+  ).trim();
+  const email = String(
+    session.email || session.user?.email || existing.email || ""
+  )
+    .trim()
+    .toLowerCase();
+  const handle = String(
+    session.handle || session.user?.handle || session.profile?.handle || existing.handle || ""
+  ).trim();
+
+  const vaulted = readVaultedAvatar({ uid, email, handle });
   const avatarKey = String(
     session.avatarKey ||
       session.user?.avatarKey ||
       session.profile?.avatarKey ||
       existing.avatarKey ||
+      vaulted.avatarKey ||
       ""
   ).trim();
+  const incomingAvatar =
+    extractAvatarUrl(session) ||
+    existing.avatarUrl ||
+    existing.avatar ||
+    vaulted.avatarUrl ||
+    (avatarKey ? buildAvatarUrlFromKey(avatarKey) : "");
   const avatarUpdatedAt =
     session.avatarUpdatedAt ||
     session.user?.avatarUpdatedAt ||
     session.profile?.avatarUpdatedAt ||
     existing.avatarUpdatedAt ||
+    vaulted.avatarUpdatedAt ||
     "";
 
   const merged = {
     ...existing,
     ...session,
-    uid: String(session.uid || session.user?.uid || session.profile?.uid || existing.uid || "").trim(),
+    uid,
     token: String(session.token || existing.token || "").trim(),
-    email: String(session.email || session.user?.email || existing.email || "").trim().toLowerCase(),
+    email,
+    handle,
     avatar: incomingAvatar,
     avatarUrl: incomingAvatar,
     avatarKey,
     avatarUpdatedAt
   };
+
+  saveVaultedAvatar(
+    { uid, email, handle },
+    { avatarUrl: incomingAvatar, avatarKey, avatarUpdatedAt }
+  );
+
   const serialized = JSON.stringify(merged);
   for (const key of ["vezlivo_session_v1", "vezlivo_user"]) {
     for (const store of [localStorage, sessionStorage]) {
@@ -244,33 +366,55 @@ export async function hydrateAccountSession({ uid, token, timeoutMs = 25000 } = 
     const meUser = me?.user && typeof me.user === "object" ? me.user : {};
     const meProfile = me?.profile && typeof me.profile === "object" ? me.profile : {};
 
+    const resolvedUid = String(meUser.uid || meProfile.uid || me?.uid || effectiveUid).trim();
+    const resolvedEmail = String(meUser.email || meProfile.email || me?.email || stored.email || "")
+      .trim()
+      .toLowerCase();
+    const resolvedHandle = String(
+      meUser.handle || meProfile.handle || me?.handle || stored.handle || ""
+    ).trim();
+
+    const vaulted = readVaultedAvatar({
+      uid: resolvedUid,
+      email: resolvedEmail,
+      handle: resolvedHandle
+    });
+
+    const avatarKey = String(
+      me?.avatarKey ||
+        meUser.avatarKey ||
+        meProfile.avatarKey ||
+        stored.avatarKey ||
+        vaulted.avatarKey ||
+        ""
+    ).trim();
+
     const avatar =
       extractAvatarUrl(me) ||
       extractAvatarUrl(meUser) ||
       extractAvatarUrl(meProfile) ||
       stored.avatarUrl ||
       stored.avatar ||
-      "";
-    const avatarKey = String(
-      me?.avatarKey || meUser.avatarKey || meProfile.avatarKey || stored.avatarKey || ""
-    ).trim();
+      vaulted.avatarUrl ||
+      (avatarKey ? buildAvatarUrlFromKey(avatarKey) : "");
+
     const avatarUpdatedAt =
       me?.avatarUpdatedAt ||
       me?.updatedAt ||
       meUser.avatarUpdatedAt ||
       meProfile.avatarUpdatedAt ||
       stored.avatarUpdatedAt ||
+      vaulted.avatarUpdatedAt ||
       "";
 
     const merged = {
       ...stored,
       ...meProfile,
       ...meUser,
-      uid: String(meUser.uid || meProfile.uid || me?.uid || effectiveUid).trim(),
+      uid: resolvedUid,
       token: effectiveToken,
-      email: String(meUser.email || meProfile.email || me?.email || stored.email || "")
-        .trim()
-        .toLowerCase(),
+      email: resolvedEmail,
+      handle: resolvedHandle,
       avatar,
       avatarUrl: avatar,
       avatarKey,
@@ -286,12 +430,22 @@ export async function hydrateAccountSession({ uid, token, timeoutMs = 25000 } = 
 
 export async function registerEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 25000 } = {}) {
   const cleanEmail = String(email || "").trim().toLowerCase();
+  const vaulted = readVaultedAvatar({ email: cleanEmail, handle });
+  const effectiveAvatarKey = avatarKey || vaulted.avatarKey || undefined;
+
   const data = await backendRequest("/auth/register-email", {
     method: "POST",
-    body: { email: cleanEmail, password, name, handle, avatarKey, secondaryAvatarKey },
+    body: {
+      email: cleanEmail,
+      password,
+      name,
+      handle,
+      avatarKey: effectiveAvatarKey,
+      secondaryAvatarKey
+    },
     timeoutMs
   });
-  writeStoredSession({ ...data, ...(data.user || {}), email: cleanEmail });
+  writeStoredSession({ ...data, ...(data.user || {}), email: cleanEmail, handle });
   const hydrated = await hydrateAccountSession({
     uid: data?.uid || data?.user?.uid,
     token: data?.token,
@@ -302,12 +456,29 @@ export async function registerEmailAccount({ email, password, name, handle, avat
 
 export async function loginEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 25000 } = {}) {
   const cleanEmail = String(email || "").trim().toLowerCase();
+  const vaulted = readVaultedAvatar({ email: cleanEmail, handle });
+  const effectiveAvatarKey = avatarKey || vaulted.avatarKey || undefined;
+
   const data = await backendRequest("/auth/login-email", {
     method: "POST",
-    body: { email: cleanEmail, password, name, handle, avatarKey, secondaryAvatarKey },
+    body: {
+      email: cleanEmail,
+      password,
+      name,
+      handle,
+      avatarKey: effectiveAvatarKey,
+      secondaryAvatarKey
+    },
     timeoutMs
   });
-  writeStoredSession({ ...data, ...(data.user || {}), email: cleanEmail });
+  writeStoredSession({
+    ...data,
+    ...(data.user || {}),
+    email: cleanEmail,
+    handle: handle || data?.user?.handle || "",
+    avatarUrl: vaulted.avatarUrl || undefined,
+    avatarKey: effectiveAvatarKey
+  });
   const hydrated = await hydrateAccountSession({
     uid: data?.uid || data?.user?.uid,
     token: data?.token,
@@ -335,6 +506,7 @@ export async function registerAccount({ email, name, handle, password, timeoutMs
 
 export async function loginAccount({ email, handle, password, timeoutMs = 25000 } = {}) {
   const cleanEmail = String(email || "").trim().toLowerCase();
+  const vaulted = readVaultedAvatar({ email: cleanEmail, handle });
   const data = await backendRequest("/auth/login", {
     method: "POST",
     body: { email: cleanEmail, handle, password },
@@ -345,13 +517,25 @@ export async function loginAccount({ email, handle, password, timeoutMs = 25000 
     ...user,
     uid: data.uid || user.uid,
     email: user.email || cleanEmail,
-    token: data.token || ""
+    token: data.token || "",
+    avatarUrl: vaulted.avatarUrl || undefined,
+    avatarKey: vaulted.avatarKey || undefined
   });
   return data;
 }
 
 export async function logoutAccount({ token, timeoutMs = 10000 } = {}) {
   const stored = readStoredSession();
+  if (stored) {
+    saveVaultedAvatar(
+      { uid: stored.uid, email: stored.email, handle: stored.handle },
+      {
+        avatarUrl: stored.avatarUrl || stored.avatar || "",
+        avatarKey: stored.avatarKey || "",
+        avatarUpdatedAt: stored.avatarUpdatedAt || ""
+      }
+    );
+  }
   const effectiveToken = String(token || stored?.token || "").trim();
   try {
     await backendRequest("/auth/logout", {
@@ -419,6 +603,8 @@ export async function uploadAvatarFile(file, { uid, token, timeoutMs = 60000 } =
 
     writeStoredSession({
       uid: cleanUid,
+      email: stored?.email || "",
+      handle: stored?.handle || "",
       token: effectiveToken,
       avatarKey,
       avatar: rawUrl || avatarUrl,
@@ -518,23 +704,25 @@ export async function updateProfileBackend(patch, { uid, token, timeoutMs = 2500
 
   const returnedUser = data.user && typeof data.user === "object" ? data.user : {};
   const returnedProfile = data.profile && typeof data.profile === "object" ? data.profile : {};
-  const avatarUrl =
-    extractAvatarUrl(returnedUser) ||
-    extractAvatarUrl(returnedProfile) ||
-    extractAvatarUrl(patch) ||
-    stored?.avatarUrl ||
-    "";
   const avatarKey =
     returnedUser.avatarKey ||
     returnedProfile.avatarKey ||
     patch?.avatarKey ||
     stored?.avatarKey ||
     "";
+  const avatarUrl =
+    extractAvatarUrl(returnedUser) ||
+    extractAvatarUrl(returnedProfile) ||
+    extractAvatarUrl(patch) ||
+    stored?.avatarUrl ||
+    (avatarKey ? buildAvatarUrlFromKey(avatarKey) : "");
 
   writeStoredSession({
     ...returnedProfile,
     ...returnedUser,
     uid: cleanUid,
+    email: returnedUser.email || returnedProfile.email || stored?.email || "",
+    handle: returnedUser.handle || returnedProfile.handle || stored?.handle || "",
     token: effectiveToken,
     avatarKey,
     avatar: avatarUrl,
