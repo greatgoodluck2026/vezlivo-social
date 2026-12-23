@@ -13,9 +13,11 @@ let sessionState = {
 };
 
 export function setSoundDetailSessionState(next = {}) {
+  const incomingUser = next.user !== undefined ? next.user : next.session;
+  const incomingProfile = next.profile !== undefined ? next.profile : next.session;
   sessionState = {
-    user: next.user !== undefined ? next.user : sessionState.user,
-    profile: next.profile !== undefined ? next.profile : sessionState.profile,
+    user: incomingUser !== undefined ? incomingUser : sessionState.user,
+    profile: incomingProfile !== undefined ? incomingProfile : sessionState.profile,
     savedSounds: Array.isArray(next.savedSounds)
       ? [...next.savedSounds]
       : sessionState.savedSounds,
@@ -408,7 +410,7 @@ export function openSoundDetailSheet({ clip, allClips = [], onCreated, onSelectC
 
     if (coverEl) {
       if (soundOwnerAvatar) {
-        coverEl.innerHTML = `<img src="${escapeHtml(soundOwnerAvatar)}" alt="${escapeHtml(soundAuthor)}" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();this.parentElement.textContent='${escapeHtml(fallbackText)}';" />`;
+        coverEl.innerHTML = `<img src="${escapeHtml(soundOwnerAvatar)}" alt="${escapeHtml(soundAuthor)}" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();if(!this.parentElement.textContent.trim())this.parentElement.textContent='${escapeHtml(fallbackText)}';" />`;
       } else {
         coverEl.textContent = fallbackText;
       }
@@ -426,7 +428,11 @@ export function openSoundDetailSheet({ clip, allClips = [], onCreated, onSelectC
       return;
     }
     const detail = event?.detail || {};
-    setSoundDetailSessionState({ user: detail.user, profile: detail.profile });
+    setSoundDetailSessionState({
+      user: detail.user,
+      profile: detail.profile,
+      session: detail.session
+    });
     renderCreatorAndCover();
   };
   window.addEventListener("vezlivo:profile-updated", backdrop._onProfileUpdated);
