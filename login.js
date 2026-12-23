@@ -3,7 +3,9 @@ import {
   getBackendUrl,
   writeStoredSession as writePlatformSession,
   clearStoredSession,
-  hydrateAccountSession
+  hydrateAccountSession,
+  readVaultedAvatar,
+  saveVaultedAvatar
 } from "./platform.js";
 
 const SESSION_STORAGE_KEY = "vezlivo_session_v1";
@@ -37,26 +39,50 @@ function extractAvatarFromResponse(data) {
   ).trim();
 }
 
-function resolveAvatarUrl(keyOrUrl, fallbackKey = AVATAR_KEYS.primary) {
+function resolveAvatarUrl(keyOrUrl, fallbackKey = "") {
   const raw = String(keyOrUrl || "").trim();
-  if (/^https?:\/\//i.test(raw)) return raw;
+  if (raw && !raw.startsWith("blob:")) {
+    if (/^https?:\/\//i.test(raw)) return raw;
+  }
   const key = (raw || fallbackKey).replace(/^\/+/, "");
   const base = getApiBase();
-  if (!key) return "";
+  if (!key || !base) return "";
   if (key.startsWith("avatars/")) {
     return `${base}/avatars/${encodeURIComponent(key)}`;
   }
   return `${base}/${key}`;
 }
 
-function buildNormalizedSession(raw = {}, fallbackEmail = "", fallbackAvatarKey = AVATAR_KEYS.primary) {
-  const resolvedEmail = normalizeEmail(raw.email || raw.user?.email || raw.profile?.email || fallbackEmail);
+function buildNormalizedSession(raw = {}, fallbackEmail = "", fallbackAvatarKey = "") {
+  const resolvedEmail = normalizeEmail(
+    raw.email || raw.user?.email || raw.profile?.email || fallbackEmail
+  );
+  const resolvedHandle = String(
+    raw.handle || raw.user?.handle || raw.profile?.handle || ""
+  ).trim();
   const resolvedUid = String(
-    raw.uid || raw.id || raw.user?.uid || raw.profile?.uid || (resolvedEmail ? `email:${resolvedEmail}` : "")
+    raw.uid ||
+      raw.id ||
+      raw.user?.uid ||
+      raw.profile?.uid ||
+      (resolvedEmail ? `email:${resolvedEmail}` : "")
   ).trim();
+
+  const vaulted = readVaultedAvatar({
+    uid: resolvedUid,
+    email: resolvedEmail,
+    handle: resolvedHandle
+  });
+
   const resolvedAvatarKey = String(
-    raw.avatarKey || raw.user?.avatarKey || raw.profile?.avatarKey || fallbackAvatarKey
+    raw.avatarKey ||
+      raw.user?.avatarKey ||
+      raw.profile?.avatarKey ||
+      vaulted.avatarKey ||
+      fallbackAvatarKey ||
+      AVATAR_KEYS.primary
   ).trim();
+
   const resolvedSecondaryKey = String(
     raw.secondaryAvatarKey ||
       raw.user?.secondaryAvatarKey ||
@@ -65,18 +91,29 @@ function buildNormalizedSession(raw = {}, fallbackEmail = "", fallbackAvatarKey 
   ).trim();
 
   const serverAvatar = extractAvatarFromResponse(raw);
-  const resolvedAvatarUrl = serverAvatar
-    ? resolveAvatarUrl(serverAvatar, resolvedAvatarKey)
-    : resolveAvatarUrl(resolvedAvatarKey, AVATAR_KEYS.primary);
+  const isServerDefault = /avatars\/default-[12]\.png/i.test(serverAvatar);
+  const vaultedUrl = vaulted.avatarUrl || "";
 
-  const stamp = raw.avatarUpdatedAt || raw.updatedAt || raw.profile?.avatarUpdatedAt || Date.now();
+  const resolvedAvatarUrl =
+    (serverAvatar && !isServerDefault
+      ? resolveAvatarUrl(serverAvatar, resolvedAvatarKey)
+      : "") ||
+    vaultedUrl ||
+    resolveAvatarUrl(serverAvatar || resolvedAvatarKey, AVATAR_KEYS.primary);
 
-  return {
+  const stamp =
+    raw.avatarUpdatedAt ||
+    raw.updatedAt ||
+    raw.profile?.avatarUpdatedAt ||
+    vaulted.avatarUpdatedAt ||
+    Date.now();
+
+  const normalized = {
     ...raw,
     uid: resolvedUid || undefined,
     email: resolvedEmail,
+    handle: resolvedHandle,
     name: raw.name || raw.user?.name || raw.profile?.name || "",
-    handle: raw.handle || raw.user?.handle || raw.profile?.handle || "",
     bio: raw.bio ?? raw.user?.bio ?? raw.profile?.bio ?? "",
     avatarKey: resolvedAvatarKey,
     secondaryAvatarKey: resolvedSecondaryKey,
@@ -88,6 +125,19 @@ function buildNormalizedSession(raw = {}, fallbackEmail = "", fallbackAvatarKey 
     ),
     avatarUpdatedAt: stamp
   };
+
+  if (resolvedAvatarUrl || resolvedAvatarKey) {
+    saveVaultedAvatar(
+      { uid: resolvedUid, email: resolvedEmail, handle: resolvedHandle },
+      {
+        avatarUrl: resolvedAvatarUrl,
+        avatarKey: resolvedAvatarKey,
+        avatarUpdatedAt: stamp
+      }
+    );
+  }
+
+  return normalized;
 }
 
 function writeStoredSession(session) {
@@ -130,12 +180,15 @@ function emitHydrated(session) {
 
 async function requestEmailSession({ email, password, mode, avatarKey }) {
   const endpoint = mode === "register" ? "/auth/register-email" : "/auth/login-email";
+  const vaulted = readVaultedAvatar({ email });
+  const effectiveAvatarKey = avatarKey || vaulted.avatarKey || AVATAR_KEYS.primary;
+
   const payload =
     mode === "register"
       ? {
           email,
           password: password || undefined,
-          avatarKey: avatarKey || AVATAR_KEYS.primary,
+          avatarKey: effectiveAvatarKey,
           secondaryAvatarKey: AVATAR_KEYS.secondary
         }
       : {
@@ -166,7 +219,7 @@ export async function hydrateSessionOnBoot() {
   const baseHydrated = buildNormalizedSession(
     existing,
     existing.email,
-    existing.avatarKey || AVATAR_KEYS.primary
+    existing.avatarKey
   );
   writeStoredSession(baseHydrated);
 
