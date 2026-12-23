@@ -33,6 +33,7 @@ import {
 import { filterComments } from "./commentfilters.js";
 
 const OWNER_EMAIL = "greatgoodluckp@gmail.com";
+const LIKE_API_BASE = "https://vezlivo-social.vezlivo-api.workers.dev";
 const FEED_TABS = ["Following", "Community", "For You"];
 const DEFAULT_TEXT_REEL_BG =
   "linear-gradient(155deg, #2563eb 0%, #0284c7 55%, #0f172a 100%)";
@@ -1387,17 +1388,30 @@ function renderHomeExperience(
     }
   };
 
+  const currentUserObj = activeUser || savedProfile || { name: "Member", email: "", handle: "" };
   const commentOpts = {
-    currentUser: activeUser || savedProfile || { name: "Member", email: "", handle: "" }
+    currentUser: currentUserObj
+  };
+  const likeOpts = {
+    currentUser: currentUserObj,
+    apiBase: LIKE_API_BASE,
+    getToken: () => String(readStoredSession?.()?.token || "").trim()
   };
 
   bindLikeButtons(
     listEl,
     mutateItem,
-    (kind, id) => {
+    (kind, id, updatedItem) => {
+      if (updatedItem) {
+        mutateItem(kind, id, (prev) => ({
+          ...prev,
+          liked: Boolean(updatedItem.liked),
+          likes: Number(updatedItem.likes ?? prev?.likes ?? 0)
+        }));
+      }
       updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
     },
-    commentOpts
+    likeOpts
   );
 
   bindFavoriteButtons(
