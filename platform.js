@@ -231,6 +231,59 @@ export async function backendRequest(path, { method = "GET", body, uid, token, t
   }
 }
 
+export async function hydrateAccountSession({ uid, token, timeoutMs = 25000 } = {}) {
+  const stored = readStoredSession();
+  if (!stored) return null;
+
+  const effectiveUid = String(uid || stored.uid || "").trim();
+  const effectiveToken = String(token || stored.token || "").trim();
+  if (!effectiveUid && !effectiveToken) return stored;
+
+  try {
+    const me = await fetchMeBackend({ uid: effectiveUid, token: effectiveToken, timeoutMs });
+    const meUser = me?.user && typeof me.user === "object" ? me.user : {};
+    const meProfile = me?.profile && typeof me.profile === "object" ? me.profile : {};
+
+    const avatar =
+      extractAvatarUrl(me) ||
+      extractAvatarUrl(meUser) ||
+      extractAvatarUrl(meProfile) ||
+      stored.avatarUrl ||
+      stored.avatar ||
+      "";
+    const avatarKey = String(
+      me?.avatarKey || meUser.avatarKey || meProfile.avatarKey || stored.avatarKey || ""
+    ).trim();
+    const avatarUpdatedAt =
+      me?.avatarUpdatedAt ||
+      me?.updatedAt ||
+      meUser.avatarUpdatedAt ||
+      meProfile.avatarUpdatedAt ||
+      stored.avatarUpdatedAt ||
+      "";
+
+    const merged = {
+      ...stored,
+      ...meProfile,
+      ...meUser,
+      uid: String(meUser.uid || meProfile.uid || me?.uid || effectiveUid).trim(),
+      token: effectiveToken,
+      email: String(meUser.email || meProfile.email || me?.email || stored.email || "")
+        .trim()
+        .toLowerCase(),
+      avatar,
+      avatarUrl: avatar,
+      avatarKey,
+      avatarUpdatedAt
+    };
+
+    writeStoredSession(merged);
+    return merged;
+  } catch (_) {
+    return stored;
+  }
+}
+
 export async function registerEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 25000 } = {}) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   const data = await backendRequest("/auth/register-email", {
@@ -239,7 +292,12 @@ export async function registerEmailAccount({ email, password, name, handle, avat
     timeoutMs
   });
   writeStoredSession({ ...data, ...(data.user || {}), email: cleanEmail });
-  return data;
+  const hydrated = await hydrateAccountSession({
+    uid: data?.uid || data?.user?.uid,
+    token: data?.token,
+    timeoutMs
+  });
+  return { ...data, session: hydrated };
 }
 
 export async function loginEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 25000 } = {}) {
@@ -250,7 +308,12 @@ export async function loginEmailAccount({ email, password, name, handle, avatarK
     timeoutMs
   });
   writeStoredSession({ ...data, ...(data.user || {}), email: cleanEmail });
-  return data;
+  const hydrated = await hydrateAccountSession({
+    uid: data?.uid || data?.user?.uid,
+    token: data?.token,
+    timeoutMs
+  });
+  return { ...data, session: hydrated };
 }
 
 export async function registerAccount({ email, name, handle, password, timeoutMs = 25000 } = {}) {
