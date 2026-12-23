@@ -34,6 +34,16 @@ let sessionState = {
   drafts: []
 };
 
+function isDefaultPresetKey(val) {
+  const clean = String(val || "").trim().replace(/^\/+/, "");
+  return (
+    clean === DEFAULT_AVATAR_KEYS.primary ||
+    clean === DEFAULT_AVATAR_KEYS.secondary ||
+    clean === "default-1.png" ||
+    clean === "default-2.png"
+  );
+}
+
 function clipDedupeKey(item) {
   if (!item || typeof item !== "object") return "";
   const key = String(item.videoKey || item.key || "").trim();
@@ -522,19 +532,19 @@ export function mountProfile(container, options = {}) {
   const bannerUrl = resolveAvatarUrl(user?.banner || savedProfile?.banner || options.bannerUrl || "");
   const initials = getInitials(displayName);
 
-  const rawAvatar =
+  const explicitAvatar =
     extractAnyAvatar(user) ||
     extractAnyAvatar(savedProfile) ||
     (stateMatchesUid ? extractAnyAvatar(sessionState.user) || extractAnyAvatar(sessionState.profile) : "") ||
     extractAnyAvatar(storedSession) ||
-    user?.avatarKey ||
-    savedProfile?.avatarKey ||
-    DEFAULT_AVATAR_KEYS.primary;
+    "";
 
-  const resolvedAvatar = resolveAvatarUrl(rawAvatar);
-  const fallbackAvatarUrl = buildDefaultAvatarUrl(
-    user?.avatarKey || savedProfile?.avatarKey || DEFAULT_AVATAR_KEYS.primary
-  );
+  const explicitKey = String(user?.avatarKey || savedProfile?.avatarKey || "").trim();
+  const hasCustomAvatar =
+    Boolean(explicitAvatar && !isDefaultPresetKey(explicitAvatar)) ||
+    Boolean(explicitKey && !isDefaultPresetKey(explicitKey));
+
+  const resolvedAvatar = hasCustomAvatar ? resolveAvatarUrl(explicitAvatar || explicitKey) : "";
   const avatarStamp = getAvatarStamp(user, savedProfile, sessionState.user, sessionState.profile, storedSession);
   const avatarSrc = resolvedAvatar
     ? avatarStamp
@@ -792,10 +802,10 @@ export function mountProfile(container, options = {}) {
 
       <section class="vz-profile-hero vz-profile-hero--centered">
         <div class="vz-profile-avatar-wrap vz-profile-avatar-wrap--centered">
-          <div class="vz-profile-avatar vz-profile-avatar--mono">
+          <div class="vz-profile-avatar vz-profile-avatar--mono" style="display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;background:#1f2937;">
             ${
               avatarSrc
-                ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" data-avatar-img="1" data-fallback-src="${escapeHtml(fallbackAvatarUrl)}" onerror="if (!this.dataset.retried && this.dataset.fallbackSrc && this.src !== this.dataset.fallbackSrc) { this.dataset.retried = '1'; this.src = this.dataset.fallbackSrc; } else { this.remove(); const p = this.parentElement; if (p && !p.textContent.trim()) p.textContent = '${escapeHtml(initials)}'; }" />`
+                ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" data-avatar-img="1" onerror="this.remove();this.parentElement.textContent='${escapeHtml(initials)}';" />`
                 : escapeHtml(initials)
             }
           </div>
@@ -877,10 +887,10 @@ export function mountProfile(container, options = {}) {
           </div>
 
           <div class="vz-edit-avatar-block">
-            <div id="edit-avatar-preview" class="vz-edit-avatar-preview vz-edit-avatar-preview--mono">
+            <div id="edit-avatar-preview" class="vz-edit-avatar-preview vz-edit-avatar-preview--mono" style="display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;background:#1f2937;">
               ${
                 avatarSrc
-                  ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" />`
+                  ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" onerror="this.remove();this.parentElement.textContent='${escapeHtml(initials)}';" />`
                   : escapeHtml(initials)
               }
             </div>
@@ -1018,12 +1028,19 @@ export function mountProfile(container, options = {}) {
 
     const incomingUserAvatar = extractAnyAvatar(incomingUser);
     const prevUserAvatar = extractAnyAvatar(prevUser);
-    const resolvedUserAvatar = incomingUserAvatar || prevUserAvatar || "";
+    const resolvedUserAvatar =
+      (incomingUserAvatar && !isDefaultPresetKey(incomingUserAvatar) ? incomingUserAvatar : "") ||
+      (prevUserAvatar && !isDefaultPresetKey(prevUserAvatar) ? prevUserAvatar : "") ||
+      "";
     const userStamp = getAvatarStamp(incomingUser, prevUser) || Date.now();
 
     const incomingProfileAvatar = extractAnyAvatar(incomingProfile);
     const prevProfileAvatar = extractAnyAvatar(prevProfile);
-    const resolvedProfileAvatar = incomingProfileAvatar || prevProfileAvatar || resolvedUserAvatar || "";
+    const resolvedProfileAvatar =
+      (incomingProfileAvatar && !isDefaultPresetKey(incomingProfileAvatar) ? incomingProfileAvatar : "") ||
+      (prevProfileAvatar && !isDefaultPresetKey(prevProfileAvatar) ? prevProfileAvatar : "") ||
+      resolvedUserAvatar ||
+      "";
     const profileStamp = getAvatarStamp(incomingProfile, prevProfile) || userStamp;
 
     const mergedUser = incomingUser
@@ -1215,7 +1232,7 @@ export function mountProfile(container, options = {}) {
       pendingAvatarKey = key;
       const presetUrl = buildDefaultAvatarUrl(key);
       if (avatarPreviewEl) {
-        avatarPreviewEl.innerHTML = `<img src="${escapeHtml(presetUrl)}" alt="Preset Avatar" />`;
+        avatarPreviewEl.innerHTML = `<img src="${escapeHtml(presetUrl)}" alt="Preset Avatar" onerror="this.remove();this.parentElement.textContent='${escapeHtml(initials)}';" />`;
       }
       if (statusEl) statusEl.textContent = "Preset selected — tap Save to apply.";
     });
@@ -1285,9 +1302,10 @@ export function mountProfile(container, options = {}) {
     const newBio = bioInputEl?.value.trim() || "";
     const finalName = newName || displayName;
 
-    let finalAvatar = resolveAvatarUrl(extractAnyAvatar(latestUser) || extractAnyAvatar(latestProfile) || "");
+    const currentExplicit = resolveAvatarUrl(extractAnyAvatar(latestUser) || extractAnyAvatar(latestProfile) || "");
+    let finalAvatar = currentExplicit && !isDefaultPresetKey(currentExplicit) ? currentExplicit : "";
     let rawAvatarForDb = finalAvatar;
-    let avatarKey = latestUser?.avatarKey || latestProfile?.avatarKey || DEFAULT_AVATAR_KEYS.primary;
+    let avatarKey = latestUser?.avatarKey || latestProfile?.avatarKey || "";
     const nowStamp = Date.now();
 
     saveProfileBtn.disabled = true;
