@@ -226,14 +226,45 @@ async function completePasswordSetup({ email, token, password }) {
   return postAuthJson("/auth/complete-password-setup", { email, token, password });
 }
 
-function requestGoogleAccountPicker() {
+function ensureGoogleOauth2Script(timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
-    const oauth2 = window.google?.accounts?.oauth2;
-    if (!oauth2?.initTokenClient) {
-      reject(new Error("Google sign-in is still loading. Refresh and try again."));
+    if (window.google?.accounts?.oauth2?.initTokenClient) {
+      resolve(window.google.accounts.oauth2);
       return;
     }
 
+    const SCRIPT_ID = "vz-gsi-client-script";
+    let script = document.getElementById(SCRIPT_ID);
+    if (!script) {
+      script = document.createElement("script");
+      script.id = SCRIPT_ID;
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+
+    const startedAt = Date.now();
+    const interval = setInterval(() => {
+      if (window.google?.accounts?.oauth2?.initTokenClient) {
+        clearInterval(interval);
+        resolve(window.google.accounts.oauth2);
+        return;
+      }
+      if (Date.now() - startedAt >= timeoutMs) {
+        clearInterval(interval);
+        reject(
+          new Error("Google sign-in timed out while loading. Check connection or ad-blockers.")
+        );
+      }
+    }, 150);
+  });
+}
+
+async function requestGoogleAccountPicker() {
+  const oauth2 = await ensureGoogleOauth2Script();
+
+  return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (fn, value) => {
       if (settled) return;
@@ -736,3 +767,4 @@ export function mountAuthModal(rootEl = document.body) {
   window.vezlivoAuth = api;
   return api;
 }
+
