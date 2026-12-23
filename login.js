@@ -9,6 +9,8 @@ import {
 } from "./platform.js";
 
 const SESSION_STORAGE_KEY = "vezlivo_session_v1";
+const GOOGLE_CLIENT_ID =
+  "492223797547-72ib900cjrnfkjdtv1hbgqslokgeg1nq.apps.googleusercontent.com";
 
 const AVATAR_KEYS = {
   primary: "avatars/default-1.png",
@@ -224,6 +226,50 @@ async function completePasswordSetup({ email, token, password }) {
   return postAuthJson("/auth/complete-password-setup", { email, token, password });
 }
 
+function requestGoogleAccountPicker() {
+  return new Promise((resolve, reject) => {
+    const oauth2 = window.google?.accounts?.oauth2;
+    if (!oauth2?.initTokenClient) {
+      reject(new Error("Google sign-in is still loading. Refresh and try again."));
+      return;
+    }
+
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+
+    const timer = setTimeout(() => {
+      finish(reject, new Error("Google account selection timed out."));
+    }, 90000);
+
+    const client = oauth2.initTokenClient({
+      client_id: GOOGLE_CLIENT_ID,
+      scope: "openid email profile",
+      prompt: "select_account",
+      callback: (tokenResponse) => {
+        if (tokenResponse?.error) {
+          finish(reject, new Error(tokenResponse.error_description || "Google sign-in cancelled."));
+          return;
+        }
+        if (!tokenResponse?.access_token) {
+          finish(reject, new Error("No Google access token received."));
+          return;
+        }
+        finish(resolve, tokenResponse.access_token);
+      },
+      error_callback: (err) => {
+        finish(reject, new Error(err?.message || "Could not open Google account chooser."));
+      }
+    });
+
+    client.requestAccessToken({ prompt: "select_account" });
+  });
+}
+
 export async function hydrateSessionOnBoot() {
   const existing = getCurrentSession();
   if (!existing) return null;
@@ -385,7 +431,7 @@ export function mountAuthModal(rootEl = document.body) {
     rootEl.appendChild(screen);
   }
 
-  let currentMode = "login"; // "login" | "register" | "setup"
+  let currentMode = "login";
   const titleEl = screen.querySelector("#vz-login-title");
   const subtitleEl = screen.querySelector("#vz-login-subtitle");
   const formEl = screen.querySelector("#vz-login-form");
@@ -514,9 +560,7 @@ export function mountAuthModal(rootEl = document.body) {
     try {
       const data = await requestPasswordSetupCode(cleanEmail);
       applyMode("setup");
-      setStatus(
-        data?.message || "If that account exists, a verification code was sent."
-      );
+      setStatus(data?.message || "If that account exists, a verification code was sent.");
     } catch (err) {
       applyMode("setup");
       setError(err?.message || "Could not request password setup.");
@@ -545,9 +589,46 @@ export function mountAuthModal(rootEl = document.body) {
     startPasswordSetup(emailEl?.value);
   });
 
-  googleBtn?.addEventListener("click", () => {
+  googleBtn?.addEventListener("click", async () => {
     emitSessionEvent("vezlivo:google-auth-requested", { mode: currentMode });
-    setError("Google sign-in is not configured yet.");
+    setError("");
+    setStatus("Opening Google account chooser...");
+    if (googleBtn) googleBtn.disabled = true;
+
+    try {
+      const accessToken = await requestGoogleAccountPicker();
+      const sessionData = await postAuthJson("/auth/google", { access_token: accessToken });
+
+      let nextSession = buildNormalizedSession(
+        sessionData,
+        sessionData.email || "",
+        sessionData.avatarKey || AVATAR_KEYS.primary
+      );
+      writeStoredSession(nextSession);
+
+      if (typeof hydrateAccountSession === "function") {
+        const serverHydrated = await hydrateAccountSession({
+          uid: nextSession.uid,
+          token: nextSession.token
+        });
+        if (serverHydrated) {
+          nextSession = buildNormalizedSession(
+            serverHydrated,
+            serverHydrated.email || nextSession.email,
+            serverHydrated.avatarKey || nextSession.avatarKey
+          );
+          writeStoredSession(nextSession);
+        }
+      }
+
+      emitHydrated(nextSession);
+      close();
+    } catch (err) {
+      setStatus("");
+      setError(err?.message || "Google sign-in failed. Please try again.");
+    } finally {
+      if (googleBtn) googleBtn.disabled = false;
+    }
   });
 
   formEl?.addEventListener("submit", async (e) => {
