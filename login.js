@@ -2,7 +2,8 @@ import {
   readStoredSession,
   getBackendUrl,
   writeStoredSession as writePlatformSession,
-  clearStoredSession
+  clearStoredSession,
+  hydrateAccountSession
 } from "./platform.js";
 
 const SESSION_STORAGE_KEY = "vezlivo_session_v1";
@@ -50,12 +51,17 @@ function resolveAvatarUrl(keyOrUrl, fallbackKey = AVATAR_KEYS.primary) {
 
 function buildNormalizedSession(raw = {}, fallbackEmail = "", fallbackAvatarKey = AVATAR_KEYS.primary) {
   const resolvedEmail = normalizeEmail(raw.email || raw.user?.email || raw.profile?.email || fallbackEmail);
-  const resolvedUid = String(raw.uid || raw.id || raw.user?.uid || raw.profile?.uid || (resolvedEmail ? `email:${resolvedEmail}` : "")).trim();
+  const resolvedUid = String(
+    raw.uid || raw.id || raw.user?.uid || raw.profile?.uid || (resolvedEmail ? `email:${resolvedEmail}` : "")
+  ).trim();
   const resolvedAvatarKey = String(
     raw.avatarKey || raw.user?.avatarKey || raw.profile?.avatarKey || fallbackAvatarKey
   ).trim();
   const resolvedSecondaryKey = String(
-    raw.secondaryAvatarKey || raw.user?.secondaryAvatarKey || raw.profile?.secondaryAvatarKey || AVATAR_KEYS.secondary
+    raw.secondaryAvatarKey ||
+      raw.user?.secondaryAvatarKey ||
+      raw.profile?.secondaryAvatarKey ||
+      AVATAR_KEYS.secondary
   ).trim();
 
   const serverAvatar = extractAvatarFromResponse(raw);
@@ -76,7 +82,10 @@ function buildNormalizedSession(raw = {}, fallbackEmail = "", fallbackAvatarKey 
     secondaryAvatarKey: resolvedSecondaryKey,
     avatarUrl: resolvedAvatarUrl,
     avatar: resolvedAvatarUrl,
-    secondaryAvatarUrl: resolveAvatarUrl(raw.secondaryAvatarUrl || resolvedSecondaryKey, AVATAR_KEYS.secondary),
+    secondaryAvatarUrl: resolveAvatarUrl(
+      raw.secondaryAvatarUrl || resolvedSecondaryKey,
+      AVATAR_KEYS.secondary
+    ),
     avatarUpdatedAt: stamp
   };
 }
@@ -154,10 +163,31 @@ export async function hydrateSessionOnBoot() {
   const existing = getCurrentSession();
   if (!existing) return null;
 
-  const hydrated = buildNormalizedSession(existing, existing.email, existing.avatarKey || AVATAR_KEYS.primary);
-  writeStoredSession(hydrated);
-  emitHydrated(hydrated);
-  return hydrated;
+  const baseHydrated = buildNormalizedSession(
+    existing,
+    existing.email,
+    existing.avatarKey || AVATAR_KEYS.primary
+  );
+  writeStoredSession(baseHydrated);
+
+  let finalSession = baseHydrated;
+  if (typeof hydrateAccountSession === "function") {
+    const serverHydrated = await hydrateAccountSession({
+      uid: baseHydrated.uid,
+      token: baseHydrated.token
+    });
+    if (serverHydrated) {
+      finalSession = buildNormalizedSession(
+        serverHydrated,
+        serverHydrated.email || baseHydrated.email,
+        serverHydrated.avatarKey || baseHydrated.avatarKey
+      );
+      writeStoredSession(finalSession);
+    }
+  }
+
+  emitHydrated(finalSession);
+  return finalSession;
 }
 
 export function mountAuthModal(rootEl = document.body) {
@@ -395,8 +425,24 @@ export function mountAuthModal(rootEl = document.body) {
         avatarKey: currentMode === "register" ? selectedAvatarKey : undefined
       });
 
-      const nextSession = buildNormalizedSession(sessionData, email, selectedAvatarKey);
+      let nextSession = buildNormalizedSession(sessionData, email, selectedAvatarKey);
       writeStoredSession(nextSession);
+
+      if (typeof hydrateAccountSession === "function") {
+        const serverHydrated = await hydrateAccountSession({
+          uid: nextSession.uid,
+          token: nextSession.token
+        });
+        if (serverHydrated) {
+          nextSession = buildNormalizedSession(
+            serverHydrated,
+            serverHydrated.email || email,
+            serverHydrated.avatarKey || nextSession.avatarKey
+          );
+          writeStoredSession(nextSession);
+        }
+      }
+
       emitHydrated(nextSession);
       close();
     } catch (err) {
