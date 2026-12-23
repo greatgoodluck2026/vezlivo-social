@@ -1,4 +1,4 @@
-import { isNativeApp } from "./platform.js";
+Import { isNativeApp } from "./platform.js";
 
 let sessionUser = null;
 
@@ -27,18 +27,23 @@ export function normalizeLikedByList(item) {
 }
 
 export function isItemLikedByUser(item, user = sessionUser) {
+  if (typeof item?.liked === "boolean") {
+    return item.liked;
+  }
   const likedIds = Array.isArray(user?.likedIds) ? user.likedIds.map(String) : [];
   if (item?.id != null && likedIds.includes(String(item.id))) {
     return true;
   }
   const key = getUserLikeKey(user);
-  if (!key) return Boolean(item?.liked);
-  const likedBy = normalizeLikedByList(item);
-  return likedBy.includes(key) || Boolean(item?.liked);
+  if (!key) return false;
+  return normalizeLikedByList(item).includes(key);
 }
 
 export function computeItemLikesCount(item, likedBy = normalizeLikedByList(item)) {
   const explicitCount = Number(item?.likes);
+  if (Number.isFinite(explicitCount) && explicitCount >= 0 && typeof item?.liked === "boolean") {
+    return explicitCount;
+  }
   if (likedBy.length > 0) {
     return likedBy.length;
   }
@@ -120,18 +125,16 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
         prevItem = item;
         const currentList = normalizeLikedByList(item);
         const alreadyLiked =
-          currentList.includes(userKey) ||
-          (currentList.length === 0 && Boolean(item?.liked));
+          typeof item?.liked === "boolean"
+            ? item.liked
+            : currentList.includes(userKey);
 
         const nextLikedBy = alreadyLiked
           ? currentList.filter((entry) => entry !== userKey)
           : [...currentList, userKey];
 
         nextLiked = !alreadyLiked;
-        const nextLikes =
-          nextLikedBy.length > 0
-            ? nextLikedBy.length
-            : Math.max(0, Number(item?.likes || 0) + (nextLiked ? 1 : -1));
+        const nextLikes = Math.max(0, Number(item?.likes || 0) + (nextLiked ? 1 : -1));
 
         updatedItem = {
           ...item,
@@ -179,14 +182,38 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
             })
           });
           const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || "Failed to persist like");
+          if (!res.ok || data.ok === false) {
+            throw new Error(data.error || "Failed to persist like");
+          }
 
           const serverLiked = Boolean(data.liked);
-          const serverCount = Number(data.count ?? updatedItem.likes);
-          updatedItem = { ...updatedItem, liked: serverLiked, likes: serverCount };
+          const serverCount = Math.max(0, Number(data.count ?? 0));
+
+          const baseIds = Array.isArray(activeUser.likedIds)
+            ? activeUser.likedIds.map(String)
+            : [];
+          const nextServerLikedIds = serverLiked
+            ? [...new Set([...baseIds, idStr])]
+            : baseIds.filter((entry) => entry !== idStr);
+
+          activeUser = { ...activeUser, likedIds: nextServerLikedIds };
+          sessionUser = activeUser;
+
+          const nextServerLikedBy = serverLiked
+            ? [...new Set([...normalizeLikedByList(updatedItem), userKey])]
+            : normalizeLikedByList(updatedItem).filter((entry) => entry !== userKey);
+
+          updatedItem = {
+            ...updatedItem,
+            liked: serverLiked,
+            likedBy: nextServerLikedBy,
+            likes: serverCount
+          };
+
           mutateItem(kind, id, (item) => ({
             ...item,
             liked: serverLiked,
+            likedBy: nextServerLikedBy,
             likes: serverCount
           }));
           applyLikeUi(btn, kind, serverLiked, serverCount);
@@ -197,7 +224,7 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
             applyLikeUi(
               btn,
               kind,
-              Boolean(prevItem.liked),
+              isItemLikedByUser(prevItem, { ...activeUser, likedIds: prevLikedIds }),
               computeItemLikesCount(prevItem)
             );
           }
