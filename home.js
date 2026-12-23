@@ -1,7 +1,13 @@
 import { openCreateModal } from "./create.js";
 import { openSoundDetailSheet } from "./soundDetail.js";
 import { isHomePageActive } from "./app.js";
-import { fetchVideosBackend, readStoredSession, extractAvatarUrl } from "./platform.js";
+import {
+  fetchVideosBackend,
+  readStoredSession,
+  extractAvatarUrl,
+  getBackendUrl,
+  getStoredAuthToken
+} from "./platform.js";
 import {
   attachReelGestures,
   observeReelVideos,
@@ -33,7 +39,7 @@ import {
 import { filterComments } from "./commentfilters.js";
 
 const OWNER_EMAIL = "greatgoodluckp@gmail.com";
-const LIKE_API_BASE = "https://vezlivo-social.vezlivo-api.workers.dev";
+const LIKE_API_BASE = getBackendUrl();
 const FEED_TABS = ["Following", "Community", "For You"];
 const DEFAULT_TEXT_REEL_BG =
   "linear-gradient(155deg, #2563eb 0%, #0284c7 55%, #0f172a 100%)";
@@ -900,7 +906,7 @@ export function mountHome(container, ctx = {}) {
   const hydrateBackendVideos = async () => {
     const stored = readStoredSession?.() || {};
     const uid = String(activeUser?.uid || savedProfile?.uid || stored?.uid || "").trim();
-    const token = String(stored?.token || "").trim();
+    const token = String(getStoredAuthToken?.() || stored?.token || "").trim();
     try {
       // Load the global public feed first so signed-in accounts see all shared videos
       let res = await fetchVideosBackend({ allUsers: true, token });
@@ -1395,7 +1401,7 @@ function renderHomeExperience(
   const likeOpts = {
     currentUser: currentUserObj,
     apiBase: LIKE_API_BASE,
-    getToken: () => String(readStoredSession?.()?.token || "").trim()
+    getToken: () => String(getStoredAuthToken?.() || readStoredSession?.()?.token || "").trim()
   };
 
   bindLikeButtons(
