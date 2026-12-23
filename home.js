@@ -901,17 +901,28 @@ export function mountHome(container, ctx = {}) {
     const uid = String(activeUser?.uid || savedProfile?.uid || stored?.uid || "").trim();
     const token = String(stored?.token || "").trim();
     try {
-      const res = await fetchVideosBackend({ uid, token });
-      const remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
+      // Load the global public feed first so signed-in accounts see all shared videos
+      let res = await fetchVideosBackend({ allUsers: true, token });
+      let remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
+
+      if (!remoteVideos.length && (uid || token)) {
+        res = await fetchVideosBackend({ uid, token });
+        remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
+      }
+
       if (!remoteVideos.length || !isHomeStillActive()) return;
 
-      const beforeCount = clips.length;
+      const prevSig = clips.map(clipDedupeKey).join("|");
       clips = mergeUniqueClips(clips, remoteVideos);
-      if (clips.length !== beforeCount) {
+      const nextSig = clips.map(clipDedupeKey).join("|");
+
+      if (nextSig !== prevSig || Boolean(feedEl?.querySelector(".empty-state"))) {
         rebuildAvatarMap();
         renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
       }
-    } catch (_) {}
+    } catch (err) {
+      console.warn("[home] hydrateBackendVideos failed:", err);
+    }
   };
 
   const onProfileUpdated = (event) => {
