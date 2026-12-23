@@ -1,4 +1,9 @@
-import { readStoredSession, getBackendUrl, writeStoredSession as writePlatformSession, clearStoredSession } from "./platform.js";
+import {
+  readStoredSession,
+  getBackendUrl,
+  writeStoredSession as writePlatformSession,
+  clearStoredSession
+} from "./platform.js";
 
 const SESSION_STORAGE_KEY = "vezlivo_session_v1";
 
@@ -15,15 +20,65 @@ function normalizeEmail(value) {
   return String(value || "").trim().toLowerCase();
 }
 
+function extractAvatarFromResponse(data) {
+  if (!data || typeof data !== "object") return "";
+  return String(
+    data.avatarUrl ||
+      data.avatar_url ||
+      data.avatar ||
+      data.photoURL ||
+      data.photoUrl ||
+      data.profile?.avatarUrl ||
+      data.profile?.avatar ||
+      data.user?.avatarUrl ||
+      data.user?.avatar ||
+      ""
+  ).trim();
+}
+
 function resolveAvatarUrl(keyOrUrl, fallbackKey = AVATAR_KEYS.primary) {
   const raw = String(keyOrUrl || "").trim();
   if (/^https?:\/\//i.test(raw)) return raw;
   const key = (raw || fallbackKey).replace(/^\/+/, "");
   const base = getApiBase();
+  if (!key) return "";
   if (key.startsWith("avatars/")) {
     return `${base}/avatars/${encodeURIComponent(key)}`;
   }
   return `${base}/${key}`;
+}
+
+function buildNormalizedSession(raw = {}, fallbackEmail = "", fallbackAvatarKey = AVATAR_KEYS.primary) {
+  const resolvedEmail = normalizeEmail(raw.email || raw.user?.email || raw.profile?.email || fallbackEmail);
+  const resolvedUid = String(raw.uid || raw.id || raw.user?.uid || raw.profile?.uid || (resolvedEmail ? `email:${resolvedEmail}` : "")).trim();
+  const resolvedAvatarKey = String(
+    raw.avatarKey || raw.user?.avatarKey || raw.profile?.avatarKey || fallbackAvatarKey
+  ).trim();
+  const resolvedSecondaryKey = String(
+    raw.secondaryAvatarKey || raw.user?.secondaryAvatarKey || raw.profile?.secondaryAvatarKey || AVATAR_KEYS.secondary
+  ).trim();
+
+  const serverAvatar = extractAvatarFromResponse(raw);
+  const resolvedAvatarUrl = serverAvatar
+    ? resolveAvatarUrl(serverAvatar, resolvedAvatarKey)
+    : resolveAvatarUrl(resolvedAvatarKey, AVATAR_KEYS.primary);
+
+  const stamp = raw.avatarUpdatedAt || raw.updatedAt || raw.profile?.avatarUpdatedAt || Date.now();
+
+  return {
+    ...raw,
+    uid: resolvedUid || undefined,
+    email: resolvedEmail,
+    name: raw.name || raw.user?.name || raw.profile?.name || "",
+    handle: raw.handle || raw.user?.handle || raw.profile?.handle || "",
+    bio: raw.bio ?? raw.user?.bio ?? raw.profile?.bio ?? "",
+    avatarKey: resolvedAvatarKey,
+    secondaryAvatarKey: resolvedSecondaryKey,
+    avatarUrl: resolvedAvatarUrl,
+    avatar: resolvedAvatarUrl,
+    secondaryAvatarUrl: resolveAvatarUrl(raw.secondaryAvatarUrl || resolvedSecondaryKey, AVATAR_KEYS.secondary),
+    avatarUpdatedAt: stamp
+  };
 }
 
 function writeStoredSession(session) {
@@ -55,17 +110,34 @@ function emitSessionEvent(name, detail = {}) {
   window.dispatchEvent(new CustomEvent(name, { detail }));
 }
 
+function emitHydrated(session) {
+  window.vezlivoSession = session;
+  emitSessionEvent("vezlivo:account-hydrated", {
+    session,
+    user: session,
+    profile: session
+  });
+}
+
 async function requestEmailSession({ email, password, mode, avatarKey }) {
   const endpoint = mode === "register" ? "/auth/register-email" : "/auth/login-email";
+  const payload =
+    mode === "register"
+      ? {
+          email,
+          password: password || undefined,
+          avatarKey: avatarKey || AVATAR_KEYS.primary,
+          secondaryAvatarKey: AVATAR_KEYS.secondary
+        }
+      : {
+          email,
+          password: password || undefined
+        };
+
   const res = await fetch(`${getApiBase()}${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      email,
-      password: password || undefined,
-      avatarKey: avatarKey || AVATAR_KEYS.primary,
-      secondaryAvatarKey: AVATAR_KEYS.secondary
-    })
+    body: JSON.stringify(payload)
   });
 
   const data = await res.json().catch(() => ({}));
@@ -82,26 +154,9 @@ export async function hydrateSessionOnBoot() {
   const existing = getCurrentSession();
   if (!existing) return null;
 
-  const email = normalizeEmail(existing.email);
-  const avatarKey = existing.avatarKey || AVATAR_KEYS.primary;
-  const secondaryAvatarKey = existing.secondaryAvatarKey || AVATAR_KEYS.secondary;
-
-  const hydrated = {
-    ...existing,
-    uid: existing.uid || (email ? `email:${email}` : undefined),
-    email,
-    avatarKey,
-    secondaryAvatarKey,
-    avatarUrl: resolveAvatarUrl(existing.avatarUrl || avatarKey, AVATAR_KEYS.primary),
-    secondaryAvatarUrl: resolveAvatarUrl(
-      existing.secondaryAvatarUrl || secondaryAvatarKey,
-      AVATAR_KEYS.secondary
-    )
-  };
-
+  const hydrated = buildNormalizedSession(existing, existing.email, existing.avatarKey || AVATAR_KEYS.primary);
   writeStoredSession(hydrated);
-  window.vezlivoSession = hydrated;
-  emitSessionEvent("vezlivo:account-hydrated", { session: hydrated });
+  emitHydrated(hydrated);
   return hydrated;
 }
 
@@ -172,7 +227,7 @@ export function mountAuthModal(rootEl = document.body) {
             </button>
           </div>
 
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:#cfc7e6;">
+          <div id="vz-avatar-preset-row" style="display:none;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:#cfc7e6;">
             <label style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid rgba(168,85,247,0.4);cursor:pointer;">
               <input type="radio" name="vzAvatarKey" value="${AVATAR_KEYS.primary}" checked />
               Preset 1
@@ -230,6 +285,7 @@ export function mountAuthModal(rootEl = document.body) {
   const formEl = screen.querySelector("#vz-login-form");
   const emailEl = screen.querySelector("#vz-login-email");
   const passEl = screen.querySelector("#vz-login-password");
+  const presetRow = screen.querySelector("#vz-avatar-preset-row");
   const togglePassBtn = screen.querySelector("#vz-toggle-pass");
   const forgotBtn = screen.querySelector("#vz-forgot-pass");
   const submitBtn = screen.querySelector("#vz-login-submit");
@@ -268,6 +324,9 @@ export function mountAuthModal(rootEl = document.body) {
     }
     if (switchModeBtn) {
       switchModeBtn.textContent = currentMode === "register" ? "Log In" : "Sign Up";
+    }
+    if (presetRow) {
+      presetRow.style.display = currentMode === "register" ? "flex" : "none";
     }
     setError("");
   };
@@ -333,29 +392,12 @@ export function mountAuthModal(rootEl = document.body) {
         email,
         password,
         mode: currentMode,
-        avatarKey: selectedAvatarKey
+        avatarKey: currentMode === "register" ? selectedAvatarKey : undefined
       });
 
-      const resolvedEmail = normalizeEmail(sessionData?.email || email);
-      const resolvedAvatarKey = sessionData?.avatarKey || selectedAvatarKey;
-      const resolvedSecondaryKey = sessionData?.secondaryAvatarKey || AVATAR_KEYS.secondary;
-
-      const nextSession = {
-        ...sessionData,
-        uid: sessionData?.uid || `email:${resolvedEmail}`,
-        email: resolvedEmail,
-        avatarKey: resolvedAvatarKey,
-        secondaryAvatarKey: resolvedSecondaryKey,
-        avatarUrl: resolveAvatarUrl(sessionData?.avatarUrl || resolvedAvatarKey, AVATAR_KEYS.primary),
-        secondaryAvatarUrl: resolveAvatarUrl(
-          sessionData?.secondaryAvatarUrl || resolvedSecondaryKey,
-          AVATAR_KEYS.secondary
-        )
-      };
-
+      const nextSession = buildNormalizedSession(sessionData, email, selectedAvatarKey);
       writeStoredSession(nextSession);
-      window.vezlivoSession = nextSession;
-      emitSessionEvent("vezlivo:account-hydrated", { session: nextSession });
+      emitHydrated(nextSession);
       close();
     } catch (err) {
       if (currentMode === "login" && (err?.status === 404 || err?.code === "ACCOUNT_NOT_FOUND")) {
