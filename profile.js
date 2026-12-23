@@ -260,7 +260,9 @@ function isOwnedByUser(item, user, savedProfile) {
     savedProfile?.uid,
     savedProfile?.id,
     sessionState.user?.uid,
+    sessionState.user?.id,
     sessionState.profile?.uid,
+    sessionState.profile?.id,
     stored?.uid
   ]
     .map((v) => String(v || "").trim())
@@ -530,6 +532,9 @@ export function mountProfile(container, options = {}) {
     DEFAULT_AVATAR_KEYS.primary;
 
   const resolvedAvatar = resolveAvatarUrl(rawAvatar);
+  const fallbackAvatarUrl = buildDefaultAvatarUrl(
+    user?.avatarKey || savedProfile?.avatarKey || DEFAULT_AVATAR_KEYS.primary
+  );
   const avatarStamp = getAvatarStamp(user, savedProfile, sessionState.user, sessionState.profile, storedSession);
   const avatarSrc = resolvedAvatar
     ? avatarStamp
@@ -788,7 +793,7 @@ export function mountProfile(container, options = {}) {
           <div class="vz-profile-avatar vz-profile-avatar--mono">
             ${
               avatarSrc
-                ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" data-avatar-img="1" onerror="this.remove(); const p = this.parentElement; if (p && !p.textContent.trim()) p.textContent = '${escapeHtml(initials)}';" />`
+                ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" data-avatar-img="1" data-fallback-src="${escapeHtml(fallbackAvatarUrl)}" onerror="if (!this.dataset.retried && this.dataset.fallbackSrc && this.src !== this.dataset.fallbackSrc) { this.dataset.retried = '1'; this.src = this.dataset.fallbackSrc; } else { this.remove(); const p = this.parentElement; if (p && !p.textContent.trim()) p.textContent = '${escapeHtml(initials)}'; }" />`
                 : escapeHtml(initials)
             }
           </div>
@@ -999,8 +1004,8 @@ export function mountProfile(container, options = {}) {
     const detail = event?.detail || {};
     const prevUser = sessionState.user || user;
     const prevProfile = sessionState.profile || savedProfile;
-    const incomingUser = detail.user;
-    const incomingProfile = detail.profile;
+    const incomingUser = detail.user || detail.session;
+    const incomingProfile = detail.profile || detail.session;
 
     const incomingUserAvatar = extractAnyAvatar(incomingUser);
     const prevUserAvatar = extractAnyAvatar(prevUser);
@@ -1385,3 +1390,4 @@ export function mountProfile(container, options = {}) {
 }
 
 export default mountProfile;
+ 
