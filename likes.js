@@ -84,26 +84,45 @@ export function renderPostLikeButton(item, user = sessionUser) {
   `;
 }
 
+function applyLikeUi(btn, kind, liked, count) {
+  btn.classList.toggle("liked", liked);
+  btn.setAttribute("aria-pressed", String(liked));
+  const countEl = btn.querySelector(".reel-rail-count");
+  if (countEl) {
+    countEl.textContent = formatLikeCount(count);
+  } else if (kind === "post") {
+    btn.textContent = `♥ ${liked ? "Liked" : "Like"}`;
+  }
+}
+
 export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
   if (!rootEl) return;
   let activeUser = options?.currentUser || sessionUser || { name: "Member" };
+  const apiBase = String(options?.apiBase || "").replace(/\/+$/, "");
 
   rootEl.querySelectorAll(".like-btn").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
+    if (btn.dataset.likeBound === "1") return;
+    btn.dataset.likeBound = "1";
+
+    btn.addEventListener("click", async (e) => {
       e.stopPropagation();
       const userKey = getUserLikeKey(activeUser) || "session:member";
-
       const rawId = btn.getAttribute("data-id");
       const id = Number.isNaN(Number(rawId)) ? rawId : Number(rawId);
-      const kind = btn.getAttribute("data-kind");
+      const kind = btn.getAttribute("data-kind") || "video";
       const platformName = isNativeApp() ? "native" : "web";
 
+      let prevItem = null;
       let updatedItem = null;
       let nextLiked = false;
 
       mutateItem(kind, id, (item) => {
+        prevItem = item;
         const currentList = normalizeLikedByList(item);
-        const alreadyLiked = currentList.includes(userKey) || Boolean(item?.liked);
+        const alreadyLiked =
+          currentList.includes(userKey) ||
+          (currentList.length === 0 && Boolean(item?.liked));
+
         const nextLikedBy = alreadyLiked
           ? currentList.filter((entry) => entry !== userKey)
           : [...currentList, userKey];
@@ -124,26 +143,68 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
         return updatedItem;
       });
 
-      if (updatedItem) {
-        const currentLikedIds = Array.isArray(activeUser.likedIds)
-          ? activeUser.likedIds.map(String)
-          : [];
-        const idStr = String(updatedItem.id);
-        const nextLikedIds = nextLiked
-          ? [...new Set([...currentLikedIds, idStr])]
-          : currentLikedIds.filter((entry) => entry !== idStr);
+      if (!updatedItem) return;
 
-        activeUser = { ...activeUser, likedIds: nextLikedIds };
-        sessionUser = activeUser;
+      const prevLikedIds = Array.isArray(activeUser.likedIds)
+        ? activeUser.likedIds.map(String)
+        : [];
+      const idStr = String(updatedItem.id);
+      const nextLikedIds = nextLiked
+        ? [...new Set([...prevLikedIds, idStr])]
+        : prevLikedIds.filter((entry) => entry !== idStr);
 
-        btn.classList.toggle("liked", nextLiked);
-        btn.setAttribute("aria-pressed", String(nextLiked));
+      activeUser = { ...activeUser, likedIds: nextLikedIds };
+      sessionUser = activeUser;
+      applyLikeUi(btn, kind, nextLiked, updatedItem.likes);
 
-        const countEl = btn.querySelector(".reel-rail-count");
-        if (countEl) {
-          countEl.textContent = formatLikeCount(updatedItem.likes);
-        } else if (kind === "post") {
-          btn.textContent = `♥ ${nextLiked ? "Liked" : "Like"}`;
+      if (apiBase) {
+        const token =
+          typeof options?.getToken === "function"
+            ? options.getToken()
+            : options?.token || "";
+        btn.disabled = true;
+
+        try {
+          const res = await fetch(`${apiBase}/likes/toggle`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({
+              itemId: updatedItem.id,
+              kind,
+              userKey,
+              platform: platformName
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || "Failed to persist like");
+
+          const serverLiked = Boolean(data.liked);
+          const serverCount = Number(data.count ?? updatedItem.likes);
+          updatedItem = { ...updatedItem, liked: serverLiked, likes: serverCount };
+          mutateItem(kind, id, (item) => ({
+            ...item,
+            liked: serverLiked,
+            likes: serverCount
+          }));
+          applyLikeUi(btn, kind, serverLiked, serverCount);
+        } catch (err) {
+          console.error("Like sync failed:", err);
+          if (prevItem) {
+            mutateItem(kind, id, () => prevItem);
+            applyLikeUi(
+              btn,
+              kind,
+              Boolean(prevItem.liked),
+              computeItemLikesCount(prevItem)
+            );
+          }
+          activeUser = { ...activeUser, likedIds: prevLikedIds };
+          sessionUser = activeUser;
+        } finally {
+          btn.disabled = false;
         }
       }
 
