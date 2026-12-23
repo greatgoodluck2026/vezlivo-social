@@ -178,24 +178,7 @@ function emitHydrated(session) {
   });
 }
 
-async function requestEmailSession({ email, password, mode, avatarKey }) {
-  const endpoint = mode === "register" ? "/auth/register-email" : "/auth/login-email";
-  const vaulted = readVaultedAvatar({ email });
-  const effectiveAvatarKey = avatarKey || vaulted.avatarKey || AVATAR_KEYS.primary;
-
-  const payload =
-    mode === "register"
-      ? {
-          email,
-          password: password || undefined,
-          avatarKey: effectiveAvatarKey,
-          secondaryAvatarKey: AVATAR_KEYS.secondary
-        }
-      : {
-          email,
-          password: password || undefined
-        };
-
+async function postAuthJson(endpoint, payload) {
   const res = await fetch(`${getApiBase()}${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -210,6 +193,35 @@ async function requestEmailSession({ email, password, mode, avatarKey }) {
     throw err;
   }
   return data;
+}
+
+async function requestEmailSession({ email, password, mode, avatarKey }) {
+  const endpoint = mode === "register" ? "/auth/register-email" : "/auth/login-email";
+  const vaulted = readVaultedAvatar({ email });
+  const effectiveAvatarKey = avatarKey || vaulted.avatarKey || AVATAR_KEYS.primary;
+
+  const payload =
+    mode === "register"
+      ? {
+          email,
+          password,
+          avatarKey: effectiveAvatarKey,
+          secondaryAvatarKey: AVATAR_KEYS.secondary
+        }
+      : {
+          email,
+          password
+        };
+
+  return postAuthJson(endpoint, payload);
+}
+
+async function requestPasswordSetupCode(email) {
+  return postAuthJson("/auth/request-password-setup", { email });
+}
+
+async function completePasswordSetup({ email, token, password }) {
+  return postAuthJson("/auth/complete-password-setup", { email, token, password });
 }
 
 export async function hydrateSessionOnBoot() {
@@ -300,9 +312,15 @@ export function mountAuthModal(rootEl = document.body) {
               style="width:100%;height:52px;background:transparent;border:none;outline:none;color:#fff;font-size:15px;" />
           </div>
 
-          <div style="position:relative;display:flex;align-items:center;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.14);border-radius:999px;padding:0 16px;">
+          <div id="vz-setup-token-row" style="display:none;position:relative;align-items:center;background:rgba(255,255,255,0.05);border:1px solid rgba(192,132,252,0.45);border-radius:999px;padding:0 16px;">
+            <span style="color:#c084fc;font-size:15px;margin-right:10px;">🔑</span>
+            <input id="vz-setup-token" type="text" autocomplete="one-time-code" placeholder="Verification code / token"
+              style="width:100%;height:52px;background:transparent;border:none;outline:none;color:#fff;font-size:15px;" />
+          </div>
+
+          <div id="vz-password-row" style="position:relative;display:flex;align-items:center;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.14);border-radius:999px;padding:0 16px;">
             <span style="color:#9e95b8;font-size:15px;margin-right:10px;">🔒</span>
-            <input id="vz-login-password" type="password" autocomplete="current-password" placeholder="Password"
+            <input id="vz-login-password" type="password" autocomplete="current-password" placeholder="Password (6+ characters)"
               style="width:100%;height:52px;background:transparent;border:none;outline:none;color:#fff;font-size:15px;" />
             <button type="button" id="vz-toggle-pass" aria-label="Toggle password visibility"
               style="background:none;border:none;color:#b8b0cc;font-size:16px;cursor:pointer;padding:4px;">
@@ -321,13 +339,18 @@ export function mountAuthModal(rootEl = document.body) {
             </label>
           </div>
 
-          <div style="display:flex;justify-content:flex-end;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <button type="button" id="vz-send-setup-code"
+              style="display:none;background:none;border:none;color:#e9d5ff;font-size:13px;font-weight:600;cursor:pointer;padding:0;">
+              Resend code
+            </button>
             <button type="button" id="vz-forgot-pass"
-              style="background:none;border:none;color:#c084fc;font-size:13px;font-weight:600;cursor:pointer;padding:0;">
+              style="margin-left:auto;background:none;border:none;color:#c084fc;font-size:13px;font-weight:600;cursor:pointer;padding:0;">
               Forgot password?
             </button>
           </div>
 
+          <div id="vz-login-status" style="display:none;color:#c4b5fd;font-size:13px;text-align:center;"></div>
           <div id="vz-login-error" style="display:none;color:#ff8a9e;font-size:13px;text-align:center;"></div>
 
           <button type="submit" id="vz-login-submit"
@@ -362,21 +385,36 @@ export function mountAuthModal(rootEl = document.body) {
     rootEl.appendChild(screen);
   }
 
-  let currentMode = "login";
+  let currentMode = "login"; // "login" | "register" | "setup"
   const titleEl = screen.querySelector("#vz-login-title");
   const subtitleEl = screen.querySelector("#vz-login-subtitle");
   const formEl = screen.querySelector("#vz-login-form");
   const emailEl = screen.querySelector("#vz-login-email");
+  const setupTokenRow = screen.querySelector("#vz-setup-token-row");
+  const setupTokenEl = screen.querySelector("#vz-setup-token");
   const passEl = screen.querySelector("#vz-login-password");
   const presetRow = screen.querySelector("#vz-avatar-preset-row");
   const togglePassBtn = screen.querySelector("#vz-toggle-pass");
+  const resendCodeBtn = screen.querySelector("#vz-send-setup-code");
   const forgotBtn = screen.querySelector("#vz-forgot-pass");
   const submitBtn = screen.querySelector("#vz-login-submit");
   const googleBtn = screen.querySelector("#vz-google-btn");
   const switchTextEl = screen.querySelector("#vz-switch-text");
   const switchModeBtn = screen.querySelector("#vz-switch-mode");
   const skipBtn = screen.querySelector("#vz-login-skip");
+  const statusEl = screen.querySelector("#vz-login-status");
   const errorEl = screen.querySelector("#vz-login-error");
+
+  const setStatus = (msg) => {
+    if (!statusEl) return;
+    if (!msg) {
+      statusEl.style.display = "none";
+      statusEl.textContent = "";
+      return;
+    }
+    statusEl.textContent = msg;
+    statusEl.style.display = "block";
+  };
 
   const setError = (msg) => {
     if (!errorEl) return;
@@ -390,34 +428,56 @@ export function mountAuthModal(rootEl = document.body) {
   };
 
   const applyMode = (mode) => {
-    currentMode = mode === "register" ? "register" : "login";
-    if (titleEl) {
-      titleEl.textContent = currentMode === "register" ? "Create Account ✨" : "Welcome Back 👋";
+    currentMode = mode === "register" || mode === "setup" ? mode : "login";
+
+    if (setupTokenRow) {
+      setupTokenRow.style.display = currentMode === "setup" ? "flex" : "none";
     }
-    if (subtitleEl) {
-      subtitleEl.textContent =
-        currentMode === "register" ? "Sign up with your email" : "Log in to continue";
+    if (setupTokenEl) {
+      setupTokenEl.required = currentMode === "setup";
     }
-    if (submitBtn) {
-      submitBtn.textContent = currentMode === "register" ? "Sign Up >" : "Log In >";
-    }
-    if (switchTextEl) {
-      switchTextEl.textContent =
-        currentMode === "register" ? "Already have an account?" : "Don't have an account?";
-    }
-    if (switchModeBtn) {
-      switchModeBtn.textContent = currentMode === "register" ? "Log In" : "Sign Up";
+    if (passEl) {
+      passEl.required = currentMode === "register" || currentMode === "setup";
+      passEl.autocomplete = currentMode === "login" ? "current-password" : "new-password";
+      passEl.placeholder =
+        currentMode === "setup" ? "New password (6+ characters)" : "Password (6+ characters)";
     }
     if (presetRow) {
       presetRow.style.display = currentMode === "register" ? "flex" : "none";
     }
+    if (resendCodeBtn) {
+      resendCodeBtn.style.display = currentMode === "setup" ? "inline-block" : "none";
+    }
+
+    if (currentMode === "register") {
+      if (titleEl) titleEl.textContent = "Create Account ✨";
+      if (subtitleEl) subtitleEl.textContent = "Sign up with your email and password";
+      if (submitBtn) submitBtn.textContent = "Sign Up >";
+      if (switchTextEl) switchTextEl.textContent = "Already have an account?";
+      if (switchModeBtn) switchModeBtn.textContent = "Log In";
+    } else if (currentMode === "setup") {
+      if (titleEl) titleEl.textContent = "Set Password 🔑";
+      if (subtitleEl) subtitleEl.textContent = "Enter your verification code and new password";
+      if (submitBtn) submitBtn.textContent = "Save Password >";
+      if (switchTextEl) switchTextEl.textContent = "Back to";
+      if (switchModeBtn) switchModeBtn.textContent = "Log In";
+    } else {
+      if (titleEl) titleEl.textContent = "Welcome Back 👋";
+      if (subtitleEl) subtitleEl.textContent = "Log in to continue";
+      if (submitBtn) submitBtn.textContent = "Log In >";
+      if (switchTextEl) switchTextEl.textContent = "Don't have an account?";
+      if (switchModeBtn) switchModeBtn.textContent = "Sign Up";
+    }
+
     setError("");
+    setStatus("");
   };
 
   const close = () => {
     screen.style.display = "none";
     screen.setAttribute("aria-hidden", "true");
     setError("");
+    setStatus("");
   };
 
   const skipToHome = () => {
@@ -438,6 +498,34 @@ export function mountAuthModal(rootEl = document.body) {
     screen.setAttribute("aria-hidden", "false");
   };
 
+  const startPasswordSetup = async (email) => {
+    const cleanEmail = normalizeEmail(email);
+    if (!cleanEmail) {
+      applyMode("setup");
+      setError("Enter your email address first to request a verification code.");
+      return;
+    }
+
+    setError("");
+    setStatus("Requesting verification code...");
+    if (forgotBtn) forgotBtn.disabled = true;
+    if (resendCodeBtn) resendCodeBtn.disabled = true;
+
+    try {
+      const data = await requestPasswordSetupCode(cleanEmail);
+      applyMode("setup");
+      setStatus(
+        data?.message || "If that account exists, a verification code was sent."
+      );
+    } catch (err) {
+      applyMode("setup");
+      setError(err?.message || "Could not request password setup.");
+    } finally {
+      if (forgotBtn) forgotBtn.disabled = false;
+      if (resendCodeBtn) resendCodeBtn.disabled = false;
+    }
+  };
+
   skipBtn?.addEventListener("click", skipToHome);
 
   togglePassBtn?.addEventListener("click", () => {
@@ -450,7 +538,11 @@ export function mountAuthModal(rootEl = document.body) {
   });
 
   forgotBtn?.addEventListener("click", () => {
-    setError("Password reset is not available in-app yet. Please contact support.");
+    startPasswordSetup(emailEl?.value);
+  });
+
+  resendCodeBtn?.addEventListener("click", () => {
+    startPasswordSetup(emailEl?.value);
   });
 
   googleBtn?.addEventListener("click", () => {
@@ -461,16 +553,44 @@ export function mountAuthModal(rootEl = document.body) {
   formEl?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const email = normalizeEmail(emailEl?.value);
-    if (!email) return;
+    if (!email) {
+      setError("Please enter a valid email address.");
+      return;
+    }
 
     const password = String(passEl?.value || "");
     const selectedAvatarKey =
       screen.querySelector('input[name="vzAvatarKey"]:checked')?.value || AVATAR_KEYS.primary;
 
     setError("");
+    setStatus("");
     if (submitBtn) submitBtn.disabled = true;
 
     try {
+      if (currentMode === "setup") {
+        const token = String(setupTokenEl?.value || "").trim();
+        if (!token) {
+          setError("Please enter your verification code.");
+          return;
+        }
+        if (password.length < 6) {
+          setError("New password must be at least 6 characters.");
+          return;
+        }
+
+        await completePasswordSetup({ email, token, password });
+        if (setupTokenEl) setupTokenEl.value = "";
+        if (passEl) passEl.value = "";
+        applyMode("login");
+        setStatus("Password updated. Log in with your new password.");
+        return;
+      }
+
+      if (currentMode === "register" && password.length < 6) {
+        setError("Password must be at least 6 characters.");
+        return;
+      }
+
       const sessionData = await requestEmailSession({
         email,
         password,
@@ -507,6 +627,11 @@ export function mountAuthModal(rootEl = document.body) {
       if (currentMode === "register" && (err?.status === 409 || err?.code === "EMAIL_EXISTS")) {
         applyMode("login");
         setError("That email is already registered. Switched to Log In.");
+        return;
+      }
+      if (err?.status === 403 || err?.code === "PASSWORD_SETUP_REQUIRED") {
+        await startPasswordSetup(email);
+        setError("This account needs a password before signing in.");
         return;
       }
       setError(err?.message || "Could not sign in. Please try again.");
