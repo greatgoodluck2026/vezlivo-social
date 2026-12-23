@@ -94,12 +94,15 @@ export function setHomeSessionState({
   clips: nextClips,
   user,
   profile,
+  session,
   followed
 } = {}) {
   if (Array.isArray(nextPosts)) posts = nextPosts.filter((item) => !isDummyPost(item));
   if (Array.isArray(nextClips)) clips = mergeUniqueClips(nextClips, clips);
   if (user !== undefined) activeUser = user;
+  else if (session !== undefined) activeUser = session;
   if (profile !== undefined) savedProfile = profile;
+  else if (session !== undefined) savedProfile = session;
   if (Array.isArray(followed)) followedHandles = [...followed];
   rebuildAvatarMap();
 }
@@ -931,6 +934,7 @@ export function mountHome(container, ctx = {}) {
       clips: detail.clips,
       user: detail.user,
       profile: detail.profile,
+      session: detail.session,
       followed: detail.followed
     });
     if (!isRouteHomeSafe() || !isHomeStillActive()) {
@@ -1372,19 +1376,36 @@ function renderHomeExperience(
     }
   };
 
-  const commentOpts = { currentUser: activeUser || savedProfile || { name: "Member", email: "", handle: "" } };
+  const commentOpts = {
+    currentUser: activeUser || savedProfile || { name: "Member", email: "", handle: "" }
+  };
 
-  bindLikeButtons(listEl, mutateItem, (kind, id) => {
-    updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
-  }, commentOpts);
+  bindLikeButtons(
+    listEl,
+    mutateItem,
+    (kind, id) => {
+      updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
+    },
+    commentOpts
+  );
 
-  bindFavoriteButtons(listEl, mutateItem, (kind, id) => {
-    updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
-  }, commentOpts);
+  bindFavoriteButtons(
+    listEl,
+    mutateItem,
+    (kind, id) => {
+      updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
+    },
+    commentOpts
+  );
 
-  bindComments(listEl, mutateItem, (kind, id) => {
-    updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
-  }, commentOpts);
+  bindComments(
+    listEl,
+    mutateItem,
+    (kind, id) => {
+      updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
+    },
+    commentOpts
+  );
 
   const openSoundSheetForClipId = (rawId) => {
     if (typeof onObserversReady === "function") {
