@@ -261,12 +261,19 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     window.addEventListener("vezlivo:account-hydrated", () => {
-      remountNonHomeOrInitialPage();
+      if (!viewContainer) return;
+      const seq = ++navigationSeq;
+      if (activePage === "home") {
+        viewContainer.innerHTML = "";
+      }
+      renderPageNow(activePage, seq);
     });
 
     window.addEventListener("vezlivo:account-logged-out", () => {
       window.vezlivoAuth?.close?.();
+      if (!viewContainer) return;
       const seq = ++navigationSeq;
+      viewContainer.innerHTML = "";
       renderPageNow("home", seq);
     });
 
