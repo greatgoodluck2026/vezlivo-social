@@ -559,7 +559,8 @@ export function mountProfile(container, options = {}) {
       soundTitle: c.soundTitle || "",
       likes: Number(c.likes || 0),
       views: Number(c.views || c.likes || 0),
-      time: c.time || ""
+      time: c.time || "",
+      createdAt: c.createdAt || c.id || 0
     })),
     ...myPosts.map((p) => ({
       kind: "post",
@@ -572,7 +573,8 @@ export function mountProfile(container, options = {}) {
       bgStyle: p.bgStyle || "",
       soundTitle: p.soundTitle || "",
       likes: Number(p.likes || 0),
-      time: p.time || ""
+      time: p.time || "",
+      createdAt: p.createdAt || p.id || 0
     }))
   ].sort((a, b) => Number(b.createdAt || b.id || 0) - Number(a.createdAt || a.id || 0));
 
@@ -924,11 +926,16 @@ export function mountProfile(container, options = {}) {
       const remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
       if (!remoteVideos.length || !isProfileStillActive()) return;
 
-      const beforeCount = savedClips.length;
-      savedClips = mergeUniqueProfileClips(savedClips, remoteVideos);
+      const prevSig = savedClips
+        .map((c) => `${clipDedupeKey(c)}:${c.avatarUrl || c.avatar || ""}:${c.author || ""}`)
+        .join("|");
+      savedClips = mergeUniqueProfileClips(remoteVideos, savedClips);
       sessionState.clips = [...savedClips];
+      const nextSig = savedClips
+        .map((c) => `${clipDedupeKey(c)}:${c.avatarUrl || c.avatar || ""}:${c.author || ""}`)
+        .join("|");
 
-      if (savedClips.length !== beforeCount && activeTab === "videos") {
+      if (nextSig !== prevSig && activeTab === "videos") {
         const panelEl = container.querySelector(".profile-tab-panel");
         if (panelEl) {
           const updatedMine = savedClips.filter((c) => isOwnedByUser(c, user, savedProfile));
@@ -946,7 +953,8 @@ export function mountProfile(container, options = {}) {
               soundTitle: c.soundTitle || "",
               likes: Number(c.likes || 0),
               views: Number(c.views || c.likes || 0),
-              time: c.time || ""
+              time: c.time || "",
+              createdAt: c.createdAt || c.id || 0
             })),
             ...myPosts.map((p) => ({
               kind: "post",
@@ -959,7 +967,8 @@ export function mountProfile(container, options = {}) {
               bgStyle: p.bgStyle || "",
               soundTitle: p.soundTitle || "",
               likes: Number(p.likes || 0),
-              time: p.time || ""
+              time: p.time || "",
+              createdAt: p.createdAt || p.id || 0
             }))
           ].sort((a, b) => Number(b.createdAt || b.id || 0) - Number(a.createdAt || a.id || 0));
 
@@ -1301,7 +1310,8 @@ export function mountProfile(container, options = {}) {
             bio: newBio,
             avatarKey,
             avatar: rawAvatarForDb,
-            avatarUrl: rawAvatarForDb
+            avatarUrl: rawAvatarForDb,
+            avatarUpdatedAt: nowStamp
           },
           { uid, token }
         );
@@ -1317,7 +1327,8 @@ export function mountProfile(container, options = {}) {
             bio: newBio,
             avatarKey,
             avatar: rawAvatarForDb,
-            avatarUrl: rawAvatarForDb
+            avatarUrl: rawAvatarForDb,
+            avatarUpdatedAt: nowStamp
           },
           { uid, token }
         );
@@ -1390,4 +1401,3 @@ export function mountProfile(container, options = {}) {
 }
 
 export default mountProfile;
- 
