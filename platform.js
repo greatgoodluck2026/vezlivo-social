@@ -675,9 +675,9 @@ export async function uploadVideoFile(file, { uid, token, onProgress, timeoutMs 
   }
 }
 
-export async function fetchVideosBackend({ uid, token, timeoutMs = 25000 } = {}) {
+export async function fetchVideosBackend({ uid, token, allUsers = false, timeoutMs = 25000 } = {}) {
   const stored = readStoredSession();
-  const cleanUid = String(uid || stored?.uid || "").trim();
+  const cleanUid = allUsers ? "" : String(uid || stored?.uid || "").trim();
   const effectiveToken = String(token || stored?.token || "").trim();
   const query = cleanUid ? `?uid=${encodeURIComponent(cleanUid)}` : "";
   return backendRequest(`/videos${query}`, {
