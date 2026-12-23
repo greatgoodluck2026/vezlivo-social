@@ -86,10 +86,15 @@ export function setProfileSessionState(next = {}) {
 }
 
 function getInitials(name) {
-  const parts = String(name || "Member").trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "M";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  const clean = String(name || "").trim();
+  if (!clean) return "M";
+  const match = clean.match(/[A-Za-z0-9]/);
+  return match ? match[0].toUpperCase() : "M";
+}
+
+function renderAvatarFallbackLetter(letter, sizePx = 96) {
+  const fontSize = Math.max(16, Math.round(sizePx * 0.42));
+  return `<span data-avatar-letter="1" style="position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;width:100%;height:100%;color:#ffffff;font-weight:800;font-size:${fontSize}px;line-height:1;opacity:1;visibility:visible;text-indent:0;user-select:none;pointer-events:none;">${escapeHtml(letter)}</span>`;
 }
 
 function stopBackgroundMediaForProfile() {
@@ -530,7 +535,7 @@ export function mountProfile(container, options = {}) {
   const displayBio = String(user?.bio ?? savedProfile?.bio ?? "").trim();
   const memberSinceLabel = formatMemberSince(user, savedProfile);
   const bannerUrl = resolveAvatarUrl(user?.banner || savedProfile?.banner || options.bannerUrl || "");
-  const initials = getInitials(displayName);
+  const initialLetter = getInitials(displayName);
 
   const explicitAvatar =
     extractAnyAvatar(user) ||
@@ -802,11 +807,12 @@ export function mountProfile(container, options = {}) {
 
       <section class="vz-profile-hero vz-profile-hero--centered">
         <div class="vz-profile-avatar-wrap vz-profile-avatar-wrap--centered">
-          <div class="vz-profile-avatar vz-profile-avatar--mono" style="display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;background:#1f2937;">
+          <div class="vz-profile-avatar vz-profile-avatar--mono" style="position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;background:#1f2937;background-image:none;">
+            ${renderAvatarFallbackLetter(initialLetter, 104)}
             ${
               avatarSrc
-                ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" data-avatar-img="1" onerror="this.remove();this.parentElement.textContent='${escapeHtml(initials)}';" />`
-                : escapeHtml(initials)
+                ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" data-avatar-img="1" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`
+                : ""
             }
           </div>
           <button id="profile-avatar-quick-btn" type="button" class="vz-profile-cam-badge vz-profile-cam-badge--mono" aria-label="Change photo" title="Change photo">
@@ -887,11 +893,12 @@ export function mountProfile(container, options = {}) {
           </div>
 
           <div class="vz-edit-avatar-block">
-            <div id="edit-avatar-preview" class="vz-edit-avatar-preview vz-edit-avatar-preview--mono" style="display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;background:#1f2937;">
+            <div id="edit-avatar-preview" class="vz-edit-avatar-preview vz-edit-avatar-preview--mono" style="position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;background:#1f2937;background-image:none;">
+              ${renderAvatarFallbackLetter(initialLetter, 76)}
               ${
                 avatarSrc
-                  ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" onerror="this.remove();this.parentElement.textContent='${escapeHtml(initials)}';" />`
-                  : escapeHtml(initials)
+                  ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`
+                  : ""
               }
             </div>
             <label for="profile-avatar-file" class="vz-edit-photo-btn">Change Profile Photo</label>
@@ -1232,7 +1239,7 @@ export function mountProfile(container, options = {}) {
       pendingAvatarKey = key;
       const presetUrl = buildDefaultAvatarUrl(key);
       if (avatarPreviewEl) {
-        avatarPreviewEl.innerHTML = `<img src="${escapeHtml(presetUrl)}" alt="Preset Avatar" onerror="this.remove();this.parentElement.textContent='${escapeHtml(initials)}';" />`;
+        avatarPreviewEl.innerHTML = `${renderAvatarFallbackLetter(initialLetter, 76)}<img src="${escapeHtml(presetUrl)}" alt="Preset Avatar" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`;
       }
       if (statusEl) statusEl.textContent = "Preset selected — tap Save to apply.";
     });
@@ -1246,7 +1253,7 @@ export function mountProfile(container, options = {}) {
     try {
       const dataUrl = await fileToDataUrl(file);
       if (avatarPreviewEl && isProfileStillActive()) {
-        avatarPreviewEl.innerHTML = `<img src="${escapeHtml(dataUrl)}" alt="Preview" />`;
+        avatarPreviewEl.innerHTML = `${renderAvatarFallbackLetter(initialLetter, 76)}<img src="${escapeHtml(dataUrl)}" alt="Preview" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" />`;
       }
       if (statusEl) statusEl.textContent = "Photo ready — tap Save to apply.";
     } catch (_) {}
