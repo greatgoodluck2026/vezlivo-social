@@ -1,4 +1,4 @@
-Import { isNativeApp } from "./platform.js";
+import { isNativeApp } from "./platform.js";
 
 let sessionUser = null;
 
