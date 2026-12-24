@@ -91,9 +91,6 @@ function silenceAllDocumentMedia({ unload = false } = {}) {
           el.setAttribute("data-vz-src", srcAttr);
           el.removeAttribute("src");
         }
-        try {
-          el.src = "";
-        } catch (_) {}
         if ("preload" in el) {
           el.preload = "none";
         }
@@ -128,6 +125,8 @@ function stopActiveVideos(rootEl, { unload = true } = {}) {
         el.volume = 0;
         if (!el.paused) el.pause();
         if (unload && el.hasAttribute("src")) {
+          const srcAttr = String(el.getAttribute("src") || "").trim();
+          if (srcAttr) el.setAttribute("data-vz-src", srcAttr);
           el.removeAttribute("src");
         }
       } catch (_) {}
@@ -263,8 +262,6 @@ document.addEventListener("DOMContentLoaded", () => {
       if (detail.session) {
         window.vezlivoSession = detail.session;
       }
-      // Avoid double-remounting Home on initial boot while mountHome is already loading;
-      // only remount if we're on a non-home page or explicitly after sign-in/onboarding.
       if (activePage === "home" && hydratingAccount) {
         return;
       }
@@ -303,14 +300,11 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
 
-    // Only intercept reactions when the user is genuinely signed out AND not inside a page's own handler
-    // that already calls requireAuth.
     document.addEventListener(
       "click",
       (e) => {
         const target = e.target instanceof Element ? e.target : null;
         if (!target) return;
-        // Ignore clicks inside modals/overlays (onboarding, login, sheets)
         if (target.closest("#vz-profile-onboarding, #vz-login-screen, [role='dialog']")) {
           return;
         }
