@@ -773,13 +773,6 @@ function updateCardDomInPlace(listEl, kind, id, item) {
     if (statsSpans[1]) statsSpans[1].textContent = `${formatCommentCount(cleanComments.length)} Comments`;
     if (statsSpans[2]) statsSpans[2].textContent = `${Number(item.shares || 0)} Shares`;
   }
-
-  // Keep the active video playing if a like/favorite/comment tap touched playback state
-  const videoEl = /** @type {HTMLVideoElement | null} */ (card.querySelector("video.reel-video-el"));
-  if (videoEl && videoEl.dataset.vzPausedByUser !== "1" && videoEl.paused) {
-    delete videoEl.dataset.vzKilled;
-    videoEl.play()?.catch(() => {});
-  }
 }
 
 function getFollowedHandleSet() {
@@ -990,8 +983,9 @@ export function mountHome(container, ctx = {}) {
       stopAllHomeVideos();
       return;
     }
-    renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
-    void hydrateBackendVideos();
+    if (prevUid !== nextUid || !feedEl?.querySelector(".reel-card")) {
+      renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
+    }
   };
   window.addEventListener("vezlivo:account-hydrated", onAccountHydrated);
 
@@ -1323,7 +1317,6 @@ function renderHomeExperience(
 
   listEl.innerHTML = `${videoCardsHtml}${postCardsHtml}`;
 
-  // Shield action rail taps so liking/favoriting/commenting/sharing doesn't pause the reel
   listEl
     .querySelectorAll(".reel-right-rail, .reel-right-rail button, .like-btn, .favorite-btn, .comment-toggle-btn, .share-btn")
     .forEach((el) => {
