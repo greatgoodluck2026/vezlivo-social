@@ -623,7 +623,7 @@ function wireProfileTileClicks(
       const id = String(tile.getAttribute("data-id") || "");
       const item = byId.get(id);
       if (!item) return;
-      openProfileItemViewer(item, { currentUser, profile, onItemMutated, onUnlikeRemoved });
+      // profile-viewer.js removed — attach your new viewer or navigation handler here.
     });
   });
 }
