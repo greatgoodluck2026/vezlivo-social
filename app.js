@@ -189,11 +189,13 @@ function escapeText(val) {
 
 function openVideoFallbackModal({ videoUrl, posterUrl = "", actor = "", title = "Video", itemId = "" }) {
   const backendOrigin = String(window.VEZLIVO_API_URL || "").replace(/\/+$/, "");
-  const fallbackSrc =
-    !videoUrl && itemId && backendOrigin
+  const primarySrc = String(videoUrl || "").trim();
+  const retrySrc =
+    itemId && backendOrigin
       ? `${backendOrigin}/videos/${encodeURIComponent(itemId)}`
-      : videoUrl;
-  if (!fallbackSrc) return;
+      : "";
+  const initialSrc = primarySrc || retrySrc;
+  if (!initialSrc) return;
 
   document.getElementById("vz-notif-video-modal")?.remove();
 
@@ -211,7 +213,7 @@ function openVideoFallbackModal({ videoUrl, posterUrl = "", actor = "", title = 
     </div>
     <video
       id="vz-notif-video-el"
-      src="${escapeText(fallbackSrc)}"
+      src="${escapeText(initialSrc)}"
       ${posterUrl ? `poster="${escapeText(posterUrl)}"` : ""}
       controls
       autoplay
@@ -227,8 +229,16 @@ function openVideoFallbackModal({ videoUrl, posterUrl = "", actor = "", title = 
   const vid = /** @type {HTMLVideoElement | null} */ (modal.querySelector("#vz-notif-video-el"));
   const errBox = /** @type {HTMLElement | null} */ (modal.querySelector("#vz-notif-video-error"));
   const errText = /** @type {HTMLElement | null} */ (modal.querySelector("#vz-notif-video-error-text"));
+  let retried = initialSrc === retrySrc;
 
   vid?.addEventListener("error", () => {
+    if (!retried && retrySrc && vid.currentSrc !== retrySrc) {
+      retried = true;
+      vid.src = retrySrc;
+      vid.load();
+      void vid.play?.().catch(() => {});
+      return;
+    }
     const code = vid.error?.code;
     if (errText) {
       errText.textContent = code
