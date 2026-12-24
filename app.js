@@ -70,7 +70,10 @@ async function initAuthLayer() {
     window.__vzBootReport?.("AUTH_OK", "login.js ready");
   } catch (err) {
     hydratingAccount = false;
-    window.__vzBootReport?.("AUTH_FAIL", err?.message || String(err));
+    const msg = err?.message || String(err);
+    console.error("AUTH_FAIL:", err);
+    alert("AUTH_FAIL: " + msg);
+    window.__vzBootReport?.("AUTH_FAIL", msg);
   }
 }
 
