@@ -4,13 +4,11 @@ import { mountSettings } from "./settings.js";
 import { openCreateModal } from "./create.js";
 import { openProfileItemViewer } from "./profile-viewer.js";
 import {
-  bindFavoriteButtons,
   formatFavoriteCount,
   renderBookmarkSvg,
   triggerFavoriteCycle
 } from "./favorites.js";
 import {
-  formatLikeCount,
   isItemLikedByUser as isLikedByHelper
 } from "./likes.js";
 import { filterComments } from "./commentfilters.js";
@@ -113,6 +111,14 @@ function ensureProfileSpinnerStyles() {
   document.head.appendChild(style);
 }
 
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function renderLoadingState(label = "Loading liked videos...") {
   return `
     <div class="vz-profile-loading" role="status" aria-live="polite">
@@ -204,41 +210,29 @@ function renderAvatarFallbackLetter(letter, sizePx = 96) {
   return `<span data-avatar-letter="1" style="position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;width:100%;height:100%;color:#ffffff;font-weight:800;font-size:${fontSize}px;line-height:1;opacity:1;visibility:visible;text-indent:0;user-select:none;pointer-events:none;">${escapeHtml(letter)}</span>`;
 }
 
-function stopBackgroundMediaForProfile() {
+function stopBackgroundMediaForProfile(rootContainer = null) {
   try {
     stopAllHomeVideos();
   } catch (_) {}
   try {
-    stopAllReelPlayback("video.reel-video-el", { unload: true });
+    stopAllReelPlayback("video.reel-video-el", { unload: false });
   } catch (_) {}
-  document.querySelectorAll("video, audio").forEach((el) => {
+  const scope = rootContainer && rootContainer.querySelectorAll ? rootContainer : document;
+  scope.querySelectorAll("video, audio").forEach((el) => {
     try {
       el.muted = true;
       el.volume = 0;
       if (!el.paused) {
         el.pause();
       }
-      if (el.hasAttribute("src")) {
-        el.removeAttribute("src");
-        if ("preload" in el) el.preload = "none";
-        el.load();
-      }
     } catch (_) {}
   });
 }
 
-function escapeHtml(val) {
-  return String(val ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 function buildDefaultAvatarUrl(key) {
-  const base = getBackendUrl();
+  const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
   const cleanKey = String(key || DEFAULT_AVATAR_KEYS.primary).replace(/^\/+/, "");
-  return `${base}/avatars/${encodeURIComponent(cleanKey)}`;
+  return base ? `${base}/avatars/${encodeURIComponent(cleanKey)}` : "";
 }
 
 function resolveAvatarUrl(src) {
@@ -637,7 +631,8 @@ function wireProfileTileClicks(
 
 async function fetchLikedVideosFromBackend({ token }) {
   if (!token) return null;
-  const base = getBackendUrl();
+  const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+  if (!base) return null;
   const res = await fetch(`${base}/me/likes?kind=video`, {
     method: "GET",
     headers: {
@@ -677,7 +672,7 @@ export function mountProfile(container, options = {}) {
   if (!container) return;
 
   ensureProfileSpinnerStyles();
-  stopBackgroundMediaForProfile();
+  stopBackgroundMediaForProfile(container);
 
   const mySeq = ++profileMountSeq;
   const isProfileStillActive = () =>
@@ -1457,10 +1452,7 @@ export function mountProfile(container, options = {}) {
       likedVideos: uidChanged ? [] : sessionState.likedVideos
     };
     setProfileSessionState(nextDetail);
-    if (mergedUser) {
-      writeStoredSession?.(mergedUser);
-    }
-    stopBackgroundMediaForProfile();
+    stopBackgroundMediaForProfile(container);
     mountProfile(container, { ...options, ...nextDetail, activeTab });
   };
 
@@ -1468,7 +1460,7 @@ export function mountProfile(container, options = {}) {
     cleanupProfileListeners();
     setProfileSessionState({ uid: "", user: null, profile: null, likedVideos: [] });
     if (!isProfileStillActive()) return;
-    stopBackgroundMediaForProfile();
+    stopBackgroundMediaForProfile(container);
     if (onNavigate) {
       onNavigate("home");
     } else {
@@ -1488,13 +1480,13 @@ export function mountProfile(container, options = {}) {
 
   container.querySelector("#profile-back-btn")?.addEventListener("click", () => {
     cleanupProfileListeners();
-    stopBackgroundMediaForProfile();
+    stopBackgroundMediaForProfile(container);
     if (onNavigate) onNavigate("home");
   });
 
   container.querySelector("#profile-search-btn")?.addEventListener("click", () => {
     cleanupProfileListeners();
-    stopBackgroundMediaForProfile();
+    stopBackgroundMediaForProfile(container);
     if (onNavigate) onNavigate("discover");
   });
 
@@ -1557,7 +1549,7 @@ export function mountProfile(container, options = {}) {
 
   container.querySelector("#open-settings-btn")?.addEventListener("click", () => {
     cleanupProfileListeners();
-    stopBackgroundMediaForProfile();
+    stopBackgroundMediaForProfile(container);
     mountSettings(container, {
       onBack: () => mountProfile(container, { ...options, activeTab }),
       onAuthChange: () => mountProfile(container, { ...options, activeTab })
@@ -1641,7 +1633,7 @@ export function mountProfile(container, options = {}) {
   function openStudioFromProfile() {
     if (!isProfileStillActive()) return;
     closeEditModal();
-    stopBackgroundMediaForProfile();
+    stopBackgroundMediaForProfile(container);
     openCreateModal({
       currentUser: user || savedProfile || { name: "Member", handle: rawHandle, avatar: "" },
       onCreated: (kind, createdItem) => {
