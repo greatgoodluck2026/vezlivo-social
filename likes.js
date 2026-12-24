@@ -90,6 +90,7 @@ export function renderPostLikeButton(item, user = sessionUser) {
 }
 
 function applyLikeUi(btn, kind, liked, count) {
+  if (!btn || !btn.isConnected) return;
   btn.classList.toggle("liked", liked);
   btn.setAttribute("aria-pressed", String(liked));
   const countEl = btn.querySelector(".reel-rail-count");
@@ -108,7 +109,9 @@ function buildActorPayload(user) {
     name: String(u?.name || u?.handle || stored?.name || "Member").trim(),
     handle: String(u?.handle || stored?.handle || "").trim(),
     email: String(u?.email || stored?.email || "").trim().toLowerCase(),
-    avatar: String(u?.avatarUrl || u?.avatar_url || u?.photoURL || u?.avatar || stored?.avatar || "").trim()
+    avatar: String(
+      u?.avatarUrl || u?.avatar_url || u?.photoURL || u?.avatar || stored?.avatar || ""
+    ).trim()
   };
 }
 
@@ -121,9 +124,13 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
     if (btn.dataset.likeBound === "1") return;
     btn.dataset.likeBound = "1";
 
-    btn.addEventListener("click", async (e) => {
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
       e.stopPropagation();
-      const currentSessionUser = readStoredSession?.() || activeUser || sessionUser || { name: "Member" };
+      if (btn.dataset.likeSyncing === "1") return;
+
+      const currentSessionUser =
+        readStoredSession?.() || activeUser || sessionUser || { name: "Member" };
       activeUser = currentSessionUser;
 
       const userKey = getUserLikeKey(activeUser) || "session:member";
@@ -141,9 +148,7 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
         prevItem = item;
         const currentList = normalizeLikedByList(item);
         const alreadyLiked =
-          typeof item?.liked === "boolean"
-            ? item.liked
-            : currentList.includes(userKey);
+          typeof item?.liked === "boolean" ? item.liked : currentList.includes(userKey);
 
         const nextLikedBy = alreadyLiked
           ? currentList.filter((entry) => entry !== userKey)
@@ -176,13 +181,21 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
       sessionUser = activeUser;
       applyLikeUi(btn, kind, nextLiked, updatedItem.likes);
 
-      if (apiBase) {
-        const token =
-          typeof options?.getToken === "function"
-            ? options.getToken()
-            : options?.token || getStoredAuthToken?.() || readStoredSession?.()?.token || "";
-        btn.disabled = true;
+      if (typeof onAfterLike === "function") {
+        onAfterLike(kind, id, updatedItem);
+      }
 
+      if (!apiBase) return;
+
+      const token =
+        typeof options?.getToken === "function"
+          ? options.getToken()
+          : options?.token || getStoredAuthToken?.() || readStoredSession?.()?.token || "";
+
+      btn.dataset.likeSyncing = "1";
+
+      const snapshotItem = updatedItem;
+      void (async () => {
         try {
           const res = await fetch(`${apiBase}/likes/toggle`, {
             method: "POST",
@@ -191,14 +204,14 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
               ...(token ? { Authorization: `Bearer ${token}` } : {})
             },
             body: JSON.stringify({
-              itemId: updatedItem.id,
+              itemId: snapshotItem.id,
               kind,
               userKey,
               platform: platformName,
               actor,
-              ownerUid: String(updatedItem.uid || updatedItem.ownerUid || "").trim(),
-              ownerHandle: String(updatedItem.handle || "").trim(),
-              thumbText: String(updatedItem.caption || updatedItem.text || "").slice(0, 80)
+              ownerUid: String(snapshotItem.uid || snapshotItem.ownerUid || "").trim(),
+              ownerHandle: String(snapshotItem.handle || "").trim(),
+              thumbText: String(snapshotItem.caption || snapshotItem.text || "").slice(0, 80)
             })
           });
           const data = await res.json().catch(() => ({}));
@@ -220,11 +233,11 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
           sessionUser = activeUser;
 
           const nextServerLikedBy = serverLiked
-            ? [...new Set([...normalizeLikedByList(updatedItem), userKey])]
-            : normalizeLikedByList(updatedItem).filter((entry) => entry !== userKey);
+            ? [...new Set([...normalizeLikedByList(snapshotItem), userKey])]
+            : normalizeLikedByList(snapshotItem).filter((entry) => entry !== userKey);
 
-          updatedItem = {
-            ...updatedItem,
+          const serverItem = {
+            ...snapshotItem,
             liked: serverLiked,
             likedBy: nextServerLikedBy,
             likes: serverCount
@@ -238,16 +251,20 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
           }));
           applyLikeUi(btn, kind, serverLiked, serverCount);
 
+          if (typeof onAfterLike === "function") {
+            onAfterLike(kind, id, serverItem);
+          }
+
           window.dispatchEvent(
             new CustomEvent("vezlivo:like-toggled", {
               detail: {
                 kind,
-                itemId: updatedItem.id,
+                itemId: snapshotItem.id,
                 liked: serverLiked,
                 count: serverCount,
                 actor,
-                ownerUid: String(updatedItem.uid || updatedItem.ownerUid || "").trim(),
-                ownerHandle: String(updatedItem.handle || "").trim()
+                ownerUid: String(snapshotItem.uid || snapshotItem.ownerUid || "").trim(),
+                ownerHandle: String(snapshotItem.handle || "").trim()
               }
             })
           );
@@ -255,24 +272,22 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
           console.error("Like sync failed:", err);
           if (prevItem) {
             mutateItem(kind, id, () => prevItem);
-            applyLikeUi(
-              btn,
-              kind,
-              isItemLikedByUser(prevItem, { ...activeUser, likedIds: prevLikedIds }),
-              computeItemLikesCount(prevItem)
-            );
+            const fallbackLiked = isItemLikedByUser(prevItem, {
+              ...activeUser,
+              likedIds: prevLikedIds
+            });
+            const fallbackCount = computeItemLikesCount(prevItem);
+            applyLikeUi(btn, kind, fallbackLiked, fallbackCount);
+            if (typeof onAfterLike === "function") {
+              onAfterLike(kind, id, prevItem);
+            }
           }
           activeUser = { ...activeUser, likedIds: prevLikedIds };
           sessionUser = activeUser;
         } finally {
-          btn.disabled = false;
+          delete btn.dataset.likeSyncing;
         }
-      }
-
-      if (typeof onAfterLike === "function") {
-        onAfterLike(kind, id, updatedItem);
-      }
+      })();
     });
   });
 }
-
