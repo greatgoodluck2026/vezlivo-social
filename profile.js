@@ -36,6 +36,61 @@ let sessionState = {
   likedVideos: []
 };
 
+function ensureProfileSpinnerStyles() {
+  if (typeof document === "undefined") return;
+  if (document.getElementById("vz-profile-spinner-style")) return;
+  const style = document.createElement("style");
+  style.id = "vz-profile-spinner-style";
+  style.textContent = `
+    @keyframes vzProfileSpin {
+      to { transform: rotate(360deg); }
+    }
+    .vz-profile-loading {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 36px 16px;
+      color: #a1a1aa;
+      font-size: 13px;
+    }
+    .vz-profile-spinner {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      border: 3px solid rgba(255, 255, 255, 0.16);
+      border-top-color: #ffffff;
+      animation: vzProfileSpin 0.75s linear infinite;
+    }
+    .vz-profile-tile-fallback {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: linear-gradient(160deg, #27272a 0%, #111113 100%);
+      color: #e4e4e7;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 8px;
+      text-align: center;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function renderLoadingState(label = "Loading liked videos...") {
+  return `
+    <div class="vz-profile-loading" role="status" aria-live="polite">
+      <div class="vz-profile-spinner" aria-hidden="true"></div>
+      <span>${escapeHtml(label)}</span>
+    </div>
+  `;
+}
+
 function isDefaultPresetKey(val) {
   const clean = String(val || "").trim().replace(/^\/+/, "");
   return (
@@ -442,20 +497,37 @@ function renderGridTile(item) {
   const isTextReel = item.mediaType === "text-reel";
   const label = item.body || item.title || "Clip";
   const mediaSrc = String(item.videoUrl || item.src || "").trim();
+  const posterSrc = String(
+    item.posterUrl || item.thumbnailUrl || item.thumbUrl || item.poster || ""
+  ).trim();
   const viewsOrLikes = isVideo
     ? Number(item.views ?? item.likes ?? 0)
     : Number(item.likes ?? 0);
 
-  if (mediaSrc && item.mediaType !== "image") {
+  if (posterSrc && item.mediaType !== "text-reel") {
     return `
       <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}">
+        <img class="vz-profile-tile-media" src="${escapeHtml(posterSrc)}" alt="${escapeHtml(label)}" loading="lazy" />
+        <span class="vz-profile-tile-badge">${renderIcon(isVideo ? "play" : "heart", 11)} ${formatFavoriteCount(viewsOrLikes)}</span>
+      </article>
+    `;
+  }
+
+  if (mediaSrc && item.mediaType !== "image") {
+    return `
+      <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}" style="position:relative;overflow:hidden;">
         <video
           class="vz-profile-tile-media"
-          src="${escapeHtml(mediaSrc)}#t=0.3"
+          src="${escapeHtml(mediaSrc)}"
           preload="metadata"
           muted
           playsinline
+          data-vz-thumb-video="1"
         ></video>
+        <div class="vz-profile-tile-fallback" data-vz-thumb-fallback="1">
+          ${renderIcon("play", 20)}
+          <span>${escapeHtml(item.author || "Reel")}</span>
+        </div>
         <span class="vz-profile-tile-badge">${renderIcon("play", 11)} ${formatFavoriteCount(viewsOrLikes)}</span>
       </article>
     `;
@@ -489,6 +561,32 @@ function renderGridTile(item) {
   `;
 }
 
+function wireVideoThumbnails(rootEl) {
+  if (!rootEl) return;
+  rootEl.querySelectorAll("video[data-vz-thumb-video='1']").forEach((vid) => {
+    const tile = vid.closest(".vz-profile-tile");
+    const fallback = tile?.querySelector("[data-vz-thumb-fallback='1']");
+    const revealFrame = () => {
+      if (fallback) fallback.style.display = "none";
+      vid.style.opacity = "1";
+    };
+    vid.style.opacity = "0";
+    vid.addEventListener("loadeddata", () => {
+      try {
+        if (vid.readyState >= 2 && vid.currentTime === 0) {
+          vid.currentTime = Math.min(0.25, (vid.duration || 1) * 0.1);
+        }
+      } catch (_) {}
+      revealFrame();
+    }, { once: true });
+    vid.addEventListener("seeked", revealFrame, { once: true });
+    vid.addEventListener("error", () => {
+      vid.remove();
+      if (fallback) fallback.style.display = "flex";
+    }, { once: true });
+  });
+}
+
 async function fetchLikedVideosFromBackend({ token }) {
   if (!token) return null;
   const base = getBackendUrl();
@@ -512,6 +610,7 @@ function normalizeLikedVideoEntries(videos = []) {
     body: v.caption || v.text || v.title || "Video Reel",
     src: v.videoUrl || v.src || "",
     videoUrl: v.videoUrl || v.src || "",
+    posterUrl: v.posterUrl || v.thumbnailUrl || v.thumbUrl || v.poster || "",
     mediaType: v.mediaType || "video",
     bgStyle: v.bgStyle || "",
     likes: Number(v.likes || 0),
@@ -522,6 +621,7 @@ function normalizeLikedVideoEntries(videos = []) {
 export function mountProfile(container, options = {}) {
   if (!container) return;
 
+  ensureProfileSpinnerStyles();
   stopBackgroundMediaForProfile();
 
   const mySeq = ++profileMountSeq;
@@ -632,6 +732,7 @@ export function mountProfile(container, options = {}) {
       body: c.caption || c.text || "Reel",
       src: c.videoUrl || c.src || "",
       videoUrl: c.videoUrl || c.src || "",
+      posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
       mediaType: c.mediaType || "video",
       bgStyle: c.bgStyle || "",
       soundTitle: c.soundTitle || "",
@@ -683,6 +784,7 @@ export function mountProfile(container, options = {}) {
       body: c.caption || c.text || "Video Reel",
       src: c.videoUrl || c.src || "",
       videoUrl: c.videoUrl || c.src || "",
+      posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
       mediaType: c.mediaType || "video",
       bgStyle: c.bgStyle || "",
       likes: Number(c.likes || 0),
@@ -702,6 +804,7 @@ export function mountProfile(container, options = {}) {
         body: c.caption || c.text || "Video Reel",
         src: c.videoUrl || c.src || "",
         videoUrl: c.videoUrl || c.src || "",
+        posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
         mediaType: c.mediaType || "video",
         bgStyle: c.bgStyle || "",
         likes: Number(c.likes || 0),
@@ -722,7 +825,8 @@ export function mountProfile(container, options = {}) {
       }))
   ];
 
-  const isGridItem = (item) => Boolean(item.videoUrl || item.src) || item.mediaType === "text-reel";
+  const isGridItem = (item) =>
+    Boolean(item.videoUrl || item.src || item.posterUrl) || item.mediaType === "text-reel";
 
   const renderLikedItemsHtml = (items) => {
     if (!items.length) {
@@ -828,6 +932,10 @@ export function mountProfile(container, options = {}) {
     }
 
     if (activeTab === "likes") {
+      const token = getUserToken(user, savedProfile);
+      if (!likedVideosCache.length && !fallbackLikedItems.length && token) {
+        return renderLoadingState("Loading liked videos...");
+      }
       const itemsToRender = likedVideosCache.length
         ? normalizeLikedVideoEntries(likedVideosCache)
         : fallbackLikedItems;
@@ -930,7 +1038,9 @@ export function mountProfile(container, options = {}) {
           </div>
           <div class="vz-profile-stat-divider"></div>
           <div class="stat-box">
-            <strong data-profile-likes-stat="1">${formatFavoriteCount(totalLikesCount)}</strong>
+            <strong data-profile-likes-stat="1">${formatFavoriteCount(
+              activeTab === "likes" && likedVideosCache.length ? likedVideosCache.length : totalLikesCount
+            )}</strong>
             <span>Likes</span>
           </div>
         </div>
@@ -1008,6 +1118,8 @@ export function mountProfile(container, options = {}) {
     </div>
   `;
 
+  wireVideoThumbnails(container.querySelector(".profile-tab-panel"));
+
   let cleanedUp = false;
   let hydrationInFlight = false;
   let likesHydrationInFlight = false;
@@ -1025,10 +1137,16 @@ export function mountProfile(container, options = {}) {
       sessionState.likedVideos = [...remoteLiked];
       sessionState.uid = activeUid || sessionState.uid;
 
+      const likesStatEl = container.querySelector("[data-profile-likes-stat='1']");
+      if (likesStatEl && activeTab === "likes" && remoteLiked.length) {
+        likesStatEl.textContent = formatFavoriteCount(remoteLiked.length);
+      }
+
       if (activeTab === "likes") {
         const panelEl = container.querySelector(".profile-tab-panel");
         if (panelEl) {
           panelEl.innerHTML = renderLikedItemsHtml(normalizeLikedVideoEntries(remoteLiked));
+          wireVideoThumbnails(panelEl);
           panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
             btn.addEventListener("click", openStudioFromProfile);
           });
@@ -1072,6 +1190,7 @@ export function mountProfile(container, options = {}) {
               body: c.caption || c.text || "Reel",
               src: c.videoUrl || c.src || "",
               videoUrl: c.videoUrl || c.src || "",
+              posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
               mediaType: c.mediaType || "video",
               bgStyle: c.bgStyle || "",
               soundTitle: c.soundTitle || "",
@@ -1119,6 +1238,7 @@ export function mountProfile(container, options = {}) {
                   : ""
               }
             `;
+            wireVideoThumbnails(panelEl);
             panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
               btn.addEventListener("click", openStudioFromProfile);
             });
