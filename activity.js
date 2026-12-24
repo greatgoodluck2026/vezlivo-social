@@ -1,12 +1,42 @@
 import { isItemLikedByUser } from "./likes.js";
+import { getBackendUrl, getStoredAuthToken, readStoredSession } from "./platform.js";
 
 const READ_NOTIFS_KEY = "vz_read_activity_ids_v1";
 const READ_CHATS_KEY = "vz_read_chat_ids_v1";
 
 let sessionInboxMessages = [];
+let sessionBackendNotifications = [];
+let activeNotificationOwnerKey = "";
 let activeFilter = "all";
 let inboxExpanded = false;
 let lastRenderArgs = null;
+
+function getOwnerScopeKey(user) {
+  const u = user || readStoredSession?.() || null;
+  if (!u) return "";
+  const uid = String(u.uid || "").trim().toLowerCase();
+  if (uid) return `uid:${uid}`;
+  const email = String(u.email || "").trim().toLowerCase();
+  if (email) return `email:${email}`;
+  const handle = normalizeHandle(u.handle);
+  return handle ? `handle:${handle}` : "";
+}
+
+export function setActivityNotifications(notifications = [], user = null) {
+  const scope = getOwnerScopeKey(user);
+  if (scope) activeNotificationOwnerKey = scope;
+  sessionBackendNotifications = Array.isArray(notifications) ? [...notifications] : [];
+}
+
+export function mergeActivityNotifications(existing = [], incoming = []) {
+  const map = new Map();
+  for (const item of [...(Array.isArray(incoming) ? incoming : []), ...(Array.isArray(existing) ? existing : [])]) {
+    if (!item || item.id == null) continue;
+    const key = String(item.id);
+    if (!map.has(key)) map.set(key, item);
+  }
+  return Array.from(map.values()).sort((a, b) => (parseTimestamp(b?.createdAt) ?? b?.timestamp ?? 0) - (parseTimestamp(a?.createdAt) ?? a?.timestamp ?? 0));
+}
 
 function safeParseIdSet(storageKey) {
   try {
@@ -305,15 +335,58 @@ export function markMessagesAsRead(messageIds = null) {
   saveIdSet(READ_CHATS_KEY, readChatIds);
 }
 
-function collectActivityNotifications(posts = [], clips = [], follows = [], mentions = [], currentUser = null) {
+function collectActivityNotifications(
+  posts = [],
+  clips = [],
+  follows = [],
+  mentions = [],
+  currentUser = null,
+  backendNotifications = sessionBackendNotifications
+) {
   const items = [];
+  const seenIds = new Set();
   const readNotifIds = getReadNotifIds();
 
   const attachReadState = (item) => {
     const idStr = String(item.id);
+    if (seenIds.has(idStr)) return null;
+    seenIds.add(idStr);
     const isRead = item.read === true || readNotifIds.has(idStr);
     return { ...item, read: isRead };
   };
+
+  const pushUnique = (item) => {
+    const entry = attachReadState(item);
+    if (entry) items.push(entry);
+  };
+
+  // Persisted owner notifications from backend (e.g., Account B liked Account A's video)
+  for (const [idx, n] of (Array.isArray(backendNotifications) ? backendNotifications : []).entries()) {
+    const kind = String(n?.type || n?.kind || "like").toLowerCase();
+    const actor = toCleanNickname(n?.actorName || n?.actor || n?.handle || "Member");
+    const rawTime = n?.createdAt || n?.time || n?.timestamp;
+    const isVideo = (n?.itemKind || n?.kind) === "video";
+    const defaultSummary =
+      kind === "like"
+        ? `${actor} liked your ${isVideo ? "video" : "post"}`
+        : kind === "follow"
+          ? `${actor} started following you`
+          : `${actor} interacted with your ${isVideo ? "video" : "post"}`;
+
+    pushUnique({
+      id: n?.id || `srv-${kind}-${n?.itemId || idx}-${actor}`,
+      kind,
+      badge: kind.charAt(0).toUpperCase() + kind.slice(1),
+      actor,
+      avatar: String(n?.actorAvatar || n?.avatar || "").trim(),
+      summary: n?.summary || defaultSummary,
+      detail: n?.thumbText || n?.detail || "",
+      timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 30_000,
+      timeLabel: formatTimeAgo(rawTime),
+      thumbText: n?.thumbText || "",
+      read: Boolean(n?.read)
+    });
+  }
 
   for (const clip of Array.isArray(clips) ? clips : []) {
     const label = clip.caption || clip.text || "Reel";
@@ -322,39 +395,35 @@ function collectActivityNotifications(posts = [], clips = [], follows = [], ment
       const commenterNickname = toCleanNickname(c.author || "Member");
       const commentUid = c.id ?? c.createdAt ?? c.time ?? idx;
       const rawTime = c.createdAt || c.time || clip.createdAt || clip.time;
-      items.push(
-        attachReadState({
-          id: `vc-${clip.id}-${commentUid}-${idx}`,
-          kind: "comment",
-          badge: "Comment",
-          actor: commenterNickname,
-          summary: `${commenterNickname} commented: "${c.text || label}"`,
-          detail: c.text ? `On "${label}"` : "",
-          timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 60_000,
-          timeLabel: formatTimeAgo(rawTime),
-          thumbText: label,
-          read: Boolean(c.read)
-        })
-      );
+      pushUnique({
+        id: `vc-${clip.id}-${commentUid}-${idx}`,
+        kind: "comment",
+        badge: "Comment",
+        actor: commenterNickname,
+        summary: `${commenterNickname} commented: "${c.text || label}"`,
+        detail: c.text ? `On "${label}"` : "",
+        timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 60_000,
+        timeLabel: formatTimeAgo(rawTime),
+        thumbText: label,
+        read: Boolean(c.read)
+      });
     });
 
     const likers = extractLikeActors(clip, currentUser);
     likers.forEach((liker, idx) => {
       const rawTime = liker.likedAt || clip.updatedAt || clip.createdAt || clip.time;
-      items.push(
-        attachReadState({
-          id: `vl-${clip.id}-${liker.name}-${idx}`,
-          kind: "like",
-          badge: "Like",
-          actor: liker.name,
-          summary: `${liker.name} liked your video`,
-          detail: label,
-          timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 90_000,
-          timeLabel: formatTimeAgo(rawTime),
-          thumbText: label,
-          read: false
-        })
-      );
+      pushUnique({
+        id: `vl-${clip.id}-${liker.name}-${idx}`,
+        kind: "like",
+        badge: "Like",
+        actor: liker.name,
+        summary: `${liker.name} liked your video`,
+        detail: label,
+        timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 90_000,
+        timeLabel: formatTimeAgo(rawTime),
+        thumbText: label,
+        read: false
+      });
     });
   }
 
@@ -365,79 +434,91 @@ function collectActivityNotifications(posts = [], clips = [], follows = [], ment
       const commenterNickname = toCleanNickname(c.author || "Member");
       const commentUid = c.id ?? c.createdAt ?? c.time ?? idx;
       const rawTime = c.createdAt || c.time || post.createdAt || post.time;
-      items.push(
-        attachReadState({
-          id: `pc-${post.id}-${commentUid}-${idx}`,
-          kind: "comment",
-          badge: "Comment",
-          actor: commenterNickname,
-          summary: `${commenterNickname} commented: "${c.text || label}"`,
-          detail: c.text ? `On "${label}"` : "",
-          timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 60_000,
-          timeLabel: formatTimeAgo(rawTime),
-          thumbText: label,
-          read: Boolean(c.read)
-        })
-      );
+      pushUnique({
+        id: `pc-${post.id}-${commentUid}-${idx}`,
+        kind: "comment",
+        badge: "Comment",
+        actor: commenterNickname,
+        summary: `${commenterNickname} commented: "${c.text || label}"`,
+        detail: c.text ? `On "${label}"` : "",
+        timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 60_000,
+        timeLabel: formatTimeAgo(rawTime),
+        thumbText: label,
+        read: Boolean(c.read)
+      });
     });
 
     const likers = extractLikeActors(post, currentUser);
     likers.forEach((liker, idx) => {
       const rawTime = liker.likedAt || post.updatedAt || post.createdAt || post.time;
-      items.push(
-        attachReadState({
-          id: `pl-${post.id}-${liker.name}-${idx}`,
-          kind: "like",
-          badge: "Like",
-          actor: liker.name,
-          summary: `${liker.name} liked your post`,
-          detail: label,
-          timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 90_000,
-          timeLabel: formatTimeAgo(rawTime),
-          thumbText: label,
-          read: false
-        })
-      );
+      pushUnique({
+        id: `pl-${post.id}-${liker.name}-${idx}`,
+        kind: "like",
+        badge: "Like",
+        actor: liker.name,
+        summary: `${liker.name} liked your post`,
+        detail: label,
+        timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 90_000,
+        timeLabel: formatTimeAgo(rawTime),
+        thumbText: label,
+        read: false
+      });
     });
   }
 
   for (const [idx, f] of (Array.isArray(follows) ? follows : []).entries()) {
     const actor = toCleanNickname(f?.actor || f?.name || f?.handle || "Member");
     const rawTime = f?.createdAt || f?.time;
-    items.push(
-      attachReadState({
-        id: f?.id || `follow-${actor}-${idx}`,
-        kind: "follow",
-        badge: "Follow",
-        actor,
-        summary: `${actor} started following you`,
-        detail: "",
-        timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 120_000,
-        timeLabel: formatTimeAgo(rawTime),
-        read: Boolean(f?.read)
-      })
-    );
+    pushUnique({
+      id: f?.id || `follow-${actor}-${idx}`,
+      kind: "follow",
+      badge: "Follow",
+      actor,
+      summary: `${actor} started following you`,
+      detail: "",
+      timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 120_000,
+      timeLabel: formatTimeAgo(rawTime),
+      read: Boolean(f?.read)
+    });
   }
 
   for (const [idx, m] of (Array.isArray(mentions) ? mentions : []).entries()) {
     const actor = toCleanNickname(m?.actor || m?.author || m?.handle || "Member");
     const rawTime = m?.createdAt || m?.time;
-    items.push(
-      attachReadState({
-        id: m?.id || `mention-${actor}-${idx}`,
-        kind: "mention",
-        badge: "Mention",
-        actor,
-        summary: `${actor} mentioned you in a comment`,
-        detail: m?.text || "",
-        timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 120_000,
-        timeLabel: formatTimeAgo(rawTime),
-        read: Boolean(m?.read)
-      })
-    );
+    pushUnique({
+      id: m?.id || `mention-${actor}-${idx}`,
+      kind: "mention",
+      badge: "Mention",
+      actor,
+      summary: `${actor} mentioned you in a comment`,
+      detail: m?.text || "",
+      timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 120_000,
+      timeLabel: formatTimeAgo(rawTime),
+      read: Boolean(m?.read)
+    });
   }
 
   return items.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+}
+
+async function fetchNotificationsFromBackend(user) {
+  const apiBase = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+  const token = String(getStoredAuthToken?.() || readStoredSession?.()?.token || "").trim();
+  if (!apiBase || !token) return null;
+
+  try {
+    const res = await fetch(`${apiBase}/notifications`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    const list = Array.isArray(data?.notifications) ? data.notifications : Array.isArray(data) ? data : null;
+    if (!list) return null;
+    setActivityNotifications(list, user);
+    return list;
+  } catch {
+    return null;
+  }
 }
 
 export function getUnreadActivityCount({ posts = [], clips = [], follows = [], mentions = [], currentUser = null } = {}) {
@@ -564,13 +645,16 @@ function renderGroupedNotificationsHtml(items) {
                     .slice(0, 2)
                     .toUpperCase() || "M"
                 );
+                const avatarHtml = item.avatar
+                  ? `<img src="${escapeHtml(item.avatar)}" alt="${escapeHtml(item.actor)}" style="width:100%;height:100%;object-fit:cover;border-radius:999px;display:block;" onerror="this.remove();this.parentElement.textContent='${initials}';" />`
+                  : initials;
                 return `
                   <article
                     data-notif-id="${escapeHtml(item.id)}"
                     style="display:flex;align-items:center;gap:12px;padding:12px;border-radius:16px;background:${item.read ? "rgba(14,14,18,0.72)" : "rgba(28,28,34,0.94)"};border:1px solid ${item.read ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.22)"};cursor:pointer;"
                   >
-                    <div style="position:relative;width:44px;height:44px;border-radius:999px;background:#27272a;color:#fff;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-                      ${initials}
+                    <div style="position:relative;width:44px;height:44px;border-radius:999px;background:#27272a;color:#fff;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:visible;">
+                      <div style="width:100%;height:100%;border-radius:999px;overflow:hidden;display:flex;align-items:center;justify-content:center;">${avatarHtml}</div>
                       ${!item.read ? `<span style="position:absolute;top:-1px;right:-1px;width:9px;height:9px;border-radius:999px;background:#ef4444;border:2px solid #09090b;"></span>` : ""}
                     </div>
                     <div style="min-width:0;flex:1;">
@@ -610,19 +694,20 @@ export function renderActivityList(
   { preserveDraft = false, posts = [], clips = [], follows = [], mentions = [], currentUser = null } = {}
 ) {
   if (!container) return;
-  lastRenderArgs = { posts, clips, follows, mentions, currentUser };
+  const activeUser = currentUser || readStoredSession?.() || null;
+  lastRenderArgs = { posts, clips, follows, mentions, currentUser: activeUser };
 
   const messages = getInboxMessages();
   const readChatIds = getReadChatIds();
-  const unreadMessages = getUnreadMessagesCount(messages, currentUser);
-  const notifications = collectActivityNotifications(posts, clips, follows, mentions, currentUser);
+  const unreadMessages = getUnreadMessagesCount(messages, activeUser);
+  const notifications = collectActivityNotifications(posts, clips, follows, mentions, activeUser);
   const unreadActivity = notifications.filter((n) => !n.read).length;
 
   emitBadgeCounts(unreadMessages, unreadActivity);
 
   if (preserveDraft && isUserTypingInContainer(container)) {
     const threadsEl = container.querySelector("#vz-inbox-threads");
-    if (threadsEl) threadsEl.innerHTML = renderInboxThreadsHtml(messages, readChatIds, currentUser);
+    if (threadsEl) threadsEl.innerHTML = renderInboxThreadsHtml(messages, readChatIds, activeUser);
     return;
   }
 
@@ -673,7 +758,7 @@ export function renderActivityList(
           </button>
         </div>
         <div id="vz-inbox-threads" style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;">
-          ${renderInboxThreadsHtml(messages, readChatIds, currentUser)}
+          ${renderInboxThreadsHtml(messages, readChatIds, activeUser)}
         </div>
       </div>
 
@@ -749,8 +834,8 @@ export function renderActivityList(
 
     const newMsg = {
       id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      sender: toCleanNickname(currentUser?.name || currentUser?.handle || "You"),
-      senderEmail: String(currentUser?.email || "").trim().toLowerCase(),
+      sender: toCleanNickname(activeUser?.name || activeUser?.handle || "You"),
+      senderEmail: String(activeUser?.email || "").trim().toLowerCase(),
       recipient: toCleanNickname(recipient),
       text,
       time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
@@ -761,7 +846,7 @@ export function renderActivityList(
     const nextList = [newMsg, ...getInboxMessages()];
     saveInboxMessages(nextList);
     if (textInput) textInput.value = "";
-    renderActivityList(container, { ...lastRenderArgs, posts, clips, follows, mentions, currentUser });
+    renderActivityList(container, { ...(lastRenderArgs || {}), currentUser: activeUser });
   };
 
   sendBtn?.addEventListener("click", handleSendMessage);
@@ -776,12 +861,19 @@ export function renderActivityList(
 export async function mountActivity(container, onSyncFeed, ctx = {}) {
   if (!container) return;
 
+  const initialUser = ctx.currentUser || readStoredSession?.() || null;
+  const nextScope = getOwnerScopeKey(initialUser);
+  if (nextScope && activeNotificationOwnerKey && nextScope !== activeNotificationOwnerKey) {
+    sessionBackendNotifications = [];
+  }
+  if (nextScope) activeNotificationOwnerKey = nextScope;
+
   const currentCtx = {
     posts: ctx.posts || [],
     clips: ctx.clips || [],
     follows: ctx.follows || [],
     mentions: ctx.mentions || [],
-    currentUser: ctx.currentUser || null
+    currentUser: initialUser
   };
 
   renderActivityList(container, currentCtx);
@@ -789,14 +881,25 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
   const onHydrated = (event) => {
     if (!container.isConnected) return;
     const detail = event?.detail || {};
+    const hydratedUser = detail.user || detail.session || currentCtx.currentUser;
+    const hydratedScope = getOwnerScopeKey(hydratedUser);
+    if (hydratedScope && activeNotificationOwnerKey && hydratedScope !== activeNotificationOwnerKey) {
+      sessionBackendNotifications = [];
+      sessionInboxMessages = [];
+    }
+    if (hydratedScope) activeNotificationOwnerKey = hydratedScope;
+
     if (Array.isArray(detail.messages) && detail.messages.length) {
       saveInboxMessages(mergeInboxMessages(getInboxMessages(), detail.messages));
+    }
+    if (Array.isArray(detail.notifications)) {
+      setActivityNotifications(detail.notifications, hydratedUser);
     }
     currentCtx.posts = detail.posts || currentCtx.posts;
     currentCtx.clips = detail.clips || currentCtx.clips;
     currentCtx.follows = detail.follows || currentCtx.follows;
     currentCtx.mentions = detail.mentions || currentCtx.mentions;
-    currentCtx.currentUser = detail.user || currentCtx.currentUser;
+    currentCtx.currentUser = hydratedUser;
 
     renderActivityList(container, {
       preserveDraft: true,
@@ -804,6 +907,41 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     });
   };
   window.addEventListener("vezlivo:account-hydrated", onHydrated);
+
+  const onLikeToggled = (event) => {
+    if (!container.isConnected) return;
+    const detail = event?.detail || {};
+    const activeUser = currentCtx.currentUser || readStoredSession?.() || null;
+    const myUid = String(activeUser?.uid || "").trim().toLowerCase();
+    const myHandle = normalizeHandle(activeUser?.handle);
+    const ownerUid = String(detail.ownerUid || "").trim().toLowerCase();
+    const ownerHandle = normalizeHandle(detail.ownerHandle);
+    const isOwner = Boolean((myUid && ownerUid && myUid === ownerUid) || (myHandle && ownerHandle && myHandle === ownerHandle));
+
+    if (detail.liked && isOwner) {
+      const actorName = toCleanNickname(detail.actor?.name || detail.actor?.handle || "Member");
+      const entry = {
+        id: `like:${detail.kind || "video"}:${detail.itemId}:${detail.actor?.uid || actorName}`,
+        type: "like",
+        itemKind: detail.kind || "video",
+        itemId: detail.itemId,
+        actorName,
+        actorAvatar: detail.actor?.avatar || "",
+        createdAt: new Date().toISOString()
+      };
+      sessionBackendNotifications = mergeActivityNotifications(sessionBackendNotifications, [entry]);
+      renderActivityList(container, { preserveDraft: true, ...currentCtx });
+    }
+  };
+  window.addEventListener("vezlivo:like-toggled", onLikeToggled);
+
+  const remoteNotifs = await fetchNotificationsFromBackend(initialUser);
+  if (remoteNotifs && container.isConnected) {
+    renderActivityList(container, {
+      preserveDraft: true,
+      ...currentCtx
+    });
+  }
 
   if (typeof onSyncFeed === "function") {
     const synced = await onSyncFeed();
