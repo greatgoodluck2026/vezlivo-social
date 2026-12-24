@@ -2,6 +2,7 @@ import { stopAllHomeVideos } from "./home.js";
 import { stopAllReelPlayback } from "./playback.js";
 import { mountSettings } from "./settings.js";
 import { openCreateModal } from "./create.js";
+import { openProfileItemViewer } from "./profile-viewer.js";
 import {
   bindFavoriteButtons,
   formatFavoriteCount,
@@ -10,10 +11,8 @@ import {
 } from "./favorites.js";
 import {
   formatLikeCount,
-  getUserLikeKey,
   isItemLikedByUser as isLikedByHelper
 } from "./likes.js";
-import { formatCommentCount } from "./comments.js";
 import { filterComments } from "./commentfilters.js";
 import {
   uploadAvatarFile,
@@ -52,9 +51,6 @@ function ensureProfileSpinnerStyles() {
   style.id = "vz-profile-spinner-style";
   style.textContent = `
     @keyframes vzProfileSpin {
-      to { transform: rotate(360deg); }
-    }
-    @keyframes vzViewerDiscSpin {
       to { transform: rotate(360deg); }
     }
     .vz-profile-loading {
@@ -112,36 +108,6 @@ function ensureProfileSpinnerStyles() {
       height: 100% !important;
       object-fit: cover !important;
       display: block !important;
-    }
-    .vz-viewer-rail-btn {
-      background: transparent;
-      border: none;
-      color: #fff;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 3px;
-      padding: 4px;
-      cursor: pointer;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
-    }
-    .vz-viewer-rail-count {
-      font-size: 12px;
-      font-weight: 700;
-      line-height: 1.1;
-    }
-    .vz-viewer-disc {
-      width: 42px;
-      height: 42px;
-      border-radius: 999px;
-      border: 2px solid rgba(255, 255, 255, 0.45);
-      background: radial-gradient(circle at center, #18181b 30%, #27272a 70%);
-      color: #fff;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-      animation: vzViewerDiscSpin 6s linear infinite;
     }
   `;
   document.head.appendChild(style);
@@ -649,298 +615,11 @@ function wireVideoThumbnails(rootEl) {
   });
 }
 
-function openProfileItemViewer(item, { currentUser, onItemMutated, onUnlikeRemoved } = {}) {
-  if (!item) return;
-  document.getElementById("vz-profile-viewer")?.remove();
-
-  const src = String(item.videoUrl || item.src || "").trim();
-  const kind = item.kind === "post" ? "post" : "video";
-  const author = item.author || item.title || "Creator";
-  const caption = item.body || item.caption || item.text || "";
-  const apiBase = String(getBackendUrl?.() || "").replace(/\/+$/, "");
-
-  let state = {
-    ...item,
-    liked: item.liked !== undefined ? Boolean(item.liked) : true,
-    likes: Number(item.likes ?? 0),
-    favorited: Boolean(item.favorited),
-    favorites: Number(item.favorites ?? 0),
-    shares: Number(item.shares ?? 0),
-    commentsList: filterComments(item.commentsList)
-  };
-
-  let commentsExpanded = false;
-
-  const modal = document.createElement("div");
-  modal.id = "vz-profile-viewer";
-  modal.style.cssText =
-    "position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;color:#fff;overflow:hidden;";
-
-  modal.innerHTML = `
-    <div style="position:relative;flex:1;min-height:0;width:100%;overflow:hidden;background:#000;">
-      ${
-        src && item.mediaType !== "image"
-          ? `<video src="${escapeHtml(src)}" autoplay loop playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;"></video>`
-          : src
-            ? `<img src="${escapeHtml(src)}" alt="${escapeHtml(caption)}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;" />`
-            : `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font-size:22px;font-weight:800;background:${escapeHtml(item.bgStyle || "linear-gradient(155deg,#2563eb,#0f172a)")};">${escapeHtml(caption || "Reel")}</div>`
-      }
-
-      <div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0.45) 0%,transparent 28%,transparent 55%,rgba(0,0,0,0.78) 100%);pointer-events:none;"></div>
-
-      <button
-        type="button"
-        data-viewer-close="1"
-        aria-label="Close viewer"
-        style="position:absolute;top:14px;right:14px;z-index:6;background:rgba(0,0,0,0.55);color:#fff;border:1px solid rgba(255,255,255,0.28);border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;cursor:pointer;"
-      >Close</button>
-
-      <div style="position:absolute;right:12px;bottom:140px;z-index:5;display:flex;flex-direction:column;align-items:center;gap:14px;">
-        <div style="width:46px;height:46px;border-radius:999px;border:2px solid #fff;background:#1f2937;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;position:relative;">
-          ${escapeHtml(getInitials(author))}
-          <span style="position:absolute;bottom:-6px;width:18px;height:18px;border-radius:999px;background:#ef4444;color:#fff;font-size:13px;font-weight:800;line-height:18px;text-align:center;">+</span>
-        </div>
-
-        <button
-          type="button"
-          class="vz-viewer-rail-btn like-btn ${state.liked ? "liked" : ""}"
-          data-id="${escapeHtml(state.id)}"
-          data-kind="${kind}"
-          aria-pressed="${state.liked}"
-          aria-label="Like"
-        >
-          <span style="color:${state.liked ? "#38bdf8" : "#fff"};display:flex;">${renderIcon("heart", 30)}</span>
-          <span class="vz-viewer-rail-count" data-viewer-like-count="1">${formatLikeCount(state.likes)}</span>
-        </button>
-
-        <button
-          type="button"
-          class="vz-viewer-rail-btn"
-          data-viewer-comment-toggle="1"
-          aria-label="Toggle comments"
-        >
-          <span style="display:flex;">${renderIcon("drafts", 28)}</span>
-          <span class="vz-viewer-rail-count" data-viewer-comment-count="1">${formatCommentCount(state.commentsList.length)}</span>
-        </button>
-
-        <button
-          type="button"
-          class="vz-viewer-rail-btn favorite-btn ${state.favorited ? "favorited" : ""}"
-          data-id="${escapeHtml(state.id)}"
-          data-kind="${kind}"
-          aria-pressed="${state.favorited}"
-          aria-label="Favorite"
-        >
-          <span style="display:flex;">${renderBookmarkSvg(state.favorited, 28)}</span>
-          <span class="vz-viewer-rail-count" data-viewer-fav-count="1">${formatFavoriteCount(state.favorites)}</span>
-        </button>
-
-        <button
-          type="button"
-          class="vz-viewer-rail-btn"
-          data-viewer-share="1"
-          aria-label="Share"
-        >
-          <span style="display:flex;">${renderIcon("share", 28)}</span>
-          <span class="vz-viewer-rail-count" data-viewer-share-count="1">${formatFavoriteCount(state.shares)}</span>
-        </button>
-
-        <div class="vz-viewer-disc" aria-hidden="true">◉</div>
-      </div>
-
-      <div style="position:absolute;left:14px;right:72px;bottom:14px;z-index:5;pointer-events:none;">
-        <div style="display:flex;align-items:center;gap:6px;font-weight:800;font-size:16px;text-shadow:0 2px 8px rgba(0,0,0,0.8);">
-          <span>${escapeHtml(author)}</span>
-          <span style="width:18px;height:18px;border-radius:999px;background:#38bdf8;color:#000;font-size:11px;font-weight:900;display:inline-flex;align-items:center;justify-content:center;">✓</span>
-        </div>
-        ${caption ? `<p style="margin:6px 0 0;font-size:15px;font-weight:600;line-height:1.3;text-shadow:0 2px 8px rgba(0,0,0,0.85);">${escapeHtml(caption)}</p>` : ""}
-      </div>
-    </div>
-
-    <div data-viewer-comments-dock="1" style="background:#0f1116;border-top:1px solid rgba(255,255,255,0.14);padding:10px 14px 14px;flex-shrink:0;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-        <div data-viewer-comments-title="1" style="font-size:13px;font-weight:700;">Comments ${formatCommentCount(state.commentsList.length)}</div>
-        <button
-          type="button"
-          data-viewer-comments-expand="1"
-          style="background:rgba(255,255,255,0.1);color:#e4e4e7;border:none;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;cursor:pointer;"
-        >Show list</button>
-      </div>
-
-      <div data-viewer-comments-list="1" style="display:none;flex-direction:column;gap:6px;max-height:150px;overflow-y:auto;margin-bottom:8px;"></div>
-
-      <form data-viewer-comment-form="1" style="display:flex;gap:8px;">
-        <input
-          type="text"
-          data-viewer-comment-input="1"
-          placeholder="Add a comment..."
-          style="flex:1;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.16);border-radius:10px;padding:9px 12px;color:#fff;font-size:13px;"
-        />
-        <button type="submit" style="background:#2563eb;color:#fff;border:none;border-radius:10px;padding:9px 16px;font-weight:700;font-size:13px;cursor:pointer;">Post</button>
-      </form>
-    </div>
-  `;
-
-  const renderCommentsList = () => {
-    const listEl = /** @type {HTMLElement | null} */ (modal.querySelector("[data-viewer-comments-list='1']"));
-    const titleEl = modal.querySelector("[data-viewer-comments-title='1']");
-    const countEl = modal.querySelector("[data-viewer-comment-count='1']");
-    const expandBtn = modal.querySelector("[data-viewer-comments-expand='1']");
-
-    if (titleEl) titleEl.textContent = `Comments ${formatCommentCount(state.commentsList.length)}`;
-    if (countEl) countEl.textContent = formatCommentCount(state.commentsList.length);
-    if (expandBtn) expandBtn.textContent = commentsExpanded ? "Hide list" : "Show list";
-    if (!listEl) return;
-
-    listEl.style.display = commentsExpanded ? "flex" : "none";
-    listEl.innerHTML = state.commentsList.length
-      ? state.commentsList
-          .map(
-            (c) => `
-          <div style="background:rgba(255,255,255,0.05);border-radius:10px;padding:7px 10px;">
-            <div style="font-size:12px;font-weight:700;color:#e4e4e7;">${escapeHtml(c.author || "Member")}</div>
-            <div style="font-size:13px;color:#d4d4d8;">${escapeHtml(c.text || "")}</div>
-          </div>
-        `
-          )
-          .join("")
-      : `<div style="font-size:12px;color:#a1a1aa;">No comments yet.</div>`;
-  };
-  renderCommentsList();
-
-  const toggleCommentsList = () => {
-    commentsExpanded = !commentsExpanded;
-    renderCommentsList();
-  };
-
-  modal.querySelector("[data-viewer-comment-toggle='1']")?.addEventListener("click", toggleCommentsList);
-  modal.querySelector("[data-viewer-comments-expand='1']")?.addEventListener("click", toggleCommentsList);
-
-  const close = () => {
-    const vid = modal.querySelector("video");
-    if (vid) {
-      vid.pause();
-      vid.removeAttribute("src");
-      vid.load();
-    }
-    modal.remove();
-  };
-
-  modal.querySelector("[data-viewer-close='1']")?.addEventListener("click", close);
-
-  const likeBtn = /** @type {HTMLButtonElement | null} */ (modal.querySelector(".like-btn"));
-  likeBtn?.addEventListener("click", async () => {
-    if (likeBtn.dataset.syncing === "1") return;
-    likeBtn.dataset.syncing = "1";
-
-    const prevLiked = state.liked;
-    const prevLikes = state.likes;
-    const nextLiked = !prevLiked;
-    const nextLikes = Math.max(0, prevLikes + (nextLiked ? 1 : -1));
-
-    state = { ...state, liked: nextLiked, likes: nextLikes };
-    likeBtn.classList.toggle("liked", nextLiked);
-    likeBtn.setAttribute("aria-pressed", String(nextLiked));
-    const iconSpan = /** @type {HTMLElement | null} */ (likeBtn.querySelector("span"));
-    if (iconSpan) iconSpan.style.color = nextLiked ? "#38bdf8" : "#fff";
-    const cnt = modal.querySelector("[data-viewer-like-count='1']");
-    if (cnt) cnt.textContent = formatLikeCount(nextLikes);
-    onItemMutated?.(state);
-
-    const token = getUserToken(currentUser, sessionState.profile);
-    const userKey = getUserLikeKey(currentUser) || "session:member";
-    if (apiBase) {
-      try {
-        const res = await fetch(`${apiBase}/likes/toggle`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {})
-          },
-          body: JSON.stringify({
-            itemId: state.id,
-            kind,
-            userKey,
-            platform: "web"
-          })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.ok !== false) {
-          const serverLiked = Boolean(data.liked);
-          const serverCount = Math.max(0, Number(data.count ?? nextLikes));
-          state = { ...state, liked: serverLiked, likes: serverCount };
-          if (iconSpan) iconSpan.style.color = serverLiked ? "#38bdf8" : "#fff";
-          if (cnt) cnt.textContent = formatLikeCount(serverCount);
-          onItemMutated?.(state);
-          window.dispatchEvent(
-            new CustomEvent("vezlivo:like-toggled", {
-              detail: { kind, itemId: state.id, liked: serverLiked, count: serverCount }
-            })
-          );
-          if (!serverLiked) {
-            onUnlikeRemoved?.(state.id);
-          }
-        }
-      } catch (_) {
-        state = { ...state, liked: prevLiked, likes: prevLikes };
-        if (iconSpan) iconSpan.style.color = prevLiked ? "#38bdf8" : "#fff";
-        if (cnt) cnt.textContent = formatLikeCount(prevLikes);
-      }
-    }
-    delete likeBtn.dataset.syncing;
-  });
-
-  bindFavoriteButtons(
-    modal,
-    (_k, _id, updater) => {
-      state = updater(state);
-      return state;
-    },
-    () => {
-      const favCnt = modal.querySelector("[data-viewer-fav-count='1']");
-      if (favCnt) favCnt.textContent = formatFavoriteCount(state.favorites);
-      onItemMutated?.(state);
-    },
-    { currentUser }
-  );
-
-  modal.querySelector("[data-viewer-share='1']")?.addEventListener("click", async () => {
-    state = { ...state, shares: state.shares + 1 };
-    const shareCnt = modal.querySelector("[data-viewer-share-count='1']");
-    if (shareCnt) shareCnt.textContent = formatFavoriteCount(state.shares);
-    onItemMutated?.(state);
-    const shareUrl = src || window.location.href;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: "Vezlivo", text: caption, url: shareUrl });
-      } else if (navigator.clipboard) {
-        await navigator.clipboard.writeText(shareUrl);
-      }
-    } catch (_) {}
-  });
-
-  const commentForm = /** @type {HTMLFormElement | null} */ (modal.querySelector("[data-viewer-comment-form='1']"));
-  const commentInput = /** @type {HTMLInputElement | null} */ (modal.querySelector("[data-viewer-comment-input='1']"));
-  commentForm?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const text = String(commentInput?.value || "").trim();
-    if (!text) return;
-    const authorName = String(currentUser?.name || currentUser?.handle || "Member").trim();
-    const nextComments = filterComments([
-      ...state.commentsList,
-      { id: `c_${Date.now()}`, author: authorName, text, createdAt: Date.now() }
-    ]);
-    state = { ...state, commentsList: nextComments };
-    commentsExpanded = true;
-    if (commentInput) commentInput.value = "";
-    renderCommentsList();
-    onItemMutated?.(state);
-  });
-
-  document.body.appendChild(modal);
-}
-
-function wireProfileTileClicks(rootEl, items = [], { currentUser = null, onItemMutated = null, onUnlikeRemoved = null } = {}) {
+function wireProfileTileClicks(
+  rootEl,
+  items = [],
+  { currentUser = null, profile = null, onItemMutated = null, onUnlikeRemoved = null } = {}
+) {
   if (!rootEl) return;
   const byId = new Map(items.map((it) => [String(it.id), it]));
 
@@ -951,7 +630,7 @@ function wireProfileTileClicks(rootEl, items = [], { currentUser = null, onItemM
       const id = String(tile.getAttribute("data-id") || "");
       const item = byId.get(id);
       if (!item) return;
-      openProfileItemViewer(item, { currentUser, onItemMutated, onUnlikeRemoved });
+      openProfileItemViewer(item, { currentUser, profile, onItemMutated, onUnlikeRemoved });
     });
   });
 }
@@ -982,6 +661,8 @@ function normalizeLikedVideoEntries(videos = []) {
     src: v.videoUrl || v.src || "",
     videoUrl: v.videoUrl || v.src || "",
     posterUrl: v.posterUrl || v.thumbnailUrl || v.thumbUrl || v.poster || "",
+    avatarUrl: v.avatarUrl || v.avatar || v.authorAvatar || "",
+    avatar: v.avatar || v.avatarUrl || v.authorAvatar || "",
     mediaType: v.mediaType || "video",
     bgStyle: v.bgStyle || "",
     liked: v.liked !== undefined ? Boolean(v.liked) : true,
@@ -1109,6 +790,8 @@ export function mountProfile(container, options = {}) {
       src: c.videoUrl || c.src || "",
       videoUrl: c.videoUrl || c.src || "",
       posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+      avatarUrl: c.avatarUrl || c.avatar || avatarSrc,
+      avatar: c.avatar || c.avatarUrl || avatarSrc,
       mediaType: c.mediaType || "video",
       bgStyle: c.bgStyle || "",
       soundTitle: c.soundTitle || "",
@@ -1128,6 +811,8 @@ export function mountProfile(container, options = {}) {
       meta: `${p.handle || rawHandle} • ${p.time || "Post"}`,
       body: p.text || "",
       src: p.src || "",
+      avatarUrl: p.avatarUrl || p.avatar || avatarSrc,
+      avatar: p.avatar || p.avatarUrl || avatarSrc,
       mediaType: p.mediaType || "text",
       bgStyle: p.bgStyle || "",
       soundTitle: p.soundTitle || "",
@@ -1153,6 +838,8 @@ export function mountProfile(container, options = {}) {
       meta: `${p.handle || "@member"} • Post`,
       body: p.text || "",
       src: p.src || "",
+      avatarUrl: p.avatarUrl || p.avatar || "",
+      avatar: p.avatar || p.avatarUrl || "",
       mediaType: p.mediaType || "text",
       bgStyle: p.bgStyle || "",
       likes: Number(p.likes || 0),
@@ -1173,6 +860,8 @@ export function mountProfile(container, options = {}) {
       src: c.videoUrl || c.src || "",
       videoUrl: c.videoUrl || c.src || "",
       posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+      avatarUrl: c.avatarUrl || c.avatar || "",
+      avatar: c.avatar || c.avatarUrl || "",
       mediaType: c.mediaType || "video",
       bgStyle: c.bgStyle || "",
       likes: Number(c.likes || 0),
@@ -1197,6 +886,8 @@ export function mountProfile(container, options = {}) {
         src: c.videoUrl || c.src || "",
         videoUrl: c.videoUrl || c.src || "",
         posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+        avatarUrl: c.avatarUrl || c.avatar || "",
+        avatar: c.avatar || c.avatarUrl || "",
         mediaType: c.mediaType || "video",
         bgStyle: c.bgStyle || "",
         liked: true,
@@ -1216,6 +907,8 @@ export function mountProfile(container, options = {}) {
         meta: `${p.handle || "@member"} • Post`,
         body: p.text || "",
         src: p.src || "",
+        avatarUrl: p.avatarUrl || p.avatar || "",
+        avatar: p.avatar || p.avatarUrl || "",
         mediaType: p.mediaType || "text",
         bgStyle: p.bgStyle || "",
         liked: true,
@@ -1522,6 +1215,7 @@ export function mountProfile(container, options = {}) {
   wireVideoThumbnails(initialPanelEl);
   const viewerHooks = {
     currentUser: user || savedProfile || { name: displayName, handle: rawHandle },
+    profile: savedProfile || user,
     onItemMutated: (updated) => {
       savedClips = savedClips.map((c) => (String(c.id) === String(updated.id) ? { ...c, ...updated } : c));
       sessionState.clips = [...savedClips];
@@ -1632,6 +1326,8 @@ export function mountProfile(container, options = {}) {
               src: c.videoUrl || c.src || "",
               videoUrl: c.videoUrl || c.src || "",
               posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+              avatarUrl: c.avatarUrl || c.avatar || avatarSrc,
+              avatar: c.avatar || c.avatarUrl || avatarSrc,
               mediaType: c.mediaType || "video",
               bgStyle: c.bgStyle || "",
               soundTitle: c.soundTitle || "",
@@ -1651,6 +1347,8 @@ export function mountProfile(container, options = {}) {
               meta: `${p.handle || rawHandle} • ${p.time || "Post"}`,
               body: p.text || "",
               src: p.src || "",
+              avatarUrl: p.avatarUrl || p.avatar || avatarSrc,
+              avatar: p.avatar || p.avatarUrl || avatarSrc,
               mediaType: p.mediaType || "text",
               bgStyle: p.bgStyle || "",
               soundTitle: p.soundTitle || "",
