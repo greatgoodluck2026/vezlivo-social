@@ -131,7 +131,11 @@ function stopActiveVideos(rootEl, { unload = true } = {}) {
 const PAGES = {
   home: mountHome,
   discover: mountDiscover,
-  activity: (container, ctx) => mountActivity(container, async () => false, ctx),
+  activity: (container, ctx) =>
+    mountActivity(container, async () => false, {
+      currentUser: readStoredSession(),
+      ...ctx
+    }),
   profile: mountProfile
 };
 
@@ -182,7 +186,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const navButtons = Array.from(document.querySelectorAll("#main-nav .nav-btn"));
     const createNavBtn = /** @type {HTMLElement | null} */ (document.getElementById("nav-create-btn"));
 
-    const renderPageNow = (pageName, seqAtStart) => {
+    const renderPageNow = (pageName, seqAtStart, extraCtx = {}) => {
       if (!viewContainer || !PAGES[pageName]) return;
       if (seqAtStart !== navigationSeq) return;
 
@@ -197,6 +201,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       PAGES[pageName](viewContainer, {
+        currentUser: readStoredSession(),
+        ...extraCtx,
         onNavigate: (targetPage) => navigateTo(targetPage)
       });
 
@@ -260,13 +266,22 @@ document.addEventListener("DOMContentLoaded", () => {
       syncActivityNavBadge(unreadActivity);
     });
 
-    window.addEventListener("vezlivo:account-hydrated", () => {
+    window.addEventListener("vezlivo:account-hydrated", (e) => {
       if (!viewContainer) return;
+      const detail = e?.detail || {};
       const seq = ++navigationSeq;
       if (activePage === "home") {
         viewContainer.innerHTML = "";
       }
-      renderPageNow(activePage, seq);
+      renderPageNow(activePage, seq, {
+        user: detail.user,
+        profile: detail.profile,
+        session: detail.session,
+        posts: detail.posts,
+        clips: detail.clips,
+        followed: detail.followed,
+        notifications: detail.notifications
+      });
     });
 
     window.addEventListener("vezlivo:account-logged-out", () => {
