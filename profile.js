@@ -2,7 +2,6 @@ import { stopAllHomeVideos } from "./home.js";
 import { stopAllReelPlayback } from "./playback.js";
 import { mountSettings } from "./settings.js";
 import { openCreateModal } from "./create.js";
-import { openProfileItemViewer } from "./profile-viewer.js";
 import {
   formatFavoriteCount,
   renderBookmarkSvg,
