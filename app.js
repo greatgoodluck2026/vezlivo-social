@@ -187,8 +187,14 @@ function escapeText(val) {
     .replace(/"/g, "&quot;");
 }
 
-function openVideoFallbackModal({ videoUrl, posterUrl = "", actor = "", title = "Video" }) {
-  if (!videoUrl) return;
+function openVideoFallbackModal({ videoUrl, posterUrl = "", actor = "", title = "Video", itemId = "" }) {
+  const backendOrigin = String(window.VEZLIVO_API_URL || "").replace(/\/+$/, "");
+  const fallbackSrc =
+    !videoUrl && itemId && backendOrigin
+      ? `${backendOrigin}/videos/${encodeURIComponent(itemId)}`
+      : videoUrl;
+  if (!fallbackSrc) return;
+
   document.getElementById("vz-notif-video-modal")?.remove();
 
   const modal = document.createElement("div");
@@ -205,21 +211,30 @@ function openVideoFallbackModal({ videoUrl, posterUrl = "", actor = "", title = 
     </div>
     <video
       id="vz-notif-video-el"
-      src="${escapeText(videoUrl)}"
+      src="${escapeText(fallbackSrc)}"
       ${posterUrl ? `poster="${escapeText(posterUrl)}"` : ""}
       controls
       autoplay
       playsinline
       style="width:100%;max-width:440px;max-height:78vh;border-radius:16px;background:#111;"
     ></video>
-    <div id="vz-notif-video-error" style="display:none;width:100%;max-width:440px;margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.35);color:#fecaca;font-size:12px;">
-      Could not play this video from the notification. Open Home or your Profile to find it.
+    <div id="vz-notif-video-error" style="display:none;width:100%;max-width:440px;margin-top:10px;padding:12px;border-radius:12px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.35);color:#fecaca;font-size:12px;">
+      <div id="vz-notif-video-error-text">Could not play this video from the notification. Open Home or your Profile to find it.</div>
+      <button id="vz-notif-go-home" type="button" style="margin-top:8px;padding:6px 12px;border-radius:999px;border:none;background:#fff;color:#09090b;font-weight:700;font-size:12px;cursor:pointer;">Go to Home</button>
     </div>
   `;
 
   const vid = /** @type {HTMLVideoElement | null} */ (modal.querySelector("#vz-notif-video-el"));
   const errBox = /** @type {HTMLElement | null} */ (modal.querySelector("#vz-notif-video-error"));
+  const errText = /** @type {HTMLElement | null} */ (modal.querySelector("#vz-notif-video-error-text"));
+
   vid?.addEventListener("error", () => {
+    const code = vid.error?.code;
+    if (errText) {
+      errText.textContent = code
+        ? `Could not play this video (media error ${code}). Open Home or your Profile to find it.`
+        : "Could not play this video from the notification. Open Home or your Profile to find it.";
+    }
     if (errBox) errBox.style.display = "block";
   });
 
@@ -236,6 +251,10 @@ function openVideoFallbackModal({ videoUrl, posterUrl = "", actor = "", title = 
     if (ev.target === modal) close();
   });
   modal.querySelector("#vz-notif-video-close")?.addEventListener("click", close);
+  modal.querySelector("#vz-notif-go-home")?.addEventListener("click", () => {
+    close();
+    window.dispatchEvent(new CustomEvent("vezlivo:navigate", { detail: { page: "home" } }));
+  });
   document.body.appendChild(modal);
 }
 
@@ -343,12 +362,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
       void navigateTo("home");
 
-      if (kind === "video" && videoUrl) {
+      if (kind === "video" && (videoUrl || itemId)) {
         openVideoFallbackModal({
           videoUrl,
           posterUrl,
           actor,
-          title: item.thumbText || item.summary || "Video"
+          title: item.thumbText || item.summary || "Video",
+          itemId
         });
       }
     });
