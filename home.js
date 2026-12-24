@@ -919,9 +919,14 @@ export function mountHome(container, ctx = {}) {
 
       if (!remoteVideos.length || !isHomeStillActive()) return;
 
-      const prevSig = clips.map(clipDedupeKey).join("|");
-      clips = mergeUniqueClips(clips, remoteVideos);
-      const nextSig = clips.map(clipDedupeKey).join("|");
+      const buildSig = (list) =>
+        list
+          .map((c) => `${clipDedupeKey(c)}:${Number(c.likes || 0)}:${Boolean(c.liked)}`)
+          .join("|");
+
+      const prevSig = buildSig(clips);
+      clips = mergeUniqueClips(remoteVideos, clips);
+      const nextSig = buildSig(clips);
 
       if (nextSig !== prevSig || Boolean(feedEl?.querySelector(".empty-state"))) {
         rebuildAvatarMap();
@@ -947,6 +952,14 @@ export function mountHome(container, ctx = {}) {
 
   const onAccountHydrated = (event) => {
     const detail = event?.detail || {};
+    const prevUid = normalizeUid(activeUser?.uid || savedProfile?.uid);
+    const nextUid = normalizeUid(detail.user?.uid || detail.session?.uid || detail.profile?.uid);
+
+    if (prevUid !== nextUid) {
+      clips = clips.map(({ liked, likedBy, ...rest }) => rest);
+      posts = posts.map(({ liked, likedBy, ...rest }) => rest);
+    }
+
     setHomeSessionState({
       posts: detail.posts,
       clips: detail.clips,
