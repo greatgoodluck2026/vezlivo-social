@@ -179,7 +179,15 @@ function hideSplashFallback() {
   splash.style.display = "none";
 }
 
-function openVideoFallbackModal(videoUrl, posterUrl = "", title = "Video") {
+function escapeText(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function openVideoFallbackModal({ videoUrl, posterUrl = "", actor = "", title = "Video" }) {
   if (!videoUrl) return;
   document.getElementById("vz-notif-video-modal")?.remove();
 
@@ -188,28 +196,34 @@ function openVideoFallbackModal(videoUrl, posterUrl = "", title = "Video") {
   modal.style.cssText =
     "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.95);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;";
 
-  const safeSrc = String(videoUrl).replace(/"/g, "&quot;");
-  const safePoster = String(posterUrl || "").replace(/"/g, "&quot;");
-  const safeTitle = String(title || "Video").replace(/</g, "&lt;");
+  const headerLabel = actor ? `${actor} · ${title}` : title;
 
   modal.innerHTML = `
     <div style="width:100%;max-width:440px;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;color:#fff;">
-      <span style="font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${safeTitle}</span>
+      <span style="font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeText(headerLabel)}</span>
       <button id="vz-notif-video-close" type="button" style="width:36px;height:36px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:rgba(24,24,28,0.9);color:#fff;font-size:18px;cursor:pointer;flex-shrink:0;">✕</button>
     </div>
     <video
       id="vz-notif-video-el"
-      src="${safeSrc}"
-      ${safePoster ? `poster="${safePoster}"` : ""}
+      src="${escapeText(videoUrl)}"
+      ${posterUrl ? `poster="${escapeText(posterUrl)}"` : ""}
       controls
       autoplay
       playsinline
       style="width:100%;max-width:440px;max-height:78vh;border-radius:16px;background:#111;"
     ></video>
+    <div id="vz-notif-video-error" style="display:none;width:100%;max-width:440px;margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.35);color:#fecaca;font-size:12px;">
+      Could not play this video from the notification. Open Home or your Profile to find it.
+    </div>
   `;
 
+  const vid = /** @type {HTMLVideoElement | null} */ (modal.querySelector("#vz-notif-video-el"));
+  const errBox = /** @type {HTMLElement | null} */ (modal.querySelector("#vz-notif-video-error"));
+  vid?.addEventListener("error", () => {
+    if (errBox) errBox.style.display = "block";
+  });
+
   const close = () => {
-    const vid = /** @type {HTMLVideoElement | null} */ (modal.querySelector("#vz-notif-video-el"));
     if (vid) {
       vid.pause();
       vid.removeAttribute("src");
@@ -306,17 +320,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
     window.addEventListener("vezlivo:open-item", (e) => {
       const detail = e?.detail || {};
-      const itemId = String(detail.id || "").trim();
-      const videoUrl = String(detail.videoUrl || detail.item?.videoUrl || "").trim();
-      const posterUrl = String(detail.item?.posterUrl || "").trim();
-      const kind = String(detail.kind || detail.item?.itemKind || "video").toLowerCase();
+      const item = detail.item || {};
+      const itemId = String(detail.id || item.itemId || "").trim();
+      const videoUrl = String(detail.videoUrl || item.videoUrl || "").trim();
+      const posterUrl = String(item.posterUrl || "").trim();
+      const actor = String(item.actor || "").trim();
+      const kind = String(detail.kind || item.itemKind || "video").toLowerCase();
 
       pendingOpenItem = {
         id: itemId,
         kind,
         videoUrl,
         posterUrl,
-        item: detail.item || null
+        actor,
+        item
       };
 
       if (typeof window.vezlivoOpenItem === "function") {
@@ -327,11 +344,12 @@ document.addEventListener("DOMContentLoaded", () => {
       void navigateTo("home");
 
       if (kind === "video" && videoUrl) {
-        openVideoFallbackModal(
+        openVideoFallbackModal({
           videoUrl,
           posterUrl,
-          detail.item?.thumbText || detail.item?.summary || "Video"
-        );
+          actor,
+          title: item.thumbText || item.summary || "Video"
+        });
       }
     });
 
@@ -465,4 +483,3 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 export { getInboxMessages, saveInboxMessages, mergeInboxMessages };
-
