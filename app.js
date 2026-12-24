@@ -20,6 +20,7 @@ let activePage = "home";
 let navigationSeq = 0;
 let homeSessionActive = true;
 let hydratingAccount = false;
+let pendingOpenItem = null;
 
 export function isHomePageActive() {
   return activePage === "home" && homeSessionActive && !document.hidden;
@@ -178,6 +179,52 @@ function hideSplashFallback() {
   splash.style.display = "none";
 }
 
+function openVideoFallbackModal(videoUrl, posterUrl = "", title = "Video") {
+  if (!videoUrl) return;
+  document.getElementById("vz-notif-video-modal")?.remove();
+
+  const modal = document.createElement("div");
+  modal.id = "vz-notif-video-modal";
+  modal.style.cssText =
+    "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.95);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;";
+
+  const safeSrc = String(videoUrl).replace(/"/g, "&quot;");
+  const safePoster = String(posterUrl || "").replace(/"/g, "&quot;");
+  const safeTitle = String(title || "Video").replace(/</g, "&lt;");
+
+  modal.innerHTML = `
+    <div style="width:100%;max-width:440px;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;color:#fff;">
+      <span style="font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${safeTitle}</span>
+      <button id="vz-notif-video-close" type="button" style="width:36px;height:36px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:rgba(24,24,28,0.9);color:#fff;font-size:18px;cursor:pointer;flex-shrink:0;">✕</button>
+    </div>
+    <video
+      id="vz-notif-video-el"
+      src="${safeSrc}"
+      ${safePoster ? `poster="${safePoster}"` : ""}
+      controls
+      autoplay
+      playsinline
+      style="width:100%;max-width:440px;max-height:78vh;border-radius:16px;background:#111;"
+    ></video>
+  `;
+
+  const close = () => {
+    const vid = /** @type {HTMLVideoElement | null} */ (modal.querySelector("#vz-notif-video-el"));
+    if (vid) {
+      vid.pause();
+      vid.removeAttribute("src");
+      vid.load();
+    }
+    modal.remove();
+  };
+
+  modal.addEventListener("click", (ev) => {
+    if (ev.target === modal) close();
+  });
+  modal.querySelector("#vz-notif-video-close")?.addEventListener("click", close);
+  document.body.appendChild(modal);
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   try {
     document.body.classList.toggle("vezlivo-native", isNativeApp());
@@ -215,8 +262,14 @@ document.addEventListener("DOMContentLoaded", () => {
         stopActiveVideos(viewContainer, { unload: true });
       }
 
+      const openItem = pageName === "home" ? pendingOpenItem : null;
+      if (openItem) {
+        pendingOpenItem = null;
+      }
+
       PAGES[pageName](viewContainer, {
         currentUser: readStoredSession() || window.vezlivoSession,
+        openItem,
         ...extraCtx,
         onNavigate: (targetPage) => navigateTo(targetPage)
       });
@@ -248,6 +301,37 @@ document.addEventListener("DOMContentLoaded", () => {
       const targetPage = e?.detail?.page;
       if (targetPage) {
         void navigateTo(targetPage);
+      }
+    });
+
+    window.addEventListener("vezlivo:open-item", (e) => {
+      const detail = e?.detail || {};
+      const itemId = String(detail.id || "").trim();
+      const videoUrl = String(detail.videoUrl || detail.item?.videoUrl || "").trim();
+      const posterUrl = String(detail.item?.posterUrl || "").trim();
+      const kind = String(detail.kind || detail.item?.itemKind || "video").toLowerCase();
+
+      pendingOpenItem = {
+        id: itemId,
+        kind,
+        videoUrl,
+        posterUrl,
+        item: detail.item || null
+      };
+
+      if (typeof window.vezlivoOpenItem === "function") {
+        window.vezlivoOpenItem(pendingOpenItem);
+        return;
+      }
+
+      void navigateTo("home");
+
+      if (kind === "video" && videoUrl) {
+        openVideoFallbackModal(
+          videoUrl,
+          posterUrl,
+          detail.item?.thumbText || detail.item?.summary || "Video"
+        );
       }
     });
 
@@ -381,3 +465,4 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 export { getInboxMessages, saveInboxMessages, mergeInboxMessages };
+
