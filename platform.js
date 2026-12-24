@@ -579,6 +579,19 @@ export async function fetchMeBackend({ uid, token, timeoutMs = 25000 } = {}) {
   });
 }
 
+export async function fetchNotificationsBackend({ uid, token, timeoutMs = 25000 } = {}) {
+  const stored = readStoredSession();
+  const effectiveUid = String(uid || stored?.uid || "").trim();
+  const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
+  const query = effectiveUid ? `?uid=${encodeURIComponent(effectiveUid)}` : "";
+  return backendRequest(`/notifications${query}`, {
+    method: "GET",
+    uid: effectiveUid,
+    token: effectiveToken,
+    timeoutMs
+  });
+}
+
 export async function uploadAvatarFile(file, { uid, token, timeoutMs = 60000 } = {}) {
   if (!file) throw new Error("No image file selected");
 
