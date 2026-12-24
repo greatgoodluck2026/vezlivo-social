@@ -78,6 +78,29 @@ function ensureProfileSpinnerStyles() {
       padding: 8px;
       text-align: center;
     }
+    .vz-profile-panel {
+      padding: 0 !important;
+    }
+    .vz-profile-grid {
+      display: grid !important;
+      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+      gap: 2px !important;
+      padding: 0 !important;
+      width: 100% !important;
+    }
+    .vz-profile-tile {
+      border-radius: 0 !important;
+      aspect-ratio: 3 / 4 !important;
+      margin: 0 !important;
+      overflow: hidden !important;
+      cursor: pointer;
+    }
+    .vz-profile-tile-media {
+      width: 100% !important;
+      height: 100% !important;
+      object-fit: cover !important;
+      display: block !important;
+    }
   `;
   document.head.appendChild(style);
 }
@@ -584,6 +607,46 @@ function wireVideoThumbnails(rootEl) {
       vid.remove();
       if (fallback) fallback.style.display = "flex";
     }, { once: true });
+  });
+}
+
+function wireProfileTileClicks(rootEl, items = []) {
+  if (!rootEl) return;
+  const byId = new Map(items.map((it) => [String(it.id), it]));
+
+  rootEl.querySelectorAll(".vz-profile-tile").forEach((tile) => {
+    tile.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const id = String(tile.getAttribute("data-id") || "");
+      const item = byId.get(id);
+      const src = item?.videoUrl || item?.src || "";
+      if (!src) return;
+
+      document.getElementById("vz-profile-viewer")?.remove();
+      const modal = document.createElement("div");
+      modal.id = "vz-profile-viewer";
+      modal.style.cssText =
+        "position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;";
+      modal.innerHTML = `
+        <button type="button" aria-label="Close video" style="position:absolute;top:14px;right:14px;z-index:2;background:rgba(0,0,0,0.65);color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:999px;padding:8px 14px;font-size:14px;font-weight:700;">Close</button>
+        <video src="${escapeHtml(src)}" controls autoplay playsinline style="width:100%;max-height:100%;object-fit:contain;"></video>
+      `;
+      const close = () => {
+        const vid = modal.querySelector("video");
+        if (vid) {
+          vid.pause();
+          vid.removeAttribute("src");
+          vid.load();
+        }
+        modal.remove();
+      };
+      modal.querySelector("button")?.addEventListener("click", close);
+      modal.addEventListener("click", (ev) => {
+        if (ev.target === modal) close();
+      });
+      document.body.appendChild(modal);
+    });
   });
 }
 
@@ -1118,7 +1181,17 @@ export function mountProfile(container, options = {}) {
     </div>
   `;
 
-  wireVideoThumbnails(container.querySelector(".profile-tab-panel"));
+  const initialPanelEl = container.querySelector(".profile-tab-panel");
+  wireVideoThumbnails(initialPanelEl);
+  const initialClickableItems =
+    activeTab === "likes"
+      ? likedVideosCache.length
+        ? normalizeLikedVideoEntries(likedVideosCache)
+        : fallbackLikedItems
+      : activeTab === "favorites"
+        ? favoriteItems
+        : allMyItems;
+  wireProfileTileClicks(initialPanelEl, initialClickableItems);
 
   let cleanedUp = false;
   let hydrationInFlight = false;
@@ -1145,8 +1218,10 @@ export function mountProfile(container, options = {}) {
       if (activeTab === "likes") {
         const panelEl = container.querySelector(".profile-tab-panel");
         if (panelEl) {
-          panelEl.innerHTML = renderLikedItemsHtml(normalizeLikedVideoEntries(remoteLiked));
+          const normalized = normalizeLikedVideoEntries(remoteLiked);
+          panelEl.innerHTML = renderLikedItemsHtml(normalized);
           wireVideoThumbnails(panelEl);
+          wireProfileTileClicks(panelEl, normalized);
           panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
             btn.addEventListener("click", openStudioFromProfile);
           });
@@ -1239,6 +1314,7 @@ export function mountProfile(container, options = {}) {
               }
             `;
             wireVideoThumbnails(panelEl);
+            wireProfileTileClicks(panelEl, updatedItems);
             panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
               btn.addEventListener("click", openStudioFromProfile);
             });
