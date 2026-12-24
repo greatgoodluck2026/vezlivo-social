@@ -19,13 +19,14 @@ const GATED_PAGES = new Set(["activity", "profile"]);
 let activePage = "home";
 let navigationSeq = 0;
 let homeSessionActive = true;
+let hydratingAccount = false;
 
 export function isHomePageActive() {
   return activePage === "home" && homeSessionActive && !document.hidden;
 }
 
 export function isSignedIn() {
-  const session = readStoredSession();
+  const session = readStoredSession() || window.vezlivoSession;
   if (!session || typeof session !== "object") return false;
   const token = String(session.token || "").trim();
   const uid = String(session.uid || "").trim();
@@ -37,7 +38,7 @@ export function isSignedIn() {
 export function requireAuth(mode = "login", onAuthed = null) {
   if (isSignedIn()) {
     if (typeof onAuthed === "function") {
-      onAuthed(readStoredSession());
+      onAuthed(readStoredSession() || window.vezlivoSession);
     }
     return true;
   }
@@ -58,10 +59,16 @@ async function initAuthLayer() {
       window.vezlivoAuth = mounted;
     }
     if (typeof authMod.hydrateSessionOnBoot === "function") {
-      await authMod.hydrateSessionOnBoot();
+      hydratingAccount = true;
+      try {
+        await authMod.hydrateSessionOnBoot();
+      } finally {
+        hydratingAccount = false;
+      }
     }
     window.__vzBootReport?.("AUTH_OK", "login.js ready");
   } catch (err) {
+    hydratingAccount = false;
     window.__vzBootReport?.("AUTH_FAIL", err?.message || String(err));
   }
 }
@@ -133,7 +140,7 @@ const PAGES = {
   discover: mountDiscover,
   activity: (container, ctx) =>
     mountActivity(container, async () => false, {
-      currentUser: readStoredSession(),
+      currentUser: readStoredSession() || window.vezlivoSession,
       ...ctx
     }),
   profile: mountProfile
@@ -176,6 +183,7 @@ document.addEventListener("DOMContentLoaded", () => {
     window.vezlivoRequireAuth = requireAuth;
     window.vezlivoForceLogout = () => {
       clearStoredSession();
+      window.vezlivoSession = null;
       window.dispatchEvent(new CustomEvent("vezlivo:account-logged-out", {}));
     };
 
@@ -190,32 +198,29 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!viewContainer || !PAGES[pageName]) return;
       if (seqAtStart !== navigationSeq) return;
 
-      stopActiveVideos(viewContainer, { unload: pageName !== "home" });
+      const unloadingHome = activePage === "home" && pageName !== "home";
+      if (unloadingHome) {
+        stopActiveVideos(viewContainer, { unload: true });
+      }
 
       activePage = pageName;
-      homeSessionActive = pageName === "home";
+      homeSessionActive = pageName === "home" && !document.hidden;
       setActiveNav(pageName, navButtons);
 
       if (pageName !== "home") {
         viewContainer.innerHTML = "";
+        stopActiveVideos(viewContainer, { unload: true });
       }
 
       PAGES[pageName](viewContainer, {
-        currentUser: readStoredSession(),
+        currentUser: readStoredSession() || window.vezlivoSession,
         ...extraCtx,
         onNavigate: (targetPage) => navigateTo(targetPage)
       });
-
-      if (pageName !== "home") {
-        stopActiveVideos(viewContainer, { unload: true });
-      }
     };
 
     const remountNonHomeOrInitialPage = () => {
-      if (!viewContainer) return;
-      if (activePage === "home") {
-        return;
-      }
+      if (!viewContainer || activePage === "home") return;
       const seq = ++navigationSeq;
       renderPageNow(activePage, seq);
     };
@@ -229,20 +234,6 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       const seq = ++navigationSeq;
-
-      if (page !== "home") {
-        activePage = page;
-        homeSessionActive = false;
-        setActiveNav(page, navButtons);
-        stopActiveVideos(viewContainer, { unload: true });
-      } else {
-        stopActiveVideos(viewContainer, { unload: false });
-      }
-
-      if (seq !== navigationSeq) {
-        renderPageNow(activePage, navigationSeq);
-        return;
-      }
       renderPageNow(page, seq);
     };
 
@@ -269,8 +260,17 @@ document.addEventListener("DOMContentLoaded", () => {
     window.addEventListener("vezlivo:account-hydrated", (e) => {
       if (!viewContainer) return;
       const detail = e?.detail || {};
+      if (detail.session) {
+        window.vezlivoSession = detail.session;
+      }
+      // Avoid double-remounting Home on initial boot while mountHome is already loading;
+      // only remount if we're on a non-home page or explicitly after sign-in/onboarding.
+      if (activePage === "home" && hydratingAccount) {
+        return;
+      }
       const seq = ++navigationSeq;
       if (activePage === "home") {
+        stopActiveVideos(viewContainer, { unload: false });
         viewContainer.innerHTML = "";
       }
       renderPageNow(activePage, seq, {
@@ -288,13 +288,9 @@ document.addEventListener("DOMContentLoaded", () => {
       window.vezlivoAuth?.close?.();
       if (!viewContainer) return;
       const seq = ++navigationSeq;
+      stopActiveVideos(viewContainer, { unload: true });
       viewContainer.innerHTML = "";
       renderPageNow("home", seq);
-    });
-
-    window.addEventListener("vezlivo:google-auth-requested", () => {
-      // Trigger Google Identity Services (OAuth 2.0 Web Client ID) once configured
-      // and dispatch "vezlivo:account-hydrated" with the verified session.
     });
 
     window.addEventListener("vezlivo:create-closed", () => {
@@ -307,11 +303,17 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
 
+    // Only intercept reactions when the user is genuinely signed out AND not inside a page's own handler
+    // that already calls requireAuth.
     document.addEventListener(
       "click",
       (e) => {
         const target = e.target instanceof Element ? e.target : null;
         if (!target) return;
+        // Ignore clicks inside modals/overlays (onboarding, login, sheets)
+        if (target.closest("#vz-profile-onboarding, #vz-login-screen, [role='dialog']")) {
+          return;
+        }
         const reactionEl = target.closest(
           "[data-action='like'], [data-action='favorite'], [data-action='comment'], [data-action='react'], .like-btn, .favorite-btn, .comment-btn, .react-btn"
         );
@@ -335,20 +337,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     navButtons.forEach((btn) => {
       btn.addEventListener("click", (e) => {
+        e.preventDefault();
         const page = btn.getAttribute("data-page");
         if (!page) return;
-        if (GATED_PAGES.has(page) && !requireAuth("login")) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          setActiveNav(activePage, navButtons);
-          return;
-        }
-        if (page !== "home") {
-          activePage = page;
-          homeSessionActive = false;
-          stopActiveVideos(viewContainer, { unload: true });
-        }
-        navigateTo(page);
+        void navigateTo(page);
       });
     });
 
