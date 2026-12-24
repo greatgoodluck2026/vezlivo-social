@@ -1,4 +1,4 @@
-import { isNativeApp } from "./platform.js";
+import { isNativeApp, getBackendUrl, getStoredAuthToken, readStoredSession } from "./platform.js";
 
 let sessionUser = null;
 
@@ -100,10 +100,22 @@ function applyLikeUi(btn, kind, liked, count) {
   }
 }
 
+function buildActorPayload(user) {
+  const stored = readStoredSession?.() || {};
+  const u = user && typeof user === "object" ? user : stored;
+  return {
+    uid: String(u?.uid || stored?.uid || "").trim(),
+    name: String(u?.name || u?.handle || stored?.name || "Member").trim(),
+    handle: String(u?.handle || stored?.handle || "").trim(),
+    email: String(u?.email || stored?.email || "").trim().toLowerCase(),
+    avatar: String(u?.avatarUrl || u?.avatar_url || u?.photoURL || u?.avatar || stored?.avatar || "").trim()
+  };
+}
+
 export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
   if (!rootEl) return;
   let activeUser = options?.currentUser || sessionUser || { name: "Member" };
-  const apiBase = String(options?.apiBase || "").replace(/\/+$/, "");
+  const apiBase = String(options?.apiBase || getBackendUrl?.() || "").replace(/\/+$/, "");
 
   rootEl.querySelectorAll(".like-btn").forEach((btn) => {
     if (btn.dataset.likeBound === "1") return;
@@ -111,11 +123,15 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
 
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
+      const currentSessionUser = readStoredSession?.() || activeUser || sessionUser || { name: "Member" };
+      activeUser = currentSessionUser;
+
       const userKey = getUserLikeKey(activeUser) || "session:member";
       const rawId = btn.getAttribute("data-id");
       const id = Number.isNaN(Number(rawId)) ? rawId : Number(rawId);
       const kind = btn.getAttribute("data-kind") || "video";
       const platformName = isNativeApp() ? "native" : "web";
+      const actor = buildActorPayload(activeUser);
 
       let prevItem = null;
       let updatedItem = null;
@@ -164,7 +180,7 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
         const token =
           typeof options?.getToken === "function"
             ? options.getToken()
-            : options?.token || "";
+            : options?.token || getStoredAuthToken?.() || readStoredSession?.()?.token || "";
         btn.disabled = true;
 
         try {
@@ -178,7 +194,11 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
               itemId: updatedItem.id,
               kind,
               userKey,
-              platform: platformName
+              platform: platformName,
+              actor,
+              ownerUid: String(updatedItem.uid || updatedItem.ownerUid || "").trim(),
+              ownerHandle: String(updatedItem.handle || "").trim(),
+              thumbText: String(updatedItem.caption || updatedItem.text || "").slice(0, 80)
             })
           });
           const data = await res.json().catch(() => ({}));
@@ -217,6 +237,20 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
             likes: serverCount
           }));
           applyLikeUi(btn, kind, serverLiked, serverCount);
+
+          window.dispatchEvent(
+            new CustomEvent("vezlivo:like-toggled", {
+              detail: {
+                kind,
+                itemId: updatedItem.id,
+                liked: serverLiked,
+                count: serverCount,
+                actor,
+                ownerUid: String(updatedItem.uid || updatedItem.ownerUid || "").trim(),
+                ownerHandle: String(updatedItem.handle || "").trim()
+              }
+            })
+          );
         } catch (err) {
           console.error("Like sync failed:", err);
           if (prevItem) {
@@ -241,3 +275,4 @@ export function bindLikeButtons(rootEl, mutateItem, onAfterLike, options = {}) {
     });
   });
 }
+
