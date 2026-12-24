@@ -9,6 +9,14 @@
   <!-- Paste verification meta or script tags (e.g., from Bitdefender) below -->
 
   <link rel="stylesheet" href="./styles.css?v=11" />
+  <script>
+    window.addEventListener("error", (e) => {
+      alert("ERROR: " + (e.message || e) + " (" + (e.filename || "") + ":" + (e.lineno || "") + ")");
+    });
+    window.addEventListener("unhandledrejection", (e) => {
+      alert("PROMISE ERROR: " + (e.reason?.message || e.reason || "Unhandled rejection"));
+    });
+  </script>
 </head>
 <body class="vz-purple-theme">
   <!-- 2-Second Fullscreen Logo Splash -->
@@ -62,6 +70,6 @@
     </nav>
   </div>
 
-  <script type="module" src="./app.js?v=13"></script>
+  <script type="module" src="./app.js?v=14"></script>
 </body>
 </html>
