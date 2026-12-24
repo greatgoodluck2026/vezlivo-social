@@ -355,7 +355,7 @@ function buildMediaLookup(posts = [], clips = []) {
       itemKind: "post",
       itemId: String(post.id),
       videoUrl: String(post.videoUrl || "").trim(),
-      posterUrl: String(post.imageUrl || post.posterUrl || clip?.thumbUrl || "").trim(),
+      posterUrl: String(post.imageUrl || post.posterUrl || post.thumbUrl || "").trim(),
       thumbText: String(post.text || post.caption || "Post").trim()
     });
   }
@@ -388,7 +388,6 @@ function collectActivityNotifications(
     if (entry) items.push(entry);
   };
 
-  // Persisted owner notifications from backend (e.g., Account B liked Account A's video)
   for (const [idx, n] of (Array.isArray(backendNotifications) ? backendNotifications : []).entries()) {
     const kind = String(n?.type || n?.kind || "like").toLowerCase();
     const actor = toCleanNickname(n?.actorName || n?.actor || n?.handle || "Member");
@@ -672,43 +671,48 @@ function renderFilterPillsHtml() {
 }
 
 function renderNotificationMediaTileHtml(item) {
+  const isMediaNotif = item.kind === "like" || item.kind === "comment";
   const hasTarget = Boolean(item.itemId || item.videoUrl || item.posterUrl);
-  if (!hasTarget && !item.thumbText) return "";
+  if (!hasTarget && !item.thumbText && !isMediaNotif) return "";
 
-  const btnAttrs = `type="button" data-open-notif-media="${escapeHtml(item.id)}" aria-label="Open ${escapeHtml(item.itemKind || "item")}" style="width:48px;height:64px;border-radius:10px;background:#18181b;border:1px solid rgba(255,255,255,0.16);padding:0;overflow:hidden;position:relative;flex-shrink:0;cursor:${hasTarget ? "pointer" : "default"};display:flex;align-items:center;justify-content:center;color:#fff;"`;
-
-  if (item.videoUrl) {
-    return `
-      <button ${btnAttrs}>
-        <video
-          src="${escapeHtml(item.videoUrl)}"
-          ${item.posterUrl ? `poster="${escapeHtml(item.posterUrl)}"` : ""}
-          preload="metadata"
-          muted
-          playsinline
-          style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;"
-        ></video>
-        <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 45%,rgba(0,0,0,0.55));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
-      </button>
-    `;
-  }
+  const label = escapeHtml(
+    String(item.thumbText || (item.itemKind === "post" ? "Post" : "Video")).slice(0, 20)
+  );
+  const btnAttrs = `type="button" data-open-notif-media="${escapeHtml(item.id)}" aria-label="Open ${escapeHtml(item.itemKind || "video")}" style="width:48px;height:64px;border-radius:10px;background:#18181b;border:1px solid rgba(255,255,255,0.18);padding:0;overflow:hidden;position:relative;flex-shrink:0;cursor:${hasTarget ? "pointer" : "default"};display:flex;align-items:center;justify-content:center;color:#fff;"`;
 
   if (item.posterUrl) {
     return `
       <button ${btnAttrs}>
         <img
           src="${escapeHtml(item.posterUrl)}"
-          alt="${escapeHtml(item.thumbText || "Media preview")}"
+          alt="${label}"
           style="width:100%;height:100%;object-fit:cover;display:block;"
           onerror="this.remove();"
         />
+        <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,rgba(0,0,0,0.6));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
+      </button>
+    `;
+  }
+
+  if (item.videoUrl) {
+    const srcWithFrame = item.videoUrl.includes("#") ? item.videoUrl : `${item.videoUrl}#t=0.1`;
+    return `
+      <button ${btnAttrs}>
+        <video
+          src="${escapeHtml(srcWithFrame)}"
+          preload="metadata"
+          muted
+          playsinline
+          style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;"
+        ></video>
+        <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 40%,rgba(0,0,0,0.65));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
       </button>
     `;
   }
 
   return `
     <button ${btnAttrs}>
-      <span style="padding:4px;font-size:10px;color:#e4e4e7;text-align:center;line-height:1.15;overflow:hidden;">${escapeHtml(String(item.thumbText).slice(0, 24))}</span>
+      <span style="padding:4px;font-size:10px;color:#e4e4e7;text-align:center;line-height:1.15;overflow:hidden;">▶ ${label}</span>
     </button>
   `;
 }
