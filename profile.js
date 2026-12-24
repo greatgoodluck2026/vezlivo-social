@@ -3,10 +3,18 @@ import { stopAllReelPlayback } from "./playback.js";
 import { mountSettings } from "./settings.js";
 import { openCreateModal } from "./create.js";
 import {
+  bindFavoriteButtons,
   formatFavoriteCount,
   renderBookmarkSvg,
   triggerFavoriteCycle
 } from "./favorites.js";
+import {
+  formatLikeCount,
+  getUserLikeKey,
+  isItemLikedByUser as isLikedByHelper
+} from "./likes.js";
+import { formatCommentCount } from "./comments.js";
+import { filterComments } from "./commentfilters.js";
 import {
   uploadAvatarFile,
   updateProfileBackend,
@@ -14,6 +22,7 @@ import {
   extractAvatarUrl,
   appendCacheBuster,
   getBackendUrl,
+  getStoredAuthToken,
   readStoredSession,
   writeStoredSession
 } from "./platform.js";
@@ -325,6 +334,9 @@ function getUserToken(user, savedProfile) {
   const fromPlatform = readStoredSession?.();
   if (fromPlatform?.token) return String(fromPlatform.token).trim();
 
+  const storedToken = getStoredAuthToken?.();
+  if (storedToken) return String(storedToken).trim();
+
   const direct =
     user?.token ||
     user?.idToken ||
@@ -411,14 +423,8 @@ function isOwnedByUser(item, user, savedProfile) {
 }
 
 function isItemLikedByUser(item, user) {
-  if (Boolean(item?.liked)) return true;
-  const likedIds = Array.isArray(user?.likedIds) ? user.likedIds.map(String) : [];
-  if (item?.id != null && likedIds.includes(String(item.id))) return true;
-  const userKey = String(user?.email || user?.handle || user?.uid || "").trim().toLowerCase();
-  if (userKey && Array.isArray(item?.likedBy)) {
-    return item.likedBy.some((entry) => String(entry || "").trim().toLowerCase() === userKey);
-  }
-  return false;
+  if (typeof item?.liked === "boolean") return item.liked;
+  return isLikedByHelper(item, user);
 }
 
 function isItemFavoritedByUser(item, user) {
@@ -610,7 +616,223 @@ function wireVideoThumbnails(rootEl) {
   });
 }
 
-function wireProfileTileClicks(rootEl, items = []) {
+function openProfileItemViewer(item, { currentUser, onItemMutated, onUnlikeRemoved } = {}) {
+  if (!item) return;
+  document.getElementById("vz-profile-viewer")?.remove();
+
+  const src = String(item.videoUrl || item.src || "").trim();
+  const kind = item.kind === "post" ? "post" : "video";
+  const author = item.author || item.title || "Creator";
+  const handle = item.handle || "@member";
+  const caption = item.body || item.caption || item.text || "";
+  const apiBase = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+
+  let state = {
+    ...item,
+    liked: item.liked !== undefined ? Boolean(item.liked) : true,
+    likes: Number(item.likes ?? 0),
+    favorited: Boolean(item.favorited),
+    favorites: Number(item.favorites ?? 0),
+    shares: Number(item.shares ?? 0),
+    commentsList: filterComments(item.commentsList)
+  };
+
+  const modal = document.createElement("div");
+  modal.id = "vz-profile-viewer";
+  modal.style.cssText =
+    "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.92);display:flex;flex-direction:column;justify-content:space-between;color:#fff;";
+
+  modal.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,0.12);background:#09090b;">
+      <div>
+        <div style="font-weight:700;font-size:14px;">${escapeHtml(author)}</div>
+        <div style="font-size:12px;color:#a1a1aa;">${escapeHtml(handle)}</div>
+      </div>
+      <button type="button" data-viewer-close="1" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.2);border-radius:999px;padding:6px 14px;font-size:13px;font-weight:700;cursor:pointer;">Close</button>
+    </div>
+
+    <div style="position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000;overflow:hidden;">
+      ${
+        src && item.mediaType !== "image"
+          ? `<video src="${escapeHtml(src)}" controls autoplay playsinline style="width:100%;height:100%;max-height:55vh;object-fit:contain;"></video>`
+          : src
+            ? `<img src="${escapeHtml(src)}" alt="${escapeHtml(caption)}" style="width:100%;height:100%;max-height:55vh;object-fit:contain;" />`
+            : `<div style="padding:24px;text-align:center;font-size:18px;font-weight:700;">${escapeHtml(caption || "Reel")}</div>`
+      }
+    </div>
+
+    <div style="background:#111318;border-top:1px solid rgba(255,255,255,0.12);padding:12px 14px;max-height:42vh;display:flex;flex-direction:column;gap:10px;overflow-y:auto;">
+      ${caption ? `<div style="font-size:13px;color:#e4e4e7;">${escapeHtml(caption)}</div>` : ""}
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="action-btn like-btn ${state.liked ? "liked" : ""}" data-id="${escapeHtml(state.id)}" data-kind="${kind}" aria-pressed="${state.liked}" style="padding:7px 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:${state.liked ? "rgba(239,68,68,0.2)" : "rgba(255,255,255,0.08)"};color:#fff;font-weight:700;font-size:13px;cursor:pointer;">
+          ♥ <span data-viewer-like-label="1">${state.liked ? "Liked" : "Like"}</span> (<span data-viewer-like-count="1">${formatLikeCount(state.likes)}</span>)
+        </button>
+
+        <button type="button" class="action-btn favorite-btn ${state.favorited ? "favorited" : ""}" data-id="${escapeHtml(state.id)}" data-kind="${kind}" aria-pressed="${state.favorited}" style="padding:7px 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fff;font-weight:700;font-size:13px;cursor:pointer;">
+          ${renderBookmarkSvg(state.favorited, 14)} <span data-viewer-fav-label="1">${state.favorited ? "Favorited" : "Favorite"}</span>
+        </button>
+
+        <button type="button" data-viewer-share="1" style="padding:7px 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fff;font-weight:700;font-size:13px;cursor:pointer;">
+          Share (<span data-viewer-share-count="1">${formatFavoriteCount(state.shares)}</span>)
+        </button>
+      </div>
+
+      <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:8px;">
+        <div data-viewer-comments-title="1" style="font-size:13px;font-weight:700;margin-bottom:8px;">Comments ${formatCommentCount(state.commentsList.length)}</div>
+        <div data-viewer-comments-list="1" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;"></div>
+        <form data-viewer-comment-form="1" style="display:flex;gap:8px;">
+          <input type="text" data-viewer-comment-input="1" placeholder="Add a comment..." style="flex:1;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.16);border-radius:10px;padding:8px 10px;color:#fff;font-size:13px;" />
+          <button type="submit" style="background:#2563eb;color:#fff;border:none;border-radius:10px;padding:8px 14px;font-weight:700;font-size:13px;cursor:pointer;">Post</button>
+        </form>
+      </div>
+    </div>
+  `;
+
+  const renderCommentsList = () => {
+    const listEl = modal.querySelector("[data-viewer-comments-list='1']");
+    const titleEl = modal.querySelector("[data-viewer-comments-title='1']");
+    if (titleEl) titleEl.textContent = `Comments ${formatCommentCount(state.commentsList.length)}`;
+    if (!listEl) return;
+    listEl.innerHTML = state.commentsList.length
+      ? state.commentsList
+          .map(
+            (c) => `
+          <div style="background:rgba(255,255,255,0.05);border-radius:10px;padding:7px 10px;">
+            <div style="font-size:12px;font-weight:700;color:#e4e4e7;">${escapeHtml(c.author || "Member")}</div>
+            <div style="font-size:13px;color:#d4d4d8;">${escapeHtml(c.text || "")}</div>
+          </div>
+        `
+          )
+          .join("")
+      : `<div style="font-size:12px;color:#a1a1aa;">No comments yet.</div>`;
+  };
+  renderCommentsList();
+
+  const close = () => {
+    const vid = modal.querySelector("video");
+    if (vid) {
+      vid.pause();
+      vid.removeAttribute("src");
+      vid.load();
+    }
+    modal.remove();
+  };
+
+  modal.querySelector("[data-viewer-close='1']")?.addEventListener("click", close);
+
+  const likeBtn = /** @type {HTMLButtonElement | null} */ (modal.querySelector(".like-btn"));
+  likeBtn?.addEventListener("click", async () => {
+    if (likeBtn.dataset.syncing === "1") return;
+    likeBtn.dataset.syncing = "1";
+
+    const prevLiked = state.liked;
+    const prevLikes = state.likes;
+    const nextLiked = !prevLiked;
+    const nextLikes = Math.max(0, prevLikes + (nextLiked ? 1 : -1));
+
+    state = { ...state, liked: nextLiked, likes: nextLikes };
+    likeBtn.classList.toggle("liked", nextLiked);
+    likeBtn.setAttribute("aria-pressed", String(nextLiked));
+    const lbl = modal.querySelector("[data-viewer-like-label='1']");
+    const cnt = modal.querySelector("[data-viewer-like-count='1']");
+    if (lbl) lbl.textContent = nextLiked ? "Liked" : "Like";
+    if (cnt) cnt.textContent = formatLikeCount(nextLikes);
+    onItemMutated?.(state);
+
+    const token = getUserToken(currentUser, sessionState.profile);
+    const userKey = getUserLikeKey(currentUser) || "session:member";
+    if (apiBase) {
+      try {
+        const res = await fetch(`${apiBase}/likes/toggle`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
+          },
+          body: JSON.stringify({
+            itemId: state.id,
+            kind,
+            userKey,
+            platform: "web"
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok !== false) {
+          const serverLiked = Boolean(data.liked);
+          const serverCount = Math.max(0, Number(data.count ?? nextLikes));
+          state = { ...state, liked: serverLiked, likes: serverCount };
+          if (lbl) lbl.textContent = serverLiked ? "Liked" : "Like";
+          if (cnt) cnt.textContent = formatLikeCount(serverCount);
+          onItemMutated?.(state);
+          window.dispatchEvent(
+            new CustomEvent("vezlivo:like-toggled", {
+              detail: { kind, itemId: state.id, liked: serverLiked, count: serverCount }
+            })
+          );
+          if (!serverLiked) {
+            onUnlikeRemoved?.(state.id);
+          }
+        }
+      } catch (_) {
+        state = { ...state, liked: prevLiked, likes: prevLikes };
+        if (lbl) lbl.textContent = prevLiked ? "Liked" : "Like";
+        if (cnt) cnt.textContent = formatLikeCount(prevLikes);
+      }
+    }
+    delete likeBtn.dataset.syncing;
+  });
+
+  bindFavoriteButtons(
+    modal,
+    (_k, _id, updater) => {
+      state = updater(state);
+      return state;
+    },
+    () => {
+      const lbl = modal.querySelector("[data-viewer-fav-label='1']");
+      if (lbl) lbl.textContent = state.favorited ? "Favorited" : "Favorite";
+      onItemMutated?.(state);
+    },
+    { currentUser }
+  );
+
+  modal.querySelector("[data-viewer-share='1']")?.addEventListener("click", async () => {
+    state = { ...state, shares: state.shares + 1 };
+    const shareCnt = modal.querySelector("[data-viewer-share-count='1']");
+    if (shareCnt) shareCnt.textContent = formatFavoriteCount(state.shares);
+    onItemMutated?.(state);
+    const shareUrl = src || window.location.href;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "Vezlivo", text: caption, url: shareUrl });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(shareUrl);
+      }
+    } catch (_) {}
+  });
+
+  const commentForm = /** @type {HTMLFormElement | null} */ (modal.querySelector("[data-viewer-comment-form='1']"));
+  const commentInput = /** @type {HTMLInputElement | null} */ (modal.querySelector("[data-viewer-comment-input='1']"));
+  commentForm?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = String(commentInput?.value || "").trim();
+    if (!text) return;
+    const authorName = String(currentUser?.name || currentUser?.handle || "Member").trim();
+    const nextComments = filterComments([
+      ...state.commentsList,
+      { id: `c_${Date.now()}`, author: authorName, text, createdAt: Date.now() }
+    ]);
+    state = { ...state, commentsList: nextComments };
+    if (commentInput) commentInput.value = "";
+    renderCommentsList();
+    onItemMutated?.(state);
+  });
+
+  document.body.appendChild(modal);
+}
+
+function wireProfileTileClicks(rootEl, items = [], { currentUser = null, onItemMutated = null, onUnlikeRemoved = null } = {}) {
   if (!rootEl) return;
   const byId = new Map(items.map((it) => [String(it.id), it]));
 
@@ -620,32 +842,8 @@ function wireProfileTileClicks(rootEl, items = []) {
       e.stopPropagation();
       const id = String(tile.getAttribute("data-id") || "");
       const item = byId.get(id);
-      const src = item?.videoUrl || item?.src || "";
-      if (!src) return;
-
-      document.getElementById("vz-profile-viewer")?.remove();
-      const modal = document.createElement("div");
-      modal.id = "vz-profile-viewer";
-      modal.style.cssText =
-        "position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;";
-      modal.innerHTML = `
-        <button type="button" aria-label="Close video" style="position:absolute;top:14px;right:14px;z-index:2;background:rgba(0,0,0,0.65);color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:999px;padding:8px 14px;font-size:14px;font-weight:700;">Close</button>
-        <video src="${escapeHtml(src)}" controls autoplay playsinline style="width:100%;max-height:100%;object-fit:contain;"></video>
-      `;
-      const close = () => {
-        const vid = modal.querySelector("video");
-        if (vid) {
-          vid.pause();
-          vid.removeAttribute("src");
-          vid.load();
-        }
-        modal.remove();
-      };
-      modal.querySelector("button")?.addEventListener("click", close);
-      modal.addEventListener("click", (ev) => {
-        if (ev.target === modal) close();
-      });
-      document.body.appendChild(modal);
+      if (!item) return;
+      openProfileItemViewer(item, { currentUser, onItemMutated, onUnlikeRemoved });
     });
   });
 }
@@ -668,6 +866,8 @@ function normalizeLikedVideoEntries(videos = []) {
   return videos.map((v) => ({
     kind: "video",
     id: v.id,
+    author: v.author || "Creator",
+    handle: v.handle || "@member",
     title: v.author || "Creator",
     meta: `${v.handle || "@member"} • Reel`,
     body: v.caption || v.text || v.title || "Video Reel",
@@ -676,8 +876,11 @@ function normalizeLikedVideoEntries(videos = []) {
     posterUrl: v.posterUrl || v.thumbnailUrl || v.thumbUrl || v.poster || "",
     mediaType: v.mediaType || "video",
     bgStyle: v.bgStyle || "",
+    liked: v.liked !== undefined ? Boolean(v.liked) : true,
     likes: Number(v.likes || 0),
-    views: Number(v.views ?? v.likes ?? 0)
+    views: Number(v.views ?? v.likes ?? 0),
+    shares: Number(v.shares || 0),
+    commentsList: filterComments(v.commentsList || v.comments)
   }));
 }
 
@@ -790,6 +993,8 @@ export function mountProfile(container, options = {}) {
     ...myClips.map((c) => ({
       kind: "video",
       id: c.id,
+      author: c.author || displayName,
+      handle: c.handle || rawHandle,
       title: c.author || displayName,
       meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
       body: c.caption || c.text || "Reel",
@@ -801,12 +1006,16 @@ export function mountProfile(container, options = {}) {
       soundTitle: c.soundTitle || "",
       likes: Number(c.likes || 0),
       views: Number(c.views || c.likes || 0),
+      shares: Number(c.shares || 0),
+      commentsList: filterComments(c.commentsList),
       time: c.time || "",
       createdAt: c.createdAt || c.id || 0
     })),
     ...myPosts.map((p) => ({
       kind: "post",
       id: p.id,
+      author: p.author || displayName,
+      handle: p.handle || rawHandle,
       title: p.author || displayName,
       meta: `${p.handle || rawHandle} • ${p.time || "Post"}`,
       body: p.text || "",
@@ -815,6 +1024,8 @@ export function mountProfile(container, options = {}) {
       bgStyle: p.bgStyle || "",
       soundTitle: p.soundTitle || "",
       likes: Number(p.likes || 0),
+      shares: Number(p.shares || 0),
+      commentsList: filterComments(p.commentsList),
       time: p.time || "",
       createdAt: p.createdAt || p.id || 0
     }))
@@ -828,13 +1039,17 @@ export function mountProfile(container, options = {}) {
     .map((p) => ({
       kind: "post",
       id: p.id,
+      author: p.author || "Member",
+      handle: p.handle || "@member",
       title: p.author || "Member",
       meta: `${p.handle || "@member"} • Post`,
       body: p.text || "",
       src: p.src || "",
       mediaType: p.mediaType || "text",
       bgStyle: p.bgStyle || "",
-      likes: Number(p.likes || 0)
+      likes: Number(p.likes || 0),
+      shares: Number(p.shares || 0),
+      commentsList: filterComments(p.commentsList)
     }));
 
   const favClips = savedClips
@@ -842,6 +1057,8 @@ export function mountProfile(container, options = {}) {
     .map((c) => ({
       kind: "video",
       id: c.id,
+      author: c.author || "Creator",
+      handle: c.handle || "@member",
       title: c.author || "Creator",
       meta: `${c.handle || "@member"} • Reel`,
       body: c.caption || c.text || "Video Reel",
@@ -851,7 +1068,9 @@ export function mountProfile(container, options = {}) {
       mediaType: c.mediaType || "video",
       bgStyle: c.bgStyle || "",
       likes: Number(c.likes || 0),
-      views: Number(c.views || c.likes || 0)
+      views: Number(c.views ?? c.likes ?? 0),
+      shares: Number(c.shares || 0),
+      commentsList: filterComments(c.commentsList)
     }));
 
   const favoriteItems = [...favClips, ...favPosts];
@@ -862,6 +1081,8 @@ export function mountProfile(container, options = {}) {
       .map((c) => ({
         kind: "video",
         id: c.id,
+        author: c.author || "Creator",
+        handle: c.handle || "@member",
         title: c.author || "Creator",
         meta: `${c.handle || "@member"} • Reel`,
         body: c.caption || c.text || "Video Reel",
@@ -870,21 +1091,29 @@ export function mountProfile(container, options = {}) {
         posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
         mediaType: c.mediaType || "video",
         bgStyle: c.bgStyle || "",
+        liked: true,
         likes: Number(c.likes || 0),
-        views: Number(c.views ?? c.likes ?? 0)
+        views: Number(c.views ?? c.likes ?? 0),
+        shares: Number(c.shares || 0),
+        commentsList: filterComments(c.commentsList)
       })),
     ...savedPosts
       .filter((p) => isItemLikedByUser(p, user))
       .map((p) => ({
         kind: "post",
         id: p.id,
+        author: p.author || "Member",
+        handle: p.handle || "@member",
         title: p.author || "Member",
         meta: `${p.handle || "@member"} • Post`,
         body: p.text || "",
         src: p.src || "",
         mediaType: p.mediaType || "text",
         bgStyle: p.bgStyle || "",
-        likes: Number(p.likes || 0)
+        liked: true,
+        likes: Number(p.likes || 0),
+        shares: Number(p.shares || 0),
+        commentsList: filterComments(p.commentsList)
       }))
   ];
 
@@ -1183,6 +1412,33 @@ export function mountProfile(container, options = {}) {
 
   const initialPanelEl = container.querySelector(".profile-tab-panel");
   wireVideoThumbnails(initialPanelEl);
+  const viewerHooks = {
+    currentUser: user || savedProfile || { name: displayName, handle: rawHandle },
+    onItemMutated: (updated) => {
+      savedClips = savedClips.map((c) => (String(c.id) === String(updated.id) ? { ...c, ...updated } : c));
+      sessionState.clips = [...savedClips];
+      likedVideosCache = likedVideosCache.map((v) =>
+        String(v.id) === String(updated.id) ? { ...v, ...updated } : v
+      );
+      sessionState.likedVideos = [...likedVideosCache];
+    },
+    onUnlikeRemoved: (removedId) => {
+      likedVideosCache = likedVideosCache.filter((v) => String(v.id) !== String(removedId));
+      sessionState.likedVideos = [...likedVideosCache];
+      if (activeTab === "likes" && isProfileStillActive()) {
+        const panelEl = container.querySelector(".profile-tab-panel");
+        if (panelEl) {
+          const normalized = normalizeLikedVideoEntries(likedVideosCache);
+          panelEl.innerHTML = renderLikedItemsHtml(normalized);
+          wireVideoThumbnails(panelEl);
+          wireProfileTileClicks(panelEl, normalized, viewerHooks);
+          panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
+            btn.addEventListener("click", openStudioFromProfile);
+          });
+        }
+      }
+    }
+  };
   const initialClickableItems =
     activeTab === "likes"
       ? likedVideosCache.length
@@ -1191,7 +1447,7 @@ export function mountProfile(container, options = {}) {
       : activeTab === "favorites"
         ? favoriteItems
         : allMyItems;
-  wireProfileTileClicks(initialPanelEl, initialClickableItems);
+  wireProfileTileClicks(initialPanelEl, initialClickableItems, viewerHooks);
 
   let cleanedUp = false;
   let hydrationInFlight = false;
@@ -1221,7 +1477,7 @@ export function mountProfile(container, options = {}) {
           const normalized = normalizeLikedVideoEntries(remoteLiked);
           panelEl.innerHTML = renderLikedItemsHtml(normalized);
           wireVideoThumbnails(panelEl);
-          wireProfileTileClicks(panelEl, normalized);
+          wireProfileTileClicks(panelEl, normalized, viewerHooks);
           panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
             btn.addEventListener("click", openStudioFromProfile);
           });
@@ -1260,6 +1516,8 @@ export function mountProfile(container, options = {}) {
             ...updatedMine.map((c) => ({
               kind: "video",
               id: c.id,
+              author: c.author || displayName,
+              handle: c.handle || rawHandle,
               title: c.author || displayName,
               meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
               body: c.caption || c.text || "Reel",
@@ -1271,12 +1529,16 @@ export function mountProfile(container, options = {}) {
               soundTitle: c.soundTitle || "",
               likes: Number(c.likes || 0),
               views: Number(c.views || c.likes || 0),
+              shares: Number(c.shares || 0),
+              commentsList: filterComments(c.commentsList),
               time: c.time || "",
               createdAt: c.createdAt || c.id || 0
             })),
             ...myPosts.map((p) => ({
               kind: "post",
               id: p.id,
+              author: p.author || displayName,
+              handle: p.handle || rawHandle,
               title: p.author || displayName,
               meta: `${p.handle || rawHandle} • ${p.time || "Post"}`,
               body: p.text || "",
@@ -1285,6 +1547,8 @@ export function mountProfile(container, options = {}) {
               bgStyle: p.bgStyle || "",
               soundTitle: p.soundTitle || "",
               likes: Number(p.likes || 0),
+              shares: Number(p.shares || 0),
+              commentsList: filterComments(p.commentsList),
               time: p.time || "",
               createdAt: p.createdAt || p.id || 0
             }))
@@ -1314,7 +1578,7 @@ export function mountProfile(container, options = {}) {
               }
             `;
             wireVideoThumbnails(panelEl);
-            wireProfileTileClicks(panelEl, updatedItems);
+            wireProfileTileClicks(panelEl, updatedItems, viewerHooks);
             panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
               btn.addEventListener("click", openStudioFromProfile);
             });
