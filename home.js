@@ -480,7 +480,7 @@ export function stopAllHomeVideos() {
   });
 }
 
-function reviveVideoForHome(videoEl, fallbackSrc = "") {
+function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true } = {}) {
   if (!videoEl) return "";
   delete videoEl.dataset.vzKilled;
   delete videoEl.dataset.vzPausedByUser;
@@ -490,17 +490,27 @@ function reviveVideoForHome(videoEl, fallbackSrc = "") {
     String(fallbackSrc || "").trim();
   if (restoredSrc) {
     videoEl.setAttribute("data-vz-src", restoredSrc);
-    videoEl.preload = "auto";
-    if (String(videoEl.getAttribute("src") || "").trim() !== restoredSrc) {
-      videoEl.setAttribute("src", restoredSrc);
-      try {
-        videoEl.load();
-      } catch (_) {}
-    } else if (videoEl.readyState === 0) {
+  }
+  if (!attach || !restoredSrc) {
+    videoEl.preload = "none";
+    if (videoEl.hasAttribute("src")) {
+      videoEl.removeAttribute("src");
       try {
         videoEl.load();
       } catch (_) {}
     }
+    return restoredSrc;
+  }
+  videoEl.preload = "auto";
+  if (String(videoEl.getAttribute("src") || "").trim() !== restoredSrc) {
+    videoEl.setAttribute("src", restoredSrc);
+    try {
+      videoEl.load();
+    } catch (_) {}
+  } else if (videoEl.readyState === 0) {
+    try {
+      videoEl.load();
+    } catch (_) {}
   }
   return restoredSrc;
 }
@@ -892,14 +902,16 @@ export function mountHome(container, ctx = {}) {
       stopFeedObservers = null;
     }
     const reelCards = Array.from(feedEl.querySelectorAll(".reel-card"));
-    reelCards.forEach((cardEl) => {
+    reelCards.forEach((cardEl, idx) => {
       const clipId = cardEl.getAttribute("data-id") || "";
       const matchedClip = clips.find((c) => String(c.id) === String(clipId));
       const videoEl = /** @type {HTMLVideoElement | null} */ (
         cardEl.querySelector("video.reel-video-el")
       );
       if (videoEl) {
-        reviveVideoForHome(videoEl, resolvePlayableMediaSrc(matchedClip));
+        const shouldAttach =
+          idx === 0 || (lastWatchedClipId && String(clipId) === String(lastWatchedClipId));
+        reviveVideoForHome(videoEl, resolvePlayableMediaSrc(matchedClip), { attach: shouldAttach });
       }
     });
     const detachObserver = observeReelVideos(reelCards, "video.reel-video-el", isHomeStillActive);
@@ -1189,18 +1201,18 @@ function renderHomeExperience(
       const bgStyle = clip.bgStyle || DEFAULT_TEXT_REEL_BG;
       const displayAuthor = resolveDisplayAuthor(clip, "Creator");
       const clipWithCleanComments = { ...clip, commentsList: comments };
-      const preloadMode = idx <= 1 ? "auto" : "metadata";
+      const shouldAttachInitial =
+        idx === 0 || (!q && lastWatchedClipId && String(clip.id) === String(lastWatchedClipId));
       const playableSrc = resolvePlayableMediaSrc(clip);
 
       const stageMediaHtml = playableSrc
         ? `<video
              class="reel-video-el"
-             src="${escapeHtml(playableSrc)}"
+             ${shouldAttachInitial ? `src="${escapeHtml(playableSrc)}" preload="auto"` : `preload="none"`}
              data-vz-src="${escapeHtml(playableSrc)}"
              playsinline
              muted
              loop
-             preload="${preloadMode}"
            ></video>`
         : isTextReel
           ? `<div class="reel-fallback" style="background:${escapeHtml(bgStyle)};">
@@ -1330,7 +1342,9 @@ function renderHomeExperience(
       cardEl.querySelector("video.reel-video-el")
     );
     if (videoEl) {
-      reviveVideoForHome(videoEl, resolvePlayableMediaSrc(clipData));
+      const shouldAttachInitial =
+        index === 0 || (!q && lastWatchedClipId && String(clipData?.id) === String(lastWatchedClipId));
+      reviveVideoForHome(videoEl, resolvePlayableMediaSrc(clipData), { attach: shouldAttachInitial });
 
       const clearLoadError = () => {
         cardEl.querySelector(".reel-load-error")?.remove();
