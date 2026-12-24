@@ -26,12 +26,14 @@ const DEFAULT_AVATAR_KEYS = {
 let profileMountSeq = 0;
 
 let sessionState = {
+  uid: "",
   user: null,
   profile: null,
   followedCreators: [],
   posts: [],
   clips: [],
-  drafts: []
+  drafts: [],
+  likedVideos: []
 };
 
 function isDefaultPresetKey(val) {
@@ -71,17 +73,36 @@ function mergeUniqueProfileClips(primaryList = [], secondaryList = []) {
 }
 
 export function setProfileSessionState(next = {}) {
+  const incomingUid = String(
+    next.uid ?? next.user?.uid ?? next.user?.id ?? next.profile?.uid ?? next.profile?.id ?? ""
+  ).trim();
+  const accountChanged = Boolean(incomingUid && sessionState.uid && incomingUid !== sessionState.uid);
+
   sessionState = {
-    user: next.user !== undefined ? next.user : sessionState.user,
-    profile: next.profile !== undefined ? next.profile : sessionState.profile,
+    uid: incomingUid || sessionState.uid,
+    user: next.user !== undefined ? next.user : accountChanged ? null : sessionState.user,
+    profile: next.profile !== undefined ? next.profile : accountChanged ? null : sessionState.profile,
     followedCreators: Array.isArray(next.followedCreators)
       ? [...next.followedCreators]
-      : sessionState.followedCreators,
+      : accountChanged
+        ? []
+        : sessionState.followedCreators,
     posts: Array.isArray(next.posts) ? [...next.posts] : sessionState.posts,
     clips: Array.isArray(next.clips)
-      ? mergeUniqueProfileClips(next.clips, sessionState.clips)
-      : sessionState.clips,
-    drafts: Array.isArray(next.drafts) ? [...next.drafts] : sessionState.drafts
+      ? mergeUniqueProfileClips(next.clips, accountChanged ? [] : sessionState.clips)
+      : accountChanged
+        ? []
+        : sessionState.clips,
+    drafts: Array.isArray(next.drafts)
+      ? [...next.drafts]
+      : accountChanged
+        ? []
+        : sessionState.drafts,
+    likedVideos: Array.isArray(next.likedVideos)
+      ? mergeUniqueProfileClips(next.likedVideos, [])
+      : accountChanged
+        ? []
+        : sessionState.likedVideos
   };
 }
 
@@ -468,6 +489,36 @@ function renderGridTile(item) {
   `;
 }
 
+async function fetchLikedVideosFromBackend({ token }) {
+  if (!token) return null;
+  const base = getBackendUrl();
+  const res = await fetch(`${base}/me/likes?kind=video`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${token}`
+    }
+  });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => ({}));
+  return Array.isArray(data?.videos) ? data.videos : [];
+}
+
+function normalizeLikedVideoEntries(videos = []) {
+  return videos.map((v) => ({
+    kind: "video",
+    id: v.id,
+    title: v.author || "Creator",
+    meta: `${v.handle || "@member"} • Reel`,
+    body: v.caption || v.text || v.title || "Video Reel",
+    src: v.videoUrl || v.src || "",
+    videoUrl: v.videoUrl || v.src || "",
+    mediaType: v.mediaType || "video",
+    bgStyle: v.bgStyle || "",
+    likes: Number(v.likes || 0),
+    views: Number(v.views ?? v.likes ?? 0)
+  }));
+}
+
 export function mountProfile(container, options = {}) {
   if (!container) return;
 
@@ -487,6 +538,17 @@ export function mountProfile(container, options = {}) {
   const candidateProfile =
     options.profile !== undefined ? options.profile : sessionState.profile || storedSession;
   const activeUid = getUserUid(candidateUser, candidateProfile);
+
+  if (activeUid && sessionState.uid && sessionState.uid !== activeUid) {
+    sessionState = {
+      ...sessionState,
+      uid: activeUid,
+      likedVideos: []
+    };
+  } else if (activeUid && !sessionState.uid) {
+    sessionState.uid = activeUid;
+  }
+
   const stateMatchesUid =
     activeUid &&
     (String(sessionState.user?.uid || sessionState.user?.id || "") === activeUid ||
@@ -525,9 +587,10 @@ export function mountProfile(container, options = {}) {
   let savedPosts = Array.isArray(options.posts) ? [...options.posts] : [...sessionState.posts];
   let savedClips = mergeUniqueProfileClips(
     Array.isArray(options.clips) ? options.clips : [],
-    sessionState.clips
+    stateMatchesUid ? sessionState.clips : []
   );
   const savedDrafts = Array.isArray(options.drafts) ? [...options.drafts] : [...sessionState.drafts];
+  let likedVideosCache = stateMatchesUid ? [...sessionState.likedVideos] : [];
 
   const displayName = user?.name || savedProfile?.name || "Member";
   const displayHandle = user?.handle || savedProfile?.handle || "@member";
@@ -628,7 +691,7 @@ export function mountProfile(container, options = {}) {
 
   const favoriteItems = [...favClips, ...favPosts];
 
-  const likedItems = [
+  const fallbackLikedItems = [
     ...savedClips
       .filter((c) => isItemLikedByUser(c, user))
       .map((c) => ({
@@ -641,7 +704,8 @@ export function mountProfile(container, options = {}) {
         videoUrl: c.videoUrl || c.src || "",
         mediaType: c.mediaType || "video",
         bgStyle: c.bgStyle || "",
-        likes: Number(c.likes || 0)
+        likes: Number(c.likes || 0),
+        views: Number(c.views ?? c.likes ?? 0)
       })),
     ...savedPosts
       .filter((p) => isItemLikedByUser(p, user))
@@ -659,6 +723,39 @@ export function mountProfile(container, options = {}) {
   ];
 
   const isGridItem = (item) => Boolean(item.videoUrl || item.src) || item.mediaType === "text-reel";
+
+  const renderLikedItemsHtml = (items) => {
+    if (!items.length) {
+      return renderEmptyVideoCard("No liked videos yet", "Videos you like will show up here.");
+    }
+    const mediaLiked = items.filter(isGridItem);
+    const textLiked = items.filter((item) => !isGridItem(item));
+    return `
+      ${mediaLiked.length ? `<div class="vz-profile-grid">${mediaLiked.map(renderGridTile).join("")}</div>` : ""}
+      ${
+        textLiked.length
+          ? `<div class="feed-list" style="margin-top:10px;">
+              ${textLiked
+                .map(
+                  (item) => `
+                <article class="post-card vz-profile-card-mono">
+                  <div class="post-header">
+                    <div>
+                      <div class="post-author">${escapeHtml(item.title)}</div>
+                      <div class="post-meta">${escapeHtml(item.meta)}</div>
+                    </div>
+                    <span class="post-meta">${renderIcon("heart", 12)} ${formatFavoriteCount(item.likes)}</span>
+                  </div>
+                  <p class="post-body">${escapeHtml(item.body)}</p>
+                </article>
+              `
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
+    `;
+  };
 
   const renderTabContent = () => {
     if (activeTab === "drafts") {
@@ -731,29 +828,10 @@ export function mountProfile(container, options = {}) {
     }
 
     if (activeTab === "likes") {
-      if (!likedItems.length) {
-        return renderEmptyVideoCard("No liked videos yet", "Videos and posts you like will show up here.");
-      }
-      return `
-        <div class="feed-list">
-          ${likedItems
-            .map(
-              (item) => `
-            <article class="post-card vz-profile-card-mono">
-              <div class="post-header">
-                <div>
-                  <div class="post-author">${escapeHtml(item.title)}</div>
-                  <div class="post-meta">${escapeHtml(item.meta)}</div>
-                </div>
-                <span class="post-meta">${renderIcon("heart", 12)} ${formatFavoriteCount(item.likes)}</span>
-              </div>
-              <p class="post-body">${escapeHtml(item.body)}</p>
-            </article>
-          `
-            )
-            .join("")}
-        </div>
-      `;
+      const itemsToRender = likedVideosCache.length
+        ? normalizeLikedVideoEntries(likedVideosCache)
+        : fallbackLikedItems;
+      return renderLikedItemsHtml(itemsToRender);
     }
 
     if (!allMyItems.length) {
@@ -852,7 +930,7 @@ export function mountProfile(container, options = {}) {
           </div>
           <div class="vz-profile-stat-divider"></div>
           <div class="stat-box">
-            <strong>${formatFavoriteCount(totalLikesCount)}</strong>
+            <strong data-profile-likes-stat="1">${formatFavoriteCount(totalLikesCount)}</strong>
             <span>Likes</span>
           </div>
         </div>
@@ -932,6 +1010,35 @@ export function mountProfile(container, options = {}) {
 
   let cleanedUp = false;
   let hydrationInFlight = false;
+  let likesHydrationInFlight = false;
+
+  const hydrateLikedVideos = async () => {
+    if (likesHydrationInFlight || !isProfileStillActive()) return;
+    const token = getUserToken(user, savedProfile);
+    if (!token) return;
+    likesHydrationInFlight = true;
+    try {
+      const remoteLiked = await fetchLikedVideosFromBackend({ token });
+      if (!Array.isArray(remoteLiked) || !isProfileStillActive()) return;
+
+      likedVideosCache = remoteLiked;
+      sessionState.likedVideos = [...remoteLiked];
+      sessionState.uid = activeUid || sessionState.uid;
+
+      if (activeTab === "likes") {
+        const panelEl = container.querySelector(".profile-tab-panel");
+        if (panelEl) {
+          panelEl.innerHTML = renderLikedItemsHtml(normalizeLikedVideoEntries(remoteLiked));
+          panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
+            btn.addEventListener("click", openStudioFromProfile);
+          });
+        }
+      }
+    } catch (_) {
+    } finally {
+      likesHydrationInFlight = false;
+    }
+  };
 
   const hydrateBackendVideos = async () => {
     if (hydrationInFlight || !isProfileStillActive()) return;
@@ -1032,9 +1139,13 @@ export function mountProfile(container, options = {}) {
     const prevProfile = sessionState.profile || savedProfile;
     const incomingUser = detail.user || detail.session;
     const incomingProfile = detail.profile || detail.session;
+    const incomingUid = String(
+      incomingUser?.uid || incomingUser?.id || incomingProfile?.uid || incomingProfile?.id || ""
+    ).trim();
+    const uidChanged = Boolean(incomingUid && activeUid && incomingUid !== activeUid);
 
     const incomingUserAvatar = extractAnyAvatar(incomingUser);
-    const prevUserAvatar = extractAnyAvatar(prevUser);
+    const prevUserAvatar = uidChanged ? "" : extractAnyAvatar(prevUser);
     const resolvedUserAvatar =
       (incomingUserAvatar && !isDefaultPresetKey(incomingUserAvatar) ? incomingUserAvatar : "") ||
       (prevUserAvatar && !isDefaultPresetKey(prevUserAvatar) ? prevUserAvatar : "") ||
@@ -1042,7 +1153,7 @@ export function mountProfile(container, options = {}) {
     const userStamp = getAvatarStamp(incomingUser, prevUser) || Date.now();
 
     const incomingProfileAvatar = extractAnyAvatar(incomingProfile);
-    const prevProfileAvatar = extractAnyAvatar(prevProfile);
+    const prevProfileAvatar = uidChanged ? "" : extractAnyAvatar(prevProfile);
     const resolvedProfileAvatar =
       (incomingProfileAvatar && !isDefaultPresetKey(incomingProfileAvatar) ? incomingProfileAvatar : "") ||
       (prevProfileAvatar && !isDefaultPresetKey(prevProfileAvatar) ? prevProfileAvatar : "") ||
@@ -1052,9 +1163,9 @@ export function mountProfile(container, options = {}) {
 
     const mergedUser = incomingUser
       ? {
-          ...prevUser,
+          ...(uidChanged ? {} : prevUser),
           ...incomingUser,
-          avatarKey: incomingUser.avatarKey || prevUser?.avatarKey || "",
+          avatarKey: incomingUser.avatarKey || (uidChanged ? "" : prevUser?.avatarKey || ""),
           avatarUrl: resolvedUserAvatar,
           avatar: resolvedUserAvatar,
           avatarUpdatedAt: userStamp
@@ -1063,9 +1174,9 @@ export function mountProfile(container, options = {}) {
 
     const mergedProfile = incomingProfile
       ? {
-          ...prevProfile,
+          ...(uidChanged ? {} : prevProfile),
           ...incomingProfile,
-          avatarKey: incomingProfile.avatarKey || prevProfile?.avatarKey || "",
+          avatarKey: incomingProfile.avatarKey || (uidChanged ? "" : prevProfile?.avatarKey || ""),
           avatarUrl: resolvedProfileAvatar,
           avatar: resolvedProfileAvatar,
           avatarUpdatedAt: profileStamp
@@ -1074,8 +1185,10 @@ export function mountProfile(container, options = {}) {
 
     const nextDetail = {
       ...detail,
+      uid: incomingUid || activeUid,
       user: mergedUser,
-      profile: mergedProfile
+      profile: mergedProfile,
+      likedVideos: uidChanged ? [] : sessionState.likedVideos
     };
     setProfileSessionState(nextDetail);
     if (mergedUser) {
@@ -1087,7 +1200,7 @@ export function mountProfile(container, options = {}) {
 
   const onLoggedOut = () => {
     cleanupProfileListeners();
-    setProfileSessionState({ user: null, profile: null });
+    setProfileSessionState({ uid: "", user: null, profile: null, likedVideos: [] });
     if (!isProfileStillActive()) return;
     stopBackgroundMediaForProfile();
     if (onNavigate) {
@@ -1395,6 +1508,7 @@ export function mountProfile(container, options = {}) {
       avatarUpdatedAt: nowStamp
     };
 
+    sessionState.uid = uid;
     sessionState.user = nextUser;
     sessionState.profile = nextProfile;
     writeStoredSession?.(nextUser);
@@ -1423,6 +1537,9 @@ export function mountProfile(container, options = {}) {
   });
 
   void hydrateBackendVideos();
+  if (activeTab === "likes") {
+    void hydrateLikedVideos();
+  }
 }
 
 export default mountProfile;
