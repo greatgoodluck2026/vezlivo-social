@@ -763,6 +763,13 @@ function updateCardDomInPlace(listEl, kind, id, item) {
     if (statsSpans[1]) statsSpans[1].textContent = `${formatCommentCount(cleanComments.length)} Comments`;
     if (statsSpans[2]) statsSpans[2].textContent = `${Number(item.shares || 0)} Shares`;
   }
+
+  // Keep the active video playing if a like/favorite/comment tap touched playback state
+  const videoEl = /** @type {HTMLVideoElement | null} */ (card.querySelector("video.reel-video-el"));
+  if (videoEl && videoEl.dataset.vzPausedByUser !== "1" && videoEl.paused) {
+    delete videoEl.dataset.vzKilled;
+    videoEl.play()?.catch(() => {});
+  }
 }
 
 function getFollowedHandleSet() {
@@ -908,7 +915,6 @@ export function mountHome(container, ctx = {}) {
     const uid = String(activeUser?.uid || savedProfile?.uid || stored?.uid || "").trim();
     const token = String(getStoredAuthToken?.() || stored?.token || "").trim();
     try {
-      // Load the global public feed first so signed-in accounts see all shared videos
       let res = await fetchVideosBackend({ allUsers: true, token });
       let remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
 
@@ -1304,6 +1310,17 @@ function renderHomeExperience(
     .join("");
 
   listEl.innerHTML = `${videoCardsHtml}${postCardsHtml}`;
+
+  // Shield action rail taps so liking/favoriting/commenting/sharing doesn't pause the reel
+  listEl
+    .querySelectorAll(".reel-right-rail, .reel-right-rail button, .like-btn, .favorite-btn, .comment-toggle-btn, .share-btn")
+    .forEach((el) => {
+      ["pointerdown", "pointerup", "touchstart", "click"].forEach((evt) => {
+        el.addEventListener(evt, (e) => {
+          e.stopPropagation();
+        });
+      });
+    });
 
   const gestureCleanups = [];
   const reelCards = Array.from(listEl.querySelectorAll(".reel-card"));
