@@ -7,6 +7,7 @@ import {
   readVaultedAvatar,
   saveVaultedAvatar
 } from "./platform.js";
+import { needsProfileOnboarding, openProfileOnboarding } from "./profile-onboarding.js";
 
 const SESSION_STORAGE_KEY = "vezlivo_session_v1";
 const GOOGLE_CLIENT_ID =
@@ -25,19 +26,22 @@ function normalizeEmail(value) {
   return String(value || "").trim().toLowerCase();
 }
 
-function extractAvatarFromResponse(data) {
+function cleanDisplayName(value) {
+  const s = String(value || "").trim();
+  return s.toLowerCase() === "member" ? "" : s;
+}
+
+function extractAvatarFromResponse(data, allowPhotoUrl = false) {
   if (!data || typeof data !== "object") return "";
   return String(
     data.avatarUrl ||
       data.avatar_url ||
       data.avatar ||
-      data.photoURL ||
-      data.photoUrl ||
       data.profile?.avatarUrl ||
       data.profile?.avatar ||
       data.user?.avatarUrl ||
       data.user?.avatar ||
-      ""
+      (allowPhotoUrl ? data.photoURL || data.photoUrl || "" : "")
   ).trim();
 }
 
@@ -70,6 +74,23 @@ function buildNormalizedSession(raw = {}, fallbackEmail = "", fallbackAvatarKey 
       (resolvedEmail ? `email:${resolvedEmail}` : "")
   ).trim();
 
+  const birthMonth =
+    Number(raw.birthMonth ?? raw.user?.birthMonth ?? raw.profile?.birthMonth) || null;
+  const birthYear =
+    Number(raw.birthYear ?? raw.user?.birthYear ?? raw.profile?.birthYear) || null;
+  const age = Number(raw.age ?? raw.user?.age ?? raw.profile?.age) || null;
+
+  const rawName = cleanDisplayName(raw.name || raw.user?.name || raw.profile?.name || "");
+  const hasDob = Boolean((birthMonth && birthYear) || (age && age > 0));
+  const profileCompleted = Boolean(
+    (raw.profileCompleted ?? raw.user?.profileCompleted ?? raw.profile?.profileCompleted) &&
+      rawName &&
+      hasDob
+  );
+
+  const isGoogle =
+    String(raw.provider || raw.user?.provider || "").toLowerCase() === "google";
+
   const vaulted = readVaultedAvatar({
     uid: resolvedUid,
     email: resolvedEmail,
@@ -92,7 +113,7 @@ function buildNormalizedSession(raw = {}, fallbackEmail = "", fallbackAvatarKey 
       AVATAR_KEYS.secondary
   ).trim();
 
-  const serverAvatar = extractAvatarFromResponse(raw);
+  const serverAvatar = extractAvatarFromResponse(raw, !isGoogle || profileCompleted);
   const isServerDefault = /avatars\/default-[12]\.png/i.test(serverAvatar);
   const vaultedUrl = vaulted.avatarUrl || "";
 
@@ -115,7 +136,11 @@ function buildNormalizedSession(raw = {}, fallbackEmail = "", fallbackAvatarKey 
     uid: resolvedUid || undefined,
     email: resolvedEmail,
     handle: resolvedHandle,
-    name: raw.name || raw.user?.name || raw.profile?.name || "",
+    name: rawName,
+    birthMonth,
+    birthYear,
+    age,
+    profileCompleted,
     bio: raw.bio ?? raw.user?.bio ?? raw.profile?.bio ?? "",
     avatarKey: resolvedAvatarKey,
     secondaryAvatarKey: resolvedSecondaryKey,
@@ -197,7 +222,7 @@ async function postAuthJson(endpoint, payload) {
   return data;
 }
 
-async function requestEmailSession({ email, password, mode, avatarKey }) {
+async function requestEmailSession({ email, password, name, mode, avatarKey }) {
   const endpoint = mode === "register" ? "/auth/register-email" : "/auth/login-email";
   const vaulted = readVaultedAvatar({ email });
   const effectiveAvatarKey = avatarKey || vaulted.avatarKey || AVATAR_KEYS.primary;
@@ -207,6 +232,7 @@ async function requestEmailSession({ email, password, mode, avatarKey }) {
       ? {
           email,
           password,
+          name: cleanDisplayName(name),
           avatarKey: effectiveAvatarKey,
           secondaryAvatarKey: AVATAR_KEYS.secondary
         }
@@ -301,15 +327,34 @@ async function requestGoogleAccountPicker() {
   });
 }
 
+function gateOnboarding(session, onDone) {
+  if (!needsProfileOnboarding(session)) {
+    onDone?.(session);
+    return;
+  }
+
+  openProfileOnboarding({
+    user: session,
+    uid: session.uid,
+    token: session.token,
+    onComplete: (completed) => {
+      const normalized = buildNormalizedSession(
+        { ...session, ...completed, profileCompleted: true },
+        completed.email || session.email,
+        completed.avatarKey || session.avatarKey
+      );
+      writeStoredSession(normalized);
+      emitHydrated(normalized);
+      onDone?.(normalized);
+    }
+  });
+}
+
 export async function hydrateSessionOnBoot() {
   const existing = getCurrentSession();
   if (!existing) return null;
 
-  const baseHydrated = buildNormalizedSession(
-    existing,
-    existing.email,
-    existing.avatarKey
-  );
+  const baseHydrated = buildNormalizedSession(existing, existing.email, existing.avatarKey);
   writeStoredSession(baseHydrated);
 
   let finalSession = baseHydrated;
@@ -326,6 +371,11 @@ export async function hydrateSessionOnBoot() {
       );
       writeStoredSession(finalSession);
     }
+  }
+
+  if (needsProfileOnboarding(finalSession)) {
+    gateOnboarding(finalSession);
+    return finalSession;
   }
 
   emitHydrated(finalSession);
@@ -383,6 +433,12 @@ export function mountAuthModal(rootEl = document.body) {
         </div>
 
         <form id="vz-login-form" style="display:flex;flex-direction:column;gap:12px;">
+          <div id="vz-name-row" style="display:none;position:relative;align-items:center;background:rgba(255,255,255,0.05);border:1px solid rgba(192,132,252,0.45);border-radius:999px;padding:0 16px;">
+            <span style="color:#c084fc;font-size:16px;margin-right:10px;">🪪</span>
+            <input id="vz-login-name" type="text" autocomplete="name" placeholder="Display name"
+              style="width:100%;height:52px;background:transparent;border:none;outline:none;color:#fff;font-size:15px;" />
+          </div>
+
           <div style="position:relative;display:flex;align-items:center;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.14);border-radius:999px;padding:0 16px;">
             <span style="color:#9e95b8;font-size:16px;margin-right:10px;">👤</span>
             <input id="vz-login-email" type="email" required autocomplete="email" placeholder="Email or username"
@@ -466,6 +522,8 @@ export function mountAuthModal(rootEl = document.body) {
   const titleEl = screen.querySelector("#vz-login-title");
   const subtitleEl = screen.querySelector("#vz-login-subtitle");
   const formEl = screen.querySelector("#vz-login-form");
+  const nameRow = screen.querySelector("#vz-name-row");
+  const nameEl = screen.querySelector("#vz-login-name");
   const emailEl = screen.querySelector("#vz-login-email");
   const setupTokenRow = screen.querySelector("#vz-setup-token-row");
   const setupTokenEl = screen.querySelector("#vz-setup-token");
@@ -507,6 +565,12 @@ export function mountAuthModal(rootEl = document.body) {
   const applyMode = (mode) => {
     currentMode = mode === "register" || mode === "setup" ? mode : "login";
 
+    if (nameRow) {
+      nameRow.style.display = currentMode === "register" ? "flex" : "none";
+    }
+    if (nameEl) {
+      nameEl.required = currentMode === "register";
+    }
     if (setupTokenRow) {
       setupTokenRow.style.display = currentMode === "setup" ? "flex" : "none";
     }
@@ -528,7 +592,7 @@ export function mountAuthModal(rootEl = document.body) {
 
     if (currentMode === "register") {
       if (titleEl) titleEl.textContent = "Create Account ✨";
-      if (subtitleEl) subtitleEl.textContent = "Sign up with your email and password";
+      if (subtitleEl) subtitleEl.textContent = "Sign up with your name, email, and password";
       if (submitBtn) submitBtn.textContent = "Sign Up >";
       if (switchTextEl) switchTextEl.textContent = "Already have an account?";
       if (switchModeBtn) switchModeBtn.textContent = "Log In";
@@ -631,7 +695,7 @@ export function mountAuthModal(rootEl = document.body) {
       const sessionData = await postAuthJson("/auth/google", { access_token: accessToken });
 
       let nextSession = buildNormalizedSession(
-        sessionData,
+        { ...sessionData, provider: "google" },
         sessionData.email || "",
         sessionData.avatarKey || AVATAR_KEYS.primary
       );
@@ -644,7 +708,7 @@ export function mountAuthModal(rootEl = document.body) {
         });
         if (serverHydrated) {
           nextSession = buildNormalizedSession(
-            serverHydrated,
+            { ...serverHydrated, provider: "google" },
             serverHydrated.email || nextSession.email,
             serverHydrated.avatarKey || nextSession.avatarKey
           );
@@ -652,8 +716,10 @@ export function mountAuthModal(rootEl = document.body) {
         }
       }
 
-      emitHydrated(nextSession);
       close();
+      gateOnboarding(nextSession, (finalSession) => {
+        emitHydrated(finalSession);
+      });
     } catch (err) {
       setStatus("");
       setError(err?.message || "Google sign-in failed. Please try again.");
@@ -671,6 +737,7 @@ export function mountAuthModal(rootEl = document.body) {
     }
 
     const password = String(passEl?.value || "");
+    const name = cleanDisplayName(nameEl?.value);
     const selectedAvatarKey =
       screen.querySelector('input[name="vzAvatarKey"]:checked')?.value || AVATAR_KEYS.primary;
 
@@ -698,14 +765,21 @@ export function mountAuthModal(rootEl = document.body) {
         return;
       }
 
-      if (currentMode === "register" && password.length < 6) {
-        setError("Password must be at least 6 characters.");
-        return;
+      if (currentMode === "register") {
+        if (!name) {
+          setError("Please enter your display name.");
+          return;
+        }
+        if (password.length < 6) {
+          setError("Password must be at least 6 characters.");
+          return;
+        }
       }
 
       const sessionData = await requestEmailSession({
         email,
         password,
+        name,
         mode: currentMode,
         avatarKey: currentMode === "register" ? selectedAvatarKey : undefined
       });
@@ -728,12 +802,14 @@ export function mountAuthModal(rootEl = document.body) {
         }
       }
 
-      emitHydrated(nextSession);
       close();
+      gateOnboarding(nextSession, (finalSession) => {
+        emitHydrated(finalSession);
+      });
     } catch (err) {
       if (currentMode === "login" && (err?.status === 404 || err?.code === "ACCOUNT_NOT_FOUND")) {
         applyMode("register");
-        setError("No account found for that email. Switched to Sign Up — enter a 6+ char password.");
+        setError("No account found for that email. Switched to Sign Up — enter a name and 6+ char password.");
         return;
       }
       if (currentMode === "register" && (err?.status === 409 || err?.code === "EMAIL_EXISTS")) {
@@ -767,4 +843,3 @@ export function mountAuthModal(rootEl = document.body) {
   window.vezlivoAuth = api;
   return api;
 }
-
