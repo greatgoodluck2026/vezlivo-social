@@ -45,7 +45,7 @@ function resolveAvatarUrl(src) {
   if (!raw || raw.startsWith("blob:")) return "";
   if (raw.startsWith("avatars/")) {
     const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
-    return `${base}/avatars/${encodeURIComponent(raw)}`;
+    return base ? `${base}/avatars/${encodeURIComponent(raw)}` : "";
   }
   return raw;
 }
@@ -68,12 +68,7 @@ function extractAnyAvatar(obj) {
 
 function resolveViewerAvatar(item, currentUser, fallbackProfile) {
   const stored = readStoredSession?.() || {};
-  const candidates = [
-    item,
-    currentUser,
-    fallbackProfile,
-    stored
-  ];
+  const candidates = [item, currentUser, fallbackProfile, stored];
 
   for (const cand of candidates) {
     const raw = extractAnyAvatar(cand);
@@ -330,6 +325,7 @@ export function openProfileItemViewer(
   };
 
   let commentsExpanded = false;
+  let closed = false;
 
   const modal = document.createElement("div");
   modal.id = "vz-profile-viewer";
@@ -482,7 +478,14 @@ export function openProfileItemViewer(
   modal.querySelector("[data-viewer-comment-toggle='1']")?.addEventListener("click", toggleCommentsList);
   modal.querySelector("[data-viewer-comments-expand='1']")?.addEventListener("click", toggleCommentsList);
 
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") close();
+  };
+
   const close = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("keydown", onKeyDown);
     const vid = modal.querySelector("video");
     if (vid) {
       vid.pause();
@@ -492,6 +495,7 @@ export function openProfileItemViewer(
     modal.remove();
   };
 
+  document.addEventListener("keydown", onKeyDown);
   modal.querySelector("[data-viewer-close='1']")?.addEventListener("click", close);
 
   const likeBtn = /** @type {HTMLButtonElement | null} */ (modal.querySelector(".like-btn"));
@@ -504,13 +508,17 @@ export function openProfileItemViewer(
     const nextLiked = !prevLiked;
     const nextLikes = Math.max(0, prevLikes + (nextLiked ? 1 : -1));
 
+    const applyLikeUi = (likedVal, likesVal) => {
+      likeBtn.classList.toggle("liked", likedVal);
+      likeBtn.setAttribute("aria-pressed", String(likedVal));
+      const iconSpan = /** @type {HTMLElement | null} */ (likeBtn.querySelector("span"));
+      if (iconSpan) iconSpan.style.color = likedVal ? "#38bdf8" : "#fff";
+      const cnt = modal.querySelector("[data-viewer-like-count='1']");
+      if (cnt) cnt.textContent = formatLikeCount(likesVal);
+    };
+
     state = { ...state, liked: nextLiked, likes: nextLikes };
-    likeBtn.classList.toggle("liked", nextLiked);
-    likeBtn.setAttribute("aria-pressed", String(nextLiked));
-    const iconSpan = /** @type {HTMLElement | null} */ (likeBtn.querySelector("span"));
-    if (iconSpan) iconSpan.style.color = nextLiked ? "#38bdf8" : "#fff";
-    const cnt = modal.querySelector("[data-viewer-like-count='1']");
-    if (cnt) cnt.textContent = formatLikeCount(nextLikes);
+    applyLikeUi(nextLiked, nextLikes);
     onItemMutated?.(state);
 
     const token = getViewerToken(currentUser, profile);
@@ -535,8 +543,7 @@ export function openProfileItemViewer(
           const serverLiked = Boolean(data.liked);
           const serverCount = Math.max(0, Number(data.count ?? nextLikes));
           state = { ...state, liked: serverLiked, likes: serverCount };
-          if (iconSpan) iconSpan.style.color = serverLiked ? "#38bdf8" : "#fff";
-          if (cnt) cnt.textContent = formatLikeCount(serverCount);
+          applyLikeUi(serverLiked, serverCount);
           onItemMutated?.(state);
           window.dispatchEvent(
             new CustomEvent("vezlivo:like-toggled", {
@@ -549,8 +556,8 @@ export function openProfileItemViewer(
         }
       } catch (_) {
         state = { ...state, liked: prevLiked, likes: prevLikes };
-        if (iconSpan) iconSpan.style.color = prevLiked ? "#38bdf8" : "#fff";
-        if (cnt) cnt.textContent = formatLikeCount(prevLikes);
+        applyLikeUi(prevLiked, prevLikes);
+        onItemMutated?.(state);
       }
     }
     delete likeBtn.dataset.syncing;
@@ -563,6 +570,13 @@ export function openProfileItemViewer(
       return state;
     },
     () => {
+      const favBtn = modal.querySelector(".favorite-btn");
+      if (favBtn) {
+        favBtn.classList.toggle("favorited", Boolean(state.favorited));
+        favBtn.setAttribute("aria-pressed", String(Boolean(state.favorited)));
+        const iconSpan = favBtn.querySelector("span");
+        if (iconSpan) iconSpan.innerHTML = renderBookmarkSvg(Boolean(state.favorited), 30);
+      }
       const favCnt = modal.querySelector("[data-viewer-fav-count='1']");
       if (favCnt) favCnt.textContent = formatFavoriteCount(state.favorites);
       onItemMutated?.(state);
@@ -605,3 +619,4 @@ export function openProfileItemViewer(
 
   document.body.appendChild(modal);
 }
+
