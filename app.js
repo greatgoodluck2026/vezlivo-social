@@ -46,6 +46,7 @@ export function requireAuth(mode = "login", onAuthed = null) {
   if (authUI && typeof authUI.open === "function") {
     authUI.open(mode);
   } else {
+    alert("Auth modal not loaded (login.js). Cannot open " + mode);
     window.dispatchEvent(new CustomEvent("vezlivo:open-auth", { detail: { mode } }));
   }
   return false;
