@@ -14,6 +14,10 @@ export function isNativeMediaShell() {
   return isNativeApp();
 }
 
+export function isAudioUnlocked() {
+  return audioUnlocked;
+}
+
 export function registerAudioContext(ctx) {
   if (ctx) trackedAudioContexts.add(ctx);
 }
@@ -278,7 +282,7 @@ function attemptPlay(videoEl, { allowUnmuted = false, isAllowed = () => true, ig
   videoEl.playbackRate = 1.0;
   videoEl.volume = 1;
 
-  const wantUnmuted = Boolean(allowUnmuted);
+  const wantUnmuted = Boolean(allowUnmuted || audioUnlocked);
   videoEl.muted = !wantUnmuted;
 
   const kickAfterFrameReady = () => {
@@ -351,7 +355,7 @@ export function playVideoImmediate(videoEl, isAllowed = () => true) {
   delete videoEl.dataset.vzKilled;
   currentExclusiveVideo = videoEl;
   pauseOtherReelVideos(videoEl);
-  attemptPlay(videoEl, { allowUnmuted: true, isAllowed });
+  attemptPlay(videoEl, { allowUnmuted: audioUnlocked, isAllowed });
 }
 
 export function unlockVideosOnFirstTap(rootEl, selector = "video.reel-video-el", isAllowed = () => true) {
@@ -397,11 +401,15 @@ export function unlockVideosOnFirstTap(rootEl, selector = "video.reel-video-el",
       ensureVideoAttached(activeVideo, { preload: "auto" });
       activeVideo.muted = false;
       activeVideo.volume = 1;
-      attemptPlay(activeVideo, {
-        allowUnmuted: true,
-        isAllowed,
-        ignoreUserPause: false
-      });
+      if (!activeVideo.paused) {
+        activeVideo.play()?.catch(() => {});
+      } else {
+        attemptPlay(activeVideo, {
+          allowUnmuted: true,
+          isAllowed,
+          ignoreUserPause: false
+        });
+      }
     }
   };
 
