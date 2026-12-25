@@ -118,6 +118,63 @@ function escapeHtml(val) {
     .replace(/"/g, "&quot;");
 }
 
+function openProfileVideoModal(item, { fromActivity = false, actor = "" } = {}) {
+  if (!item) return;
+  const videoUrl = String(item.videoUrl || item.src || "").trim();
+  const posterUrl = String(
+    item.posterUrl || item.thumbnailUrl || item.thumbUrl || item.poster || ""
+  ).trim();
+  const caption = String(item.body || item.caption || item.title || "Video").trim();
+  const authorLabel = String(actor || item.actor || item.author || item.handle || "Video").trim();
+
+  if (!videoUrl) return;
+  document.getElementById("vz-profile-video-modal")?.remove();
+
+  const modal = document.createElement("div");
+  modal.id = "vz-profile-video-modal";
+  modal.style.cssText =
+    "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.96);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;";
+
+  modal.innerHTML = `
+    <div style="width:100%;max-width:440px;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;color:#fff;">
+      <div style="min-width:0;">
+        <div style="font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(authorLabel)}</div>
+        <div style="font-size:12px;color:#a1a1aa;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(caption)}</div>
+      </div>
+      <button id="vz-profile-video-close" type="button" aria-label="Close" style="width:36px;height:36px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:rgba(24,24,28,0.9);color:#fff;font-size:18px;cursor:pointer;flex-shrink:0;">✕</button>
+    </div>
+    <video
+      id="vz-profile-video-el"
+      src="${escapeHtml(videoUrl)}"
+      ${posterUrl ? `poster="${escapeHtml(posterUrl)}"` : ""}
+      controls
+      autoplay
+      playsinline
+      style="width:100%;max-width:440px;max-height:78vh;border-radius:16px;background:#111;"
+    ></video>
+  `;
+
+  const vid = /** @type {HTMLVideoElement | null} */ (modal.querySelector("#vz-profile-video-el"));
+
+  const close = () => {
+    if (vid) {
+      vid.pause();
+      vid.removeAttribute("src");
+      vid.load();
+    }
+    modal.remove();
+    if (fromActivity) {
+      window.history.back();
+    }
+  };
+
+  modal.addEventListener("click", (ev) => {
+    if (ev.target === modal) close();
+  });
+  modal.querySelector("#vz-profile-video-close")?.addEventListener("click", close);
+  document.body.appendChild(modal);
+}
+
 function renderLoadingState(label = "Loading liked videos...") {
   return `
     <div class="vz-profile-loading" role="status" aria-live="polite">
@@ -623,7 +680,7 @@ function wireProfileTileClicks(
       const id = String(tile.getAttribute("data-id") || "");
       const item = byId.get(id);
       if (!item) return;
-      // profile-viewer.js removed — attach your new viewer or navigation handler here.
+      openProfileVideoModal(item);
     });
   });
 }
@@ -682,6 +739,27 @@ export function mountProfile(container, options = {}) {
   const storedSession = readStoredSession?.() || null;
   const activeTab = options.activeTab || "videos";
   const onNavigate = typeof options.onNavigate === "function" ? options.onNavigate : null;
+  let pendingActivityOpenItem = options.openItem || null;
+
+  const tryOpenPendingActivityItem = (items = []) => {
+    if (!pendingActivityOpenItem) return false;
+    const targetId = String(pendingActivityOpenItem.id || "").trim();
+    const targetUrl = String(pendingActivityOpenItem.videoUrl || "").trim();
+    const actor = String(pendingActivityOpenItem.actor || "").trim();
+    const fromActivity = Boolean(pendingActivityOpenItem.fromActivity);
+
+    const matched =
+      (targetId && items.find((it) => String(it.id) === targetId)) ||
+      (targetUrl && items.find((it) => String(it.videoUrl || it.src || "").trim() === targetUrl)) ||
+      (targetUrl ? { ...pendingActivityOpenItem, src: targetUrl, videoUrl: targetUrl } : null);
+
+    if (matched) {
+      pendingActivityOpenItem = null;
+      openProfileVideoModal(matched, { fromActivity, actor });
+      return true;
+    }
+    return false;
+  };
 
   const candidateUser = options.user !== undefined ? options.user : sessionState.user || storedSession;
   const candidateProfile =
@@ -1244,6 +1322,7 @@ export function mountProfile(container, options = {}) {
         ? favoriteItems
         : allMyItems;
   wireProfileTileClicks(initialPanelEl, initialClickableItems, viewerHooks);
+  tryOpenPendingActivityItem(initialClickableItems);
 
   let cleanedUp = false;
   let hydrationInFlight = false;
@@ -1304,85 +1383,85 @@ export function mountProfile(container, options = {}) {
         .map((c) => `${clipDedupeKey(c)}:${c.avatarUrl || c.avatar || ""}:${c.author || ""}`)
         .join("|");
 
+      const updatedMine = savedClips.filter((c) => isOwnedByUser(c, user, savedProfile));
+      const updatedItems = [
+        ...updatedMine.map((c) => ({
+          kind: "video",
+          id: c.id,
+          author: c.author || displayName,
+          handle: c.handle || rawHandle,
+          title: c.author || displayName,
+          meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
+          body: c.caption || c.text || "Reel",
+          src: c.videoUrl || c.src || "",
+          videoUrl: c.videoUrl || c.src || "",
+          posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+          avatarUrl: c.avatarUrl || c.avatar || avatarSrc,
+          avatar: c.avatar || c.avatarUrl || avatarSrc,
+          mediaType: c.mediaType || "video",
+          bgStyle: c.bgStyle || "",
+          soundTitle: c.soundTitle || "",
+          likes: Number(c.likes || 0),
+          views: Number(c.views || c.likes || 0),
+          shares: Number(c.shares || 0),
+          commentsList: filterComments(c.commentsList),
+          time: c.time || "",
+          createdAt: c.createdAt || c.id || 0
+        })),
+        ...myPosts.map((p) => ({
+          kind: "post",
+          id: p.id,
+          author: p.author || displayName,
+          handle: p.handle || rawHandle,
+          title: p.author || displayName,
+          meta: `${p.handle || rawHandle} • ${p.time || "Post"}`,
+          body: p.text || "",
+          src: p.src || "",
+          avatarUrl: p.avatarUrl || p.avatar || avatarSrc,
+          avatar: p.avatar || p.avatarUrl || avatarSrc,
+          mediaType: p.mediaType || "text",
+          bgStyle: p.bgStyle || "",
+          soundTitle: p.soundTitle || "",
+          likes: Number(p.likes || 0),
+          shares: Number(p.shares || 0),
+          commentsList: filterComments(p.commentsList),
+          time: p.time || "",
+          createdAt: p.createdAt || p.id || 0
+        }))
+      ].sort((a, b) => Number(b.createdAt || b.id || 0) - Number(a.createdAt || a.id || 0));
+
+      tryOpenPendingActivityItem(updatedItems);
+
       if (nextSig !== prevSig && activeTab === "videos") {
         const panelEl = container.querySelector(".profile-tab-panel");
-        if (panelEl) {
-          const updatedMine = savedClips.filter((c) => isOwnedByUser(c, user, savedProfile));
-          const updatedItems = [
-            ...updatedMine.map((c) => ({
-              kind: "video",
-              id: c.id,
-              author: c.author || displayName,
-              handle: c.handle || rawHandle,
-              title: c.author || displayName,
-              meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
-              body: c.caption || c.text || "Reel",
-              src: c.videoUrl || c.src || "",
-              videoUrl: c.videoUrl || c.src || "",
-              posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
-              avatarUrl: c.avatarUrl || c.avatar || avatarSrc,
-              avatar: c.avatar || c.avatarUrl || avatarSrc,
-              mediaType: c.mediaType || "video",
-              bgStyle: c.bgStyle || "",
-              soundTitle: c.soundTitle || "",
-              likes: Number(c.likes || 0),
-              views: Number(c.views || c.likes || 0),
-              shares: Number(c.shares || 0),
-              commentsList: filterComments(c.commentsList),
-              time: c.time || "",
-              createdAt: c.createdAt || c.id || 0
-            })),
-            ...myPosts.map((p) => ({
-              kind: "post",
-              id: p.id,
-              author: p.author || displayName,
-              handle: p.handle || rawHandle,
-              title: p.author || displayName,
-              meta: `${p.handle || rawHandle} • ${p.time || "Post"}`,
-              body: p.text || "",
-              src: p.src || "",
-              avatarUrl: p.avatarUrl || p.avatar || avatarSrc,
-              avatar: p.avatar || p.avatarUrl || avatarSrc,
-              mediaType: p.mediaType || "text",
-              bgStyle: p.bgStyle || "",
-              soundTitle: p.soundTitle || "",
-              likes: Number(p.likes || 0),
-              shares: Number(p.shares || 0),
-              commentsList: filterComments(p.commentsList),
-              time: p.time || "",
-              createdAt: p.createdAt || p.id || 0
-            }))
-          ].sort((a, b) => Number(b.createdAt || b.id || 0) - Number(a.createdAt || a.id || 0));
-
-          if (updatedItems.length) {
-            const mediaPosts = updatedItems.filter(isGridItem);
-            const textOnlyPosts = updatedItems.filter((item) => !isGridItem(item));
-            panelEl.innerHTML = `
-              ${mediaPosts.length ? `<div class="vz-profile-grid">${mediaPosts.map(renderGridTile).join("")}</div>` : ""}
-              ${
-                textOnlyPosts.length
-                  ? `<div class="feed-list" style="margin-top:10px;">
-                      ${textOnlyPosts
-                        .map(
-                          (p) => `
-                        <article class="post-card vz-profile-card-mono">
-                          <div class="post-meta">${escapeHtml(p.time || "")}</div>
-                          <p class="post-body">${escapeHtml(p.body || "")}</p>
-                          <div class="post-stats"><span>${renderIcon("heart", 12)} ${formatFavoriteCount(p.likes)} Likes</span></div>
-                        </article>
-                      `
-                        )
-                        .join("")}
-                    </div>`
-                  : ""
-              }
-            `;
-            wireVideoThumbnails(panelEl);
-            wireProfileTileClicks(panelEl, updatedItems, viewerHooks);
-            panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
-              btn.addEventListener("click", openStudioFromProfile);
-            });
-          }
+        if (panelEl && updatedItems.length) {
+          const mediaPosts = updatedItems.filter(isGridItem);
+          const textOnlyPosts = updatedItems.filter((item) => !isGridItem(item));
+          panelEl.innerHTML = `
+            ${mediaPosts.length ? `<div class="vz-profile-grid">${mediaPosts.map(renderGridTile).join("")}</div>` : ""}
+            ${
+              textOnlyPosts.length
+                ? `<div class="feed-list" style="margin-top:10px;">
+                    ${textOnlyPosts
+                      .map(
+                        (p) => `
+                      <article class="post-card vz-profile-card-mono">
+                        <div class="post-meta">${escapeHtml(p.time || "")}</div>
+                        <p class="post-body">${escapeHtml(p.body || "")}</p>
+                        <div class="post-stats"><span>${renderIcon("heart", 12)} ${formatFavoriteCount(p.likes)} Likes</span></div>
+                      </article>
+                    `
+                      )
+                      .join("")}
+                  </div>`
+                : ""
+            }
+          `;
+          wireVideoThumbnails(panelEl);
+          wireProfileTileClicks(panelEl, updatedItems, viewerHooks);
+          panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
+            btn.addEventListener("click", openStudioFromProfile);
+          });
         }
       }
     } catch (_) {
