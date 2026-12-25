@@ -32,13 +32,18 @@ export function setActivityNotifications(notifications = [], user = null) {
 
 export function mergeActivityNotifications(existing = [], incoming = []) {
   const map = new Map();
-  for (const item of [...(Array.isArray(incoming) ? incoming : []), ...(Array.isArray(existing) ? existing : [])]) {
+  for (const item of [
+    ...(Array.isArray(incoming) ? incoming : []),
+    ...(Array.isArray(existing) ? existing : [])
+  ]) {
     if (!item || item.id == null) continue;
     const key = String(item.id);
     if (!map.has(key)) map.set(key, item);
   }
   return Array.from(map.values()).sort(
-    (a, b) => (parseTimestamp(b?.createdAt) ?? b?.timestamp ?? 0) - (parseTimestamp(a?.createdAt) ?? a?.timestamp ?? 0)
+    (a, b) =>
+      (parseTimestamp(b?.createdAt) ?? b?.timestamp ?? 0) -
+      (parseTimestamp(a?.createdAt) ?? a?.timestamp ?? 0)
   );
 }
 
@@ -109,7 +114,10 @@ function toCleanNickname(rawVal) {
 
   if (!cleaned) return "Member";
 
-  if (!original.includes(" ") && (original.includes(":") || original.includes("@") || original.includes("_"))) {
+  if (
+    !original.includes(" ") &&
+    (original.includes(":") || original.includes("@") || original.includes("_"))
+  ) {
     return cleaned.replace(/\b\w/g, (ch) => ch.toUpperCase());
   }
 
@@ -214,7 +222,9 @@ function extractLikeActors(item, currentUser) {
         raw: clean,
         name: toCleanNickname(clean),
         handle: normalizeHandle(extractSlugFromIdLikeString(clean)),
-        email: clean.includes("@") ? clean.replace(/^email[:_\s-]*/i, "").trim().toLowerCase() : "",
+        email: clean.includes("@")
+          ? clean.replace(/^email[:_\s-]*/i, "").trim().toLowerCase()
+          : "",
         uid: "",
         likedAt: item.likedAt || item.updatedAt || item.createdAt || item.time || ""
       };
@@ -334,7 +344,9 @@ export function markMessagesAsRead(messageIds = null) {
   const readChatIds = getReadChatIds();
   const targets = Array.isArray(messageIds)
     ? messageIds
-    : getInboxMessages().map((m) => m?.id).filter((id) => id != null);
+    : getInboxMessages()
+        .map((m) => m?.id)
+        .filter((id) => id != null);
   targets.forEach((id) => readChatIds.add(String(id)));
   saveIdSet(READ_CHATS_KEY, readChatIds);
 }
@@ -346,7 +358,13 @@ function buildMediaLookup(posts = [], clips = []) {
     const videoUrl = String(clip.videoUrl || clip.src || clip.url || "").trim();
     const posterUrl = String(clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || "").trim();
     const thumbText = String(clip.caption || clip.text || clip.title || "Reel").trim();
-    const entry = { itemKind: "video", itemId: String(clip.id), videoUrl, posterUrl, thumbText };
+    const entry = {
+      itemKind: "video",
+      itemId: String(clip.id),
+      videoUrl,
+      posterUrl,
+      thumbText
+    };
     map.set(`video:${String(clip.id)}`, entry);
     if (videoUrl) catalogCache.byId.set(`video:${String(clip.id)}`, entry);
   }
@@ -367,7 +385,11 @@ function buildMediaLookup(posts = [], clips = []) {
 function normalizePlayableVideoUrl(rawUrl) {
   const clean = String(rawUrl || "").trim();
   if (!clean) return "";
-  if (clean.startsWith("http://") || clean.startsWith("https://") || clean.startsWith("/videos/")) {
+  if (
+    clean.startsWith("http://") ||
+    clean.startsWith("https://") ||
+    clean.startsWith("/videos/")
+  ) {
     return clean;
   }
   return "";
@@ -466,7 +488,10 @@ function collectActivityNotifications(
     if (entry) items.push(entry);
   };
 
-  for (const [idx, n] of (Array.isArray(backendNotifications) ? backendNotifications : []).entries()) {
+  for (const [idx, n] of (Array.isArray(backendNotifications)
+    ? backendNotifications
+    : []
+  ).entries()) {
     const kind = String(n?.type || n?.kind || "like").toLowerCase();
     const actor = toCleanNickname(n?.actorName || n?.actor || n?.handle || "Member");
     const rawTime = n?.createdAt || n?.time || n?.timestamp;
@@ -495,7 +520,9 @@ function collectActivityNotifications(
       timeLabel: formatTimeAgo(rawTime),
       thumbText: String(n?.thumbText || matched?.thumbText || "").trim(),
       videoUrl: String(n?.videoUrl || n?.mediaUrl || matched?.videoUrl || "").trim(),
-      posterUrl: String(n?.posterUrl || n?.thumbUrl || n?.thumbnailUrl || matched?.posterUrl || "").trim(),
+      posterUrl: String(
+        n?.posterUrl || n?.thumbUrl || n?.thumbnailUrl || matched?.posterUrl || ""
+      ).trim(),
       read: Boolean(n?.read)
     });
   }
@@ -503,7 +530,9 @@ function collectActivityNotifications(
   for (const clip of Array.isArray(clips) ? clips : []) {
     const label = clip.caption || clip.text || "Reel";
     const clipVideoUrl = String(clip.videoUrl || clip.src || clip.url || "").trim();
-    const clipPosterUrl = String(clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || "").trim();
+    const clipPosterUrl = String(
+      clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || ""
+    ).trim();
     const comments = Array.isArray(clip.commentsList) ? clip.commentsList : [];
     comments.forEach((c, idx) => {
       const commenterNickname = toCleanNickname(c.author || "Member");
@@ -551,7 +580,9 @@ function collectActivityNotifications(
 
   for (const post of Array.isArray(posts) ? posts : []) {
     const label = String(post.text || "Post").slice(0, 48);
-    const postPosterUrl = String(post.imageUrl || post.posterUrl || post.thumbUrl || "").trim();
+    const postPosterUrl = String(
+      post.imageUrl || post.posterUrl || post.thumbUrl || ""
+    ).trim();
     const comments = Array.isArray(post.commentsList) ? post.commentsList : [];
     comments.forEach((c, idx) => {
       const commenterNickname = toCleanNickname(c.author || "Member");
@@ -641,7 +672,11 @@ async function fetchNotificationsFromBackend(user) {
     });
     if (!res.ok) return null;
     const data = await res.json().catch(() => ({}));
-    const list = Array.isArray(data?.notifications) ? data.notifications : Array.isArray(data) ? data : null;
+    const list = Array.isArray(data?.notifications)
+      ? data.notifications
+      : Array.isArray(data)
+        ? data
+        : null;
     if (!list) return null;
     setActivityNotifications(list, user);
     return list;
@@ -650,7 +685,13 @@ async function fetchNotificationsFromBackend(user) {
   }
 }
 
-export function getUnreadActivityCount({ posts = [], clips = [], follows = [], mentions = [], currentUser = null } = {}) {
+export function getUnreadActivityCount({
+  posts = [],
+  clips = [],
+  follows = [],
+  mentions = [],
+  currentUser = null
+} = {}) {
   const items = collectActivityNotifications(posts, clips, follows, mentions, currentUser);
   return items.filter((item) => !item.read).length;
 }
@@ -772,22 +813,6 @@ function renderNotificationMediaTileHtml(item) {
     `;
   }
 
-  if (item.videoUrl) {
-    const srcWithFrame = item.videoUrl.includes("#") ? item.videoUrl : `${item.videoUrl}#t=0.1`;
-    return `
-      <button ${btnAttrs}>
-        <video
-          src="${escapeHtml(srcWithFrame)}"
-          preload="metadata"
-          muted
-          playsinline
-          style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;"
-        ></video>
-        <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 40%,rgba(0,0,0,0.65));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
-      </button>
-    `;
-  }
-
   return `
     <button ${btnAttrs}>
       <span style="padding:4px;font-size:10px;color:#e4e4e7;text-align:center;line-height:1.15;overflow:hidden;">▶ ${label}</span>
@@ -863,7 +888,14 @@ function isUserTypingInContainer(container) {
 
 export function renderActivityList(
   container,
-  { preserveDraft = false, posts = [], clips = [], follows = [], mentions = [], currentUser = null } = {}
+  {
+    preserveDraft = false,
+    posts = [],
+    clips = [],
+    follows = [],
+    mentions = [],
+    currentUser = null
+  } = {}
 ) {
   if (!container) return;
   const activeUser = currentUser || readStoredSession?.() || null;
@@ -872,7 +904,13 @@ export function renderActivityList(
   const messages = getInboxMessages();
   const readChatIds = getReadChatIds();
   const unreadMessages = getUnreadMessagesCount(messages, activeUser);
-  const notifications = collectActivityNotifications(posts, clips, follows, mentions, activeUser);
+  const notifications = collectActivityNotifications(
+    posts,
+    clips,
+    follows,
+    mentions,
+    activeUser
+  );
   const unreadActivity = notifications.filter((n) => !n.read).length;
 
   emitBadgeCounts(unreadMessages, unreadActivity);
@@ -975,16 +1013,27 @@ export function renderActivityList(
       posterUrl: resolved.posterUrl || item.posterUrl || ""
     };
 
-    window.dispatchEvent(
-      new CustomEvent("vezlivo:open-item", {
-        detail: {
-          id: mergedItem.itemId,
-          kind: mergedItem.itemKind || "video",
-          videoUrl: mergedItem.videoUrl,
-          item: mergedItem
-        }
-      })
-    );
+    const detail = {
+      id: mergedItem.itemId,
+      kind: mergedItem.itemKind || "video",
+      videoUrl: mergedItem.videoUrl,
+      item: mergedItem
+    };
+
+    window.dispatchEvent(new CustomEvent("vezlivo:open-item", { detail }));
+
+    if (typeof window.vezlivoOpenItem !== "function") {
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:navigate", {
+          detail: {
+            page: "activity",
+            itemId: detail.id,
+            kind: detail.kind,
+            videoUrl: detail.videoUrl
+          }
+        })
+      );
+    }
   };
 
   container.querySelector("#vz-messages-card-btn")?.addEventListener("click", () => {
@@ -1038,8 +1087,12 @@ export function renderActivityList(
   });
 
   const toInput = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-inbox-to"));
-  const textInput = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-inbox-text"));
-  const sendBtn = /** @type {HTMLButtonElement | null} */ (container.querySelector("#vz-inbox-send-btn"));
+  const textInput = /** @type {HTMLInputElement | null} */ (
+    container.querySelector("#vz-inbox-text")
+  );
+  const sendBtn = /** @type {HTMLButtonElement | null} */ (
+    container.querySelector("#vz-inbox-send-btn")
+  );
 
   const handleSendMessage = () => {
     const recipient = String(toInput?.value || "").trim() || "Member";
@@ -1099,7 +1152,11 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     const detail = event?.detail || {};
     const hydratedUser = detail.user || detail.session || currentCtx.currentUser;
     const hydratedScope = getOwnerScopeKey(hydratedUser);
-    if (hydratedScope && activeNotificationOwnerKey && hydratedScope !== activeNotificationOwnerKey) {
+    if (
+      hydratedScope &&
+      activeNotificationOwnerKey &&
+      hydratedScope !== activeNotificationOwnerKey
+    ) {
       sessionBackendNotifications = [];
       sessionInboxMessages = [];
     }
@@ -1132,7 +1189,10 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     const myHandle = normalizeHandle(activeUser?.handle);
     const ownerUid = String(detail.ownerUid || "").trim().toLowerCase();
     const ownerHandle = normalizeHandle(detail.ownerHandle);
-    const isOwner = Boolean((myUid && ownerUid && myUid === ownerUid) || (myHandle && ownerHandle && myHandle === ownerHandle));
+    const isOwner = Boolean(
+      (myUid && ownerUid && myUid === ownerUid) ||
+        (myHandle && ownerHandle && myHandle === ownerHandle)
+    );
 
     if (detail.liked && isOwner) {
       const actorName = toCleanNickname(detail.actor?.name || detail.actor?.handle || "Member");
