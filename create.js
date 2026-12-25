@@ -1,5 +1,6 @@
 const MAX_INLINE_DATA_URL_BYTES = 8 * 1024 * 1024;
 const MAX_VIDEO_SIZE_BYTES = 500 * 1024 * 1024;
+const WARN_DIRECT_UPLOAD_BYTES = 80 * 1024 * 1024;
 const MAX_VIDEO_SIZE_MESSAGE = "This video is more than 500 MB. Please choose a video up to 500 MB.";
 const MAX_VIDEO_DURATION_SECONDS = 30 * 60;
 const MAX_VIDEO_DURATION_MESSAGE = "This video is longer than 30 minutes. Please choose a video up to 30 minutes long.";
@@ -52,6 +53,10 @@ const QUICK_SOUNDS = [
   { soundId: "vz_sound_calm", soundTitle: "Soft Rain & Keys - Ambient", soundAuthor: "Vezlivo Ambient" }
 ];
 
+function formatMb(bytes) {
+  return `${(Number(bytes || 0) / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -59,6 +64,24 @@ function fileToDataUrl(file) {
     reader.onerror = () => reject(new Error("Failed to read file"));
     reader.readAsDataURL(file);
   });
+}
+
+function pickRecorderOptions() {
+  if (typeof MediaRecorder === "undefined") return undefined;
+  const candidates = [
+    { mimeType: "video/webm;codecs=vp9,opus", videoBitsPerSecond: 1_500_000 },
+    { mimeType: "video/webm;codecs=vp8,opus", videoBitsPerSecond: 1_500_000 },
+    { mimeType: "video/webm", videoBitsPerSecond: 1_500_000 },
+    { videoBitsPerSecond: 1_500_000 }
+  ];
+  for (const opt of candidates) {
+    try {
+      if (!opt.mimeType || MediaRecorder.isTypeSupported(opt.mimeType)) {
+        return opt;
+      }
+    } catch (_) {}
+  }
+  return undefined;
 }
 
 function getVideoDurationSeconds(fileOrUrl) {
@@ -574,14 +597,18 @@ export async function openCreateModal(options = {}) {
     if (file.size <= MAX_INLINE_DATA_URL_BYTES && file.type.startsWith("image/")) {
       try {
         selectedMediaSrc = await fileToDataUrl(file);
-        videoNameEl.textContent = `${file.name} (ready)`;
+        videoNameEl.textContent = `${file.name} (${formatMb(file.size)})`;
       } catch {
         selectedMediaSrc = tempUrl;
-        videoNameEl.textContent = file.name;
+        videoNameEl.textContent = `${file.name} (${formatMb(file.size)})`;
       }
     } else {
       selectedMediaSrc = tempUrl;
-      videoNameEl.textContent = `${file.name} (ready to upload)`;
+      const sizeNote =
+        isVideoFile && file.size > WARN_DIRECT_UPLOAD_BYTES
+          ? `${file.name} (${formatMb(file.size)} — over 80 MB direct upload limit)`
+          : `${file.name} (${formatMb(file.size)} ready)`;
+      videoNameEl.textContent = sizeNote;
     }
   };
 
@@ -738,15 +765,17 @@ export async function openCreateModal(options = {}) {
 
   snapPhotoBtn.onclick = () => {
     if (!cameraStream || !liveCamEl.videoWidth) return;
+    const maxDim = 1280;
+    const scale = Math.min(1, maxDim / Math.max(liveCamEl.videoWidth, liveCamEl.videoHeight));
     const canvas = document.createElement("canvas");
-    canvas.width = liveCamEl.videoWidth;
-    canvas.height = liveCamEl.videoHeight;
+    canvas.width = Math.max(1, Math.round(liveCamEl.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(liveCamEl.videoHeight * scale));
     const ctx = canvas.getContext("2d");
     if (ctx) {
       ctx.filter = activeFilterCss;
       ctx.drawImage(liveCamEl, 0, 0, canvas.width, canvas.height);
     }
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.84);
     stopCamera();
     revokeTempObjectUrl();
     selectedMediaKind = "image";
@@ -773,7 +802,10 @@ export async function openCreateModal(options = {}) {
       recTimerEl.textContent = "REC 0s";
       shutterBtn.textContent = "■ Stop";
 
-      mediaRecorder = new MediaRecorder(cameraStream);
+      const recorderOpts = pickRecorderOptions();
+      mediaRecorder = recorderOpts
+        ? new MediaRecorder(cameraStream, recorderOpts)
+        : new MediaRecorder(cameraStream);
       mediaRecorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) recordedChunks.push(e.data);
       };
@@ -875,6 +907,13 @@ export async function openCreateModal(options = {}) {
     const allowReuse = Boolean(allowReuseEl.checked);
 
     if (currentType !== "Post" && selectedMediaKind !== "none" && (selectedMediaFile || selectedMediaSrc)) {
+      if (isVideoPost && selectedMediaFile && selectedMediaFile.size > WARN_DIRECT_UPLOAD_BYTES) {
+        setPublishError(
+          `This video is ${formatMb(selectedMediaFile.size)}. Direct upload currently supports up to 80 MB—please trim or compress it first.`
+        );
+        return;
+      }
+
       setSubmitLocked(true, "Uploading...");
       setPublishStatus(
         selectedMediaKind === "video"
@@ -1043,4 +1082,3 @@ export async function openCreateModal(options = {}) {
   backdrop.classList.remove("hidden");
   await setType(currentType);
 }
-
