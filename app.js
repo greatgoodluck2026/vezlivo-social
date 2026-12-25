@@ -227,11 +227,11 @@ function openStealthMediaModal(openItem, onClose) {
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
   overlay.style.cssText =
-    "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.88);display:flex;flex-direction:column;justify-content:center;padding:16px;gap:12px;";
+    "position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;justify-content:center;padding:0;gap:0;width:100vw;height:100vh;";
 
   const header = document.createElement("div");
   header.style.cssText =
-    "display:flex;align-items:center;justify-content:space-between;gap:12px;color:#fff;";
+    "position:absolute;top:0;left:0;right:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;color:#fff;padding:14px 16px;background:linear-gradient(180deg,rgba(0,0,0,0.72) 0%,transparent 100%);";
 
   const titleWrap = document.createElement("div");
   const titleEl = document.createElement("div");
@@ -239,7 +239,7 @@ function openStealthMediaModal(openItem, onClose) {
   titleEl.style.cssText = "font-size:16px;font-weight:800;line-height:1.2;";
   const subEl = document.createElement("div");
   subEl.textContent = openItem.kind === "post" ? "Post" : "Video";
-  subEl.style.cssText = "font-size:12px;color:#a1a1aa;";
+  subEl.style.cssText = "font-size:12px;color:#d4d4d8;";
   titleWrap.append(titleEl, subEl);
 
   const closeBtn = document.createElement("button");
@@ -247,7 +247,7 @@ function openStealthMediaModal(openItem, onClose) {
   closeBtn.setAttribute("aria-label", "Close");
   closeBtn.textContent = "✕";
   closeBtn.style.cssText =
-    "width:40px;height:40px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:rgba(24,24,28,0.95);color:#fff;font-size:18px;cursor:pointer;flex-shrink:0;";
+    "width:40px;height:40px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:rgba(24,24,28,0.85);color:#fff;font-size:18px;cursor:pointer;flex-shrink:0;";
 
   header.append(titleWrap, closeBtn);
   overlay.append(header);
@@ -260,20 +260,20 @@ function openStealthMediaModal(openItem, onClose) {
     video.playsInline = true;
     video.autoplay = true;
     video.style.cssText =
-      "width:100%;max-height:72vh;border-radius:14px;background:#09090b;display:block;";
+      "width:100vw;height:100vh;max-height:none;border-radius:0;background:#000;object-fit:cover;display:block;";
     video.addEventListener("error", () => {
       if (openItem.posterUrl) {
         const img = document.createElement("img");
         img.src = openItem.posterUrl;
         img.alt = openItem.actor || "Media";
         img.style.cssText =
-          "width:100%;max-height:72vh;object-fit:contain;border-radius:14px;background:#09090b;display:block;";
+          "width:100vw;height:100vh;max-height:none;object-fit:cover;border-radius:0;background:#000;display:block;";
         video.replaceWith(img);
       } else {
         const msg = document.createElement("div");
         msg.textContent = "Video unavailable";
         msg.style.cssText =
-          "padding:24px;text-align:center;color:#a1a1aa;background:#09090b;border-radius:14px;";
+          "padding:24px;text-align:center;color:#a1a1aa;background:#000;border-radius:0;";
         video.replaceWith(msg);
       }
     });
@@ -284,7 +284,7 @@ function openStealthMediaModal(openItem, onClose) {
     img.src = openItem.posterUrl;
     img.alt = openItem.actor || "Media";
     img.style.cssText =
-      "width:100%;max-height:72vh;object-fit:contain;border-radius:14px;background:#09090b;display:block;";
+      "width:100vw;height:100vh;max-height:none;object-fit:cover;border-radius:0;background:#000;display:block;";
     overlay.append(img);
   }
 
@@ -435,12 +435,10 @@ document.addEventListener("DOMContentLoaded", () => {
       const kind = String(detail.kind || item.itemKind || "video").toLowerCase();
       const sourcePage = String(detail.sourcePage || "").trim();
 
-      // Ignore stale opens dispatched after the user already left Activity
       if (sourcePage === "activity" && activePage !== "activity") {
         return;
       }
 
-      // Deduplicate rapid duplicate events for the same item
       const openKey = `${itemId}|${videoUrl}`;
       const now = Date.now();
       if (openKey && openKey === lastOpenedItemKey && now - lastOpenedAt < 600) {
@@ -623,3 +621,4 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 export { getInboxMessages, saveInboxMessages, mergeInboxMessages };
+
