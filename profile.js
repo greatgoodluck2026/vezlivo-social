@@ -83,14 +83,18 @@ function ensureProfileSpinnerStyles() {
       padding: 8px;
       text-align: center;
     }
+    .vz-profile-v2,
     .vz-profile-panel {
       padding: 0 !important;
+      margin: 0 !important;
+      width: 100% !important;
     }
     .vz-profile-grid {
       display: grid !important;
       grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-      gap: 2px !important;
+      gap: 0 !important;
       padding: 0 !important;
+      margin: 0 !important;
       width: 100% !important;
     }
     .vz-profile-tile {
@@ -128,20 +132,21 @@ function openProfileVideoModal(item, { fromActivity = false, actor = "" } = {}) 
   const authorLabel = String(actor || item.actor || item.author || item.handle || "Video").trim();
 
   if (!videoUrl) return;
+  document.getElementById("vz-stealth-media-modal")?.remove();
   document.getElementById("vz-profile-video-modal")?.remove();
 
   const modal = document.createElement("div");
   modal.id = "vz-profile-video-modal";
   modal.style.cssText =
-    "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.96);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;";
+    "position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;width:100vw;height:100vh;";
 
   modal.innerHTML = `
-    <div style="width:100%;max-width:440px;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;color:#fff;">
+    <div style="position:absolute;top:0;left:0;right:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;color:#fff;background:linear-gradient(180deg,rgba(0,0,0,0.75) 0%,transparent 100%);">
       <div style="min-width:0;">
         <div style="font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(authorLabel)}</div>
-        <div style="font-size:12px;color:#a1a1aa;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(caption)}</div>
+        <div style="font-size:12px;color:#d4d4d8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(caption)}</div>
       </div>
-      <button id="vz-profile-video-close" type="button" aria-label="Close" style="width:36px;height:36px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:rgba(24,24,28,0.9);color:#fff;font-size:18px;cursor:pointer;flex-shrink:0;">✕</button>
+      <button id="vz-profile-video-close" type="button" aria-label="Close" style="width:38px;height:38px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:rgba(24,24,28,0.88);color:#fff;font-size:18px;cursor:pointer;flex-shrink:0;">✕</button>
     </div>
     <video
       id="vz-profile-video-el"
@@ -150,7 +155,7 @@ function openProfileVideoModal(item, { fromActivity = false, actor = "" } = {}) 
       controls
       autoplay
       playsinline
-      style="width:100%;max-width:440px;max-height:78vh;border-radius:16px;background:#111;"
+      style="width:100vw;max-width:none;height:100vh;max-height:none;border-radius:0;background:#000;object-fit:contain;display:block;"
     ></video>
   `;
 
@@ -163,8 +168,8 @@ function openProfileVideoModal(item, { fromActivity = false, actor = "" } = {}) 
       vid.load();
     }
     modal.remove();
-    if (fromActivity) {
-      window.history.back();
+    if (fromActivity && typeof window.vezlivoNavigate === "function") {
+      window.vezlivoNavigate("activity");
     }
   };
 
@@ -665,11 +670,7 @@ function wireVideoThumbnails(rootEl) {
   });
 }
 
-function wireProfileTileClicks(
-  rootEl,
-  items = [],
-  { currentUser = null, profile = null, onItemMutated = null, onUnlikeRemoved = null } = {}
-) {
+function wireProfileTileClicks(rootEl, items = []) {
   if (!rootEl) return;
   const byId = new Map(items.map((it) => [String(it.id), it]));
 
@@ -1285,34 +1286,6 @@ export function mountProfile(container, options = {}) {
 
   const initialPanelEl = container.querySelector(".profile-tab-panel");
   wireVideoThumbnails(initialPanelEl);
-  const viewerHooks = {
-    currentUser: user || savedProfile || { name: displayName, handle: rawHandle },
-    profile: savedProfile || user,
-    onItemMutated: (updated) => {
-      savedClips = savedClips.map((c) => (String(c.id) === String(updated.id) ? { ...c, ...updated } : c));
-      sessionState.clips = [...savedClips];
-      likedVideosCache = likedVideosCache.map((v) =>
-        String(v.id) === String(updated.id) ? { ...v, ...updated } : v
-      );
-      sessionState.likedVideos = [...likedVideosCache];
-    },
-    onUnlikeRemoved: (removedId) => {
-      likedVideosCache = likedVideosCache.filter((v) => String(v.id) !== String(removedId));
-      sessionState.likedVideos = [...likedVideosCache];
-      if (activeTab === "likes" && isProfileStillActive()) {
-        const panelEl = container.querySelector(".profile-tab-panel");
-        if (panelEl) {
-          const normalized = normalizeLikedVideoEntries(likedVideosCache);
-          panelEl.innerHTML = renderLikedItemsHtml(normalized);
-          wireVideoThumbnails(panelEl);
-          wireProfileTileClicks(panelEl, normalized, viewerHooks);
-          panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
-            btn.addEventListener("click", openStudioFromProfile);
-          });
-        }
-      }
-    }
-  };
   const initialClickableItems =
     activeTab === "likes"
       ? likedVideosCache.length
@@ -1321,7 +1294,7 @@ export function mountProfile(container, options = {}) {
       : activeTab === "favorites"
         ? favoriteItems
         : allMyItems;
-  wireProfileTileClicks(initialPanelEl, initialClickableItems, viewerHooks);
+  wireProfileTileClicks(initialPanelEl, initialClickableItems);
   tryOpenPendingActivityItem(initialClickableItems);
 
   let cleanedUp = false;
@@ -1352,7 +1325,7 @@ export function mountProfile(container, options = {}) {
           const normalized = normalizeLikedVideoEntries(remoteLiked);
           panelEl.innerHTML = renderLikedItemsHtml(normalized);
           wireVideoThumbnails(panelEl);
-          wireProfileTileClicks(panelEl, normalized, viewerHooks);
+          wireProfileTileClicks(panelEl, normalized);
           panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
             btn.addEventListener("click", openStudioFromProfile);
           });
@@ -1458,7 +1431,7 @@ export function mountProfile(container, options = {}) {
             }
           `;
           wireVideoThumbnails(panelEl);
-          wireProfileTileClicks(panelEl, updatedItems, viewerHooks);
+          wireProfileTileClicks(panelEl, updatedItems);
           panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
             btn.addEventListener("click", openStudioFromProfile);
           });
