@@ -772,7 +772,7 @@ function renderFilterPillsHtml() {
   ];
 
   return `
-    <div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:14px;scrollbar-width:none;">
+    <div style="display:flex;gap:8px;overflow-x:auto;padding:0 12px 4px;margin-bottom:14px;scrollbar-width:none;">
       ${filters
         .map((f) => {
           const active = activeFilter === f.id;
@@ -827,7 +827,7 @@ function renderGroupedNotificationsHtml(items) {
     activeFilter === "all" ? items : items.filter((item) => item.kind === activeFilter);
 
   if (!filtered.length) {
-    return `<div class="empty-state" style="margin:0;">No ${activeFilter === "all" ? "activity" : `${activeFilter}s`} yet.</div>`;
+    return `<div class="empty-state" style="margin:0 12px;">No ${activeFilter === "all" ? "activity" : `${activeFilter}s`} yet.</div>`;
   }
 
   const groups = groupByDateBucket(filtered);
@@ -836,8 +836,8 @@ function renderGroupedNotificationsHtml(items) {
     .map(
       ([bucket, groupItems]) => `
         <div style="margin-bottom:16px;">
-          <div style="font-size:13px;font-weight:700;color:#d4d4d8;margin-bottom:8px;padding:0 2px;">${escapeHtml(bucket)}</div>
-          <div style="display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:13px;font-weight:700;color:#d4d4d8;margin-bottom:8px;padding:0 12px;">${escapeHtml(bucket)}</div>
+          <div style="display:flex;flex-direction:column;gap:0;">
             ${groupItems
               .map((item) => {
                 const initials = escapeHtml(
@@ -854,7 +854,7 @@ function renderGroupedNotificationsHtml(items) {
                 return `
                   <article
                     data-notif-id="${escapeHtml(item.id)}"
-                    style="display:flex;align-items:center;gap:12px;padding:12px;border-radius:16px;background:${item.read ? "rgba(14,14,18,0.72)" : "rgba(28,28,34,0.94)"};border:1px solid ${item.read ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.22)"};cursor:pointer;"
+                    style="display:flex;align-items:center;gap:12px;padding:12px;border-radius:0;background:${item.read ? "rgba(14,14,18,0.72)" : "rgba(28,28,34,0.94)"};border-bottom:1px solid rgba(255,255,255,0.08);cursor:pointer;"
                   >
                     <div style="position:relative;width:44px;height:44px;border-radius:999px;background:#27272a;color:#fff;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:visible;">
                       <div style="width:100%;height:100%;border-radius:999px;overflow:hidden;display:flex;align-items:center;justify-content:center;">${avatarHtml}</div>
@@ -924,11 +924,11 @@ export function renderActivityList(
   }
 
   container.innerHTML = `
-    <section style="padding:14px 12px 96px;color:#fff;">
+    <section style="padding:12px 0 96px;width:100%;color:#fff;">
       <button
         type="button"
         id="vz-messages-card-btn"
-        style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:20px;background:rgba(18,18,22,0.92);border:1px solid rgba(255,255,255,0.14);color:#fff;cursor:pointer;margin-bottom:18px;text-align:left;"
+        style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:0;background:rgba(18,18,22,0.92);border-top:1px solid rgba(255,255,255,0.14);border-bottom:1px solid rgba(255,255,255,0.14);border-left:none;border-right:none;color:#fff;cursor:pointer;margin-bottom:16px;text-align:left;"
       >
         <div style="display:flex;align-items:center;gap:12px;">
           <div style="position:relative;width:48px;height:48px;border-radius:999px;background:#18181b;border:1px solid rgba(255,255,255,0.16);display:flex;align-items:center;justify-content:center;font-size:18px;">
@@ -947,7 +947,7 @@ export function renderActivityList(
         <span style="font-size:20px;color:#a1a1aa;">${inboxExpanded ? "⌄" : "›"}</span>
       </button>
 
-      <div id="vz-inbox-drawer" style="display:${inboxExpanded ? "flex" : "none"};flex-direction:column;gap:10px;padding:12px;margin:-10px 0 18px;border-radius:18px;background:rgba(12,12,16,0.94);border:1px solid rgba(255,255,255,0.12);">
+      <div id="vz-inbox-drawer" style="display:${inboxExpanded ? "flex" : "none"};flex-direction:column;gap:10px;padding:12px;margin:-8px 0 16px;border-radius:0;background:rgba(12,12,16,0.94);border-bottom:1px solid rgba(255,255,255,0.12);">
         <input
           id="vz-inbox-to"
           type="text"
@@ -974,7 +974,7 @@ export function renderActivityList(
         </div>
       </div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 12px 12px;">
         <h2 style="font-size:28px;font-weight:800;letter-spacing:-0.02em;margin:0;">Activity</h2>
         <button
           type="button"
@@ -1244,4 +1244,3 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     }
   }
 }
-
