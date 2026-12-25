@@ -34,10 +34,6 @@ function ensureReelBufferStyles() {
     .vz-reel-buffer-overlay.hidden {
       display: none;
     }
-    .vz-reel-buffer-overlay[data-state="error"] {
-      pointer-events: auto;
-      cursor: pointer;
-    }
     .vz-reel-buffer-ring {
       width: 40px;
       height: 40px;
@@ -45,10 +41,6 @@ function ensureReelBufferStyles() {
       border: 3.5px solid rgba(255, 255, 255, 0.22);
       border-top-color: #ffffff;
       animation: vzReelSpin 0.78s linear infinite;
-    }
-    .vz-reel-buffer-overlay[data-state="error"] .vz-reel-buffer-ring {
-      animation: none;
-      border-color: rgba(248, 113, 113, 0.75);
     }
     .vz-reel-buffer-label {
       padding: 4px 11px;
@@ -699,10 +691,10 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
   let isScrubbing = false;
   let lastStepAt = 0;
 
-  const showBufferState = (state, text) => {
+  const showBufferState = () => {
     if (!overlay) return;
-    overlay.dataset.state = state;
-    if (overlayLabel) overlayLabel.textContent = text;
+    overlay.dataset.state = "buffering";
+    if (overlayLabel) overlayLabel.textContent = "Buffering...";
     overlay.classList.remove("hidden");
   };
 
@@ -718,10 +710,7 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
 
   const onWaiting = () => {
     if (videoEl.dataset.vzPausedByUser === "1" || videoEl.dataset.vzKilled === "1") return;
-    showBufferState(
-      typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "buffering",
-      typeof navigator !== "undefined" && navigator.onLine === false ? "No connection" : "Buffering..."
-    );
+    showBufferState();
   };
 
   const onStalled = () => {
@@ -729,47 +718,30 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
     if (stallTimer) clearTimeout(stallTimer);
     stallTimer = setTimeout(() => {
       if (!videoEl.paused && videoEl.readyState < 3) {
-        showBufferState(
-          typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "slow",
-          typeof navigator !== "undefined" && navigator.onLine === false
-            ? "No connection"
-            : "Slow network..."
-        );
+        showBufferState();
       }
     }, 1200);
   };
 
   const onError = () => {
     if (videoEl.dataset.vzDetached === "1" || videoEl.dataset.vzKilled === "1") return;
-    showBufferState("error", "Network issue — tap to retry");
+    showBufferState();
   };
 
   const onOffline = () => {
     if (!videoEl.paused || videoEl.readyState < 3) {
-      showBufferState("offline", "No connection");
+      showBufferState();
     }
   };
 
   const onOnline = () => {
-    if (overlay?.dataset.state === "offline" || (!videoEl.paused && videoEl.readyState < 3)) {
-      showBufferState("buffering", "Reconnecting...");
+    if (videoEl.dataset.vzPausedByUser === "1" || videoEl.dataset.vzKilled === "1") return;
+    if (!videoEl.paused && videoEl.readyState < 3) {
+      showBufferState();
       ensureVideoAttached(videoEl, { preload: "metadata" });
-      if (!videoEl.dataset.vzPausedByUser) {
-        attemptPlay(videoEl, { allowUnmuted: audioUnlocked, isAllowed: isActiveAllowed });
-      }
+      attemptPlay(videoEl, { allowUnmuted: audioUnlocked, isAllowed: isActiveAllowed });
     }
   };
-
-  overlay?.addEventListener("click", (e) => {
-    if (overlay.dataset.state !== "error") return;
-    e.preventDefault();
-    e.stopPropagation();
-    delete videoEl.dataset.vzPausedByUser;
-    delete videoEl.dataset.vzKilled;
-    showBufferState("buffering", "Retrying...");
-    ensureVideoAttached(videoEl, { preload: "metadata" });
-    attemptPlay(videoEl, { allowUnmuted: true, isAllowed: isActiveAllowed, ignoreUserPause: true });
-  });
 
   videoEl.addEventListener("waiting", onWaiting);
   videoEl.addEventListener("stalled", onStalled);
@@ -975,7 +947,7 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
       videoEl.volume = 1;
     }
     if (videoEl.readyState < 3) {
-      showBufferState("buffering", "Buffering...");
+      showBufferState();
     } else {
       hideBufferState();
     }
@@ -991,9 +963,7 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
     videoEl.muted = true;
     videoEl.volume = 0;
     stopFastForward();
-    if (overlay?.dataset.state !== "error") {
-      hideBufferState();
-    }
+    hideBufferState();
     if (singleTapTimer) {
       clearTimeout(singleTapTimer);
       singleTapTimer = null;
