@@ -10,6 +10,78 @@ const mediaTokens = new WeakMap();
 const trackedAudioContexts = new Set();
 const activeCleanupCallbacks = new Set();
 
+function ensureReelBufferStyles() {
+  if (typeof document === "undefined") return;
+  if (document.getElementById("vz-reel-buffer-style")) return;
+  const style = document.createElement("style");
+  style.id = "vz-reel-buffer-style";
+  style.textContent = `
+    @keyframes vzReelSpin {
+      to { transform: rotate(360deg); }
+    }
+    .vz-reel-buffer-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      pointer-events: none;
+      background: rgba(0, 0, 0, 0.22);
+    }
+    .vz-reel-buffer-overlay.hidden {
+      display: none;
+    }
+    .vz-reel-buffer-overlay[data-state="error"] {
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .vz-reel-buffer-ring {
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      border: 3.5px solid rgba(255, 255, 255, 0.22);
+      border-top-color: #ffffff;
+      animation: vzReelSpin 0.78s linear infinite;
+    }
+    .vz-reel-buffer-overlay[data-state="error"] .vz-reel-buffer-ring {
+      animation: none;
+      border-color: rgba(248, 113, 113, 0.75);
+    }
+    .vz-reel-buffer-label {
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.68);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function getOrCreateBufferOverlay(cardEl) {
+  if (!cardEl) return null;
+  ensureReelBufferStyles();
+
+  let overlay = /** @type {HTMLElement | null} */ (cardEl.querySelector(".vz-reel-buffer-overlay"));
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.className = "vz-reel-buffer-overlay hidden";
+    overlay.setAttribute("role", "status");
+    overlay.setAttribute("aria-live", "polite");
+    overlay.innerHTML = `
+      <div class="vz-reel-buffer-ring" aria-hidden="true"></div>
+      <span class="vz-reel-buffer-label">Buffering...</span>
+    `;
+    cardEl.appendChild(overlay);
+  }
+  return overlay;
+}
+
 export function isNativeMediaShell() {
   return isNativeApp();
 }
@@ -76,7 +148,7 @@ function getStoredVideoSrc(videoEl) {
   return String(videoEl.getAttribute("data-vz-src") || "").trim();
 }
 
-function ensureVideoAttached(videoEl, { preload = "auto" } = {}) {
+function ensureVideoAttached(videoEl, { preload = "metadata" } = {}) {
   if (!videoEl) return "";
   const targetSrc = getStoredVideoSrc(videoEl);
   if (!targetSrc) return "";
@@ -116,7 +188,6 @@ function detachVideoStream(videoEl) {
       videoEl.removeAttribute("src");
     }
     videoEl.preload = "none";
-    videoEl.load();
   } catch (_) {}
 }
 
@@ -157,9 +228,6 @@ function silenceAndPauseElement(el, { unload = false } = {}) {
       if ("preload" in el) {
         el.preload = "none";
       }
-      try {
-        el.load();
-      } catch (_) {}
     }
   } catch (_) {}
 }
@@ -277,7 +345,7 @@ function attemptPlay(videoEl, { allowUnmuted = false, isAllowed = () => true, ig
     return;
   }
 
-  const src = ensureVideoAttached(videoEl, { preload: "auto" });
+  const src = ensureVideoAttached(videoEl, { preload: "metadata" });
   if (!src) return;
 
   currentExclusiveVideo = videoEl;
@@ -416,7 +484,7 @@ export function unlockVideosOnFirstTap(rootEl, selector = "video.reel-video-el",
       delete activeVideo.dataset.vzKilled;
       currentExclusiveVideo = activeVideo;
       pauseOtherReelVideos(activeVideo, selector);
-      ensureVideoAttached(activeVideo, { preload: "auto" });
+      ensureVideoAttached(activeVideo, { preload: "metadata" });
       activeVideo.muted = false;
       activeVideo.volume = 1;
       if (!activeVideo.paused) {
@@ -454,7 +522,6 @@ export function observeReelVideos(
   let rafScheduled = false;
   let rafId = null;
 
-  // Only keep the first card attached on entry; detach all others until scrolled into view
   reelCards.forEach((card, idx) => {
     const vid = card.querySelector(videoSelector);
     if (!vid) return;
@@ -468,7 +535,7 @@ export function observeReelVideos(
 
   const firstVideo = reelCards[0]?.querySelector(videoSelector);
   if (firstVideo && !stopped && canRunHomePlayback(isActiveAllowed)) {
-    ensureVideoAttached(firstVideo, { preload: "auto" });
+    ensureVideoAttached(firstVideo, { preload: "metadata" });
     playVideoImmediate(firstVideo, () => !stopped && canRunHomePlayback(isActiveAllowed));
   }
 
@@ -527,7 +594,6 @@ export function observeReelVideos(
       playVideoImmediate(activeVid, () => !stopped && canRunHomePlayback(isActiveAllowed));
     }
 
-    // Strict single-active-load: detach every other card so mobile doesn't buffer unused videos
     reelCards.forEach((otherCard, otherIdx) => {
       if (otherIdx !== currentActiveIdx) {
         const otherVid = otherCard.querySelector(videoSelector);
@@ -602,6 +668,9 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
 
   getStoredVideoSrc(videoEl);
 
+  const overlay = getOrCreateBufferOverlay(cardEl);
+  const overlayLabel = overlay?.querySelector(".vz-reel-buffer-label") || null;
+
   const tapSurface = /** @type {HTMLElement | null} */ (cardEl.querySelector(".reel-gesture-layer"));
   const ffBadge = /** @type {HTMLElement | null} */ (cardEl.querySelector(".reel-ff-badge"));
   const centerTransport = /** @type {HTMLElement | null} */ (
@@ -618,6 +687,7 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
 
   let holdTimer = null;
   let singleTapTimer = null;
+  let stallTimer = null;
   let lastTapAt = 0;
   let lastTapSide = null;
   let isHoldingFastForward = false;
@@ -628,6 +698,86 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
   let activePointerId = null;
   let isScrubbing = false;
   let lastStepAt = 0;
+
+  const showBufferState = (state, text) => {
+    if (!overlay) return;
+    overlay.dataset.state = state;
+    if (overlayLabel) overlayLabel.textContent = text;
+    overlay.classList.remove("hidden");
+  };
+
+  const hideBufferState = () => {
+    if (stallTimer) {
+      clearTimeout(stallTimer);
+      stallTimer = null;
+    }
+    if (!overlay) return;
+    overlay.dataset.state = "ready";
+    overlay.classList.add("hidden");
+  };
+
+  const onWaiting = () => {
+    if (videoEl.dataset.vzPausedByUser === "1" || videoEl.dataset.vzKilled === "1") return;
+    showBufferState(
+      typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "buffering",
+      typeof navigator !== "undefined" && navigator.onLine === false ? "No connection" : "Buffering..."
+    );
+  };
+
+  const onStalled = () => {
+    if (videoEl.dataset.vzPausedByUser === "1" || videoEl.dataset.vzKilled === "1") return;
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      if (!videoEl.paused && videoEl.readyState < 3) {
+        showBufferState(
+          typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "slow",
+          typeof navigator !== "undefined" && navigator.onLine === false
+            ? "No connection"
+            : "Slow network..."
+        );
+      }
+    }, 1200);
+  };
+
+  const onError = () => {
+    if (videoEl.dataset.vzDetached === "1" || videoEl.dataset.vzKilled === "1") return;
+    showBufferState("error", "Network issue — tap to retry");
+  };
+
+  const onOffline = () => {
+    if (!videoEl.paused || videoEl.readyState < 3) {
+      showBufferState("offline", "No connection");
+    }
+  };
+
+  const onOnline = () => {
+    if (overlay?.dataset.state === "offline" || (!videoEl.paused && videoEl.readyState < 3)) {
+      showBufferState("buffering", "Reconnecting...");
+      ensureVideoAttached(videoEl, { preload: "metadata" });
+      if (!videoEl.dataset.vzPausedByUser) {
+        attemptPlay(videoEl, { allowUnmuted: audioUnlocked, isAllowed: isActiveAllowed });
+      }
+    }
+  };
+
+  overlay?.addEventListener("click", (e) => {
+    if (overlay.dataset.state !== "error") return;
+    e.preventDefault();
+    e.stopPropagation();
+    delete videoEl.dataset.vzPausedByUser;
+    delete videoEl.dataset.vzKilled;
+    showBufferState("buffering", "Retrying...");
+    ensureVideoAttached(videoEl, { preload: "metadata" });
+    attemptPlay(videoEl, { allowUnmuted: true, isAllowed: isActiveAllowed, ignoreUserPause: true });
+  });
+
+  videoEl.addEventListener("waiting", onWaiting);
+  videoEl.addEventListener("stalled", onStalled);
+  videoEl.addEventListener("canplay", hideBufferState);
+  videoEl.addEventListener("playing", hideBufferState);
+  videoEl.addEventListener("error", onError);
+  window.addEventListener("offline", onOffline);
+  window.addEventListener("online", onOnline);
 
   const clearGestureTimers = () => {
     if (holdTimer) {
@@ -683,7 +833,7 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
 
     delete videoEl.dataset.vzPausedByUser;
     delete videoEl.dataset.vzKilled;
-    ensureVideoAttached(videoEl, { preload: "auto" });
+    ensureVideoAttached(videoEl, { preload: "metadata" });
 
     const duration =
       Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : null;
@@ -738,7 +888,7 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
     delete videoEl.dataset.vzPausedByUser;
     delete videoEl.dataset.vzKilled;
     pauseOtherReelVideos(videoEl);
-    ensureVideoAttached(videoEl, { preload: "auto" });
+    ensureVideoAttached(videoEl, { preload: "metadata" });
     applyFastForwardRate();
     if (videoEl.paused) {
       attemptPlay(videoEl, { allowUnmuted: true, isAllowed: isActiveAllowed, ignoreUserPause: true });
@@ -824,6 +974,11 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
       videoEl.muted = false;
       videoEl.volume = 1;
     }
+    if (videoEl.readyState < 3) {
+      showBufferState("buffering", "Buffering...");
+    } else {
+      hideBufferState();
+    }
     syncPlayIcon();
     if (isHoldingFastForward) {
       applyFastForwardRate();
@@ -836,6 +991,9 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
     videoEl.muted = true;
     videoEl.volume = 0;
     stopFastForward();
+    if (overlay?.dataset.state !== "error") {
+      hideBufferState();
+    }
     if (singleTapTimer) {
       clearTimeout(singleTapTimer);
       singleTapTimer = null;
@@ -854,7 +1012,7 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
     seekRange.addEventListener("input", (e) => {
       e.stopPropagation();
       const targetTime = Number(seekRange.value || 0);
-      ensureVideoAttached(videoEl, { preload: "auto" });
+      ensureVideoAttached(videoEl, { preload: "metadata" });
       videoEl.currentTime = targetTime;
       if (timePill) {
         timePill.textContent = `${formatTime(targetTime)} / ${formatTime(videoEl.duration)}`;
@@ -982,9 +1140,17 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
 
   const cleanupGestures = () => {
     clearGestureTimers();
+    hideBufferState();
     stopFastForward();
     activePointerId = null;
     isScrubbing = false;
+    videoEl.removeEventListener("waiting", onWaiting);
+    videoEl.removeEventListener("stalled", onStalled);
+    videoEl.removeEventListener("canplay", hideBufferState);
+    videoEl.removeEventListener("playing", hideBufferState);
+    videoEl.removeEventListener("error", onError);
+    window.removeEventListener("offline", onOffline);
+    window.removeEventListener("online", onOnline);
   };
 
   return registerPlaybackCleanup(cleanupGestures);
