@@ -878,7 +878,7 @@ export async function openCreateModal(options = {}) {
       setSubmitLocked(true, "Uploading...");
       setPublishStatus(
         selectedMediaKind === "video"
-          ? "Uploading video to R2 (videos/)..."
+          ? "Uploading video..."
           : "Preparing photo..."
       );
 
@@ -898,7 +898,7 @@ export async function openCreateModal(options = {}) {
             uid,
             token,
             onProgress: (pct) => {
-              if (pct < 100) setPublishStatus(`Uploading video to R2... ${pct}%`);
+              if (pct < 100) setPublishStatus(`Uploading video... ${pct}%`);
             }
           });
           finalSrc = uploaded.videoUrl || "";
@@ -1043,3 +1043,4 @@ export async function openCreateModal(options = {}) {
   backdrop.classList.remove("hidden");
   await setType(currentType);
 }
+
