@@ -657,7 +657,10 @@ export async function uploadAvatarFile(file, { uid, token, timeoutMs = 60000 } =
   }
 }
 
-export async function uploadVideoFile(file, { uid, token, onProgress, timeoutMs = 120000 } = {}) {
+export async function uploadVideoFile(
+  file,
+  { uid, token, onProgress, timeoutMs = 300000, presignEndpoint = "/videos/upload-url" } = {}
+) {
   if (!file) throw new Error("No video file selected");
 
   const stored = readStoredSession();
@@ -669,42 +672,87 @@ export async function uploadVideoFile(file, { uid, token, onProgress, timeoutMs 
   }
 
   const baseUrl = getBackendUrl();
-  const params = new URLSearchParams({
-    uid: cleanUid,
-    filename: file.name || "clip.mp4"
+  const contentType = file.type || "video/mp4";
+  const filename = file.name || "clip.mp4";
+
+  const authHeaders = {};
+  if (effectiveToken) {
+    authHeaders["Authorization"] = `Bearer ${effectiveToken}`;
+  } else {
+    authHeaders["X-User-Id"] = cleanUid;
+  }
+
+  const xhrPut = (url, extraHeaders = {}) =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", url, true);
+      xhr.timeout = timeoutMs;
+
+      Object.entries(extraHeaders).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== "") xhr.setRequestHeader(k, String(v));
+      });
+
+      xhr.upload.onprogress = (evt) => {
+        if (!evt.lengthComputable || typeof onProgress !== "function") return;
+        const pct = Math.min(99, Math.max(1, Math.round((evt.loaded / evt.total) * 95) + 4));
+        onProgress(pct);
+      };
+
+      xhr.onerror = () => reject(new Error("Network error while uploading video."));
+      xhr.ontimeout = () => reject(new Error("Video upload timed out — please retry."));
+      xhr.onload = () => {
+        const raw = xhr.responseText || "";
+        let data = {};
+        try {
+          data = raw ? JSON.parse(raw) : {};
+        } catch (_) {}
+        if (xhr.status < 200 || xhr.status >= 300) {
+          reject(new Error(data.error || `Video upload failed (${xhr.status})`));
+          return;
+        }
+        resolve({ status: xhr.status, data });
+      };
+
+      xhr.send(file);
+    });
+
+  if (typeof onProgress === "function") onProgress(3);
+
+  try {
+    const presignRes = await backendRequest(presignEndpoint, {
+      method: "POST",
+      uid: cleanUid,
+      token: effectiveToken,
+      body: { uid: cleanUid, filename, contentType, size: file.size },
+      timeoutMs: 20000
+    });
+
+    if (presignRes?.uploadUrl && presignRes?.videoUrl) {
+      await xhrPut(presignRes.uploadUrl, { "Content-Type": contentType });
+      if (typeof onProgress === "function") onProgress(100);
+      return {
+        ok: true,
+        key: presignRes.key || "",
+        videoUrl: presignRes.videoUrl
+      };
+    }
+  } catch (err) {
+    if (err?.status && ![404, 405, 501].includes(err.status)) {
+      throw err;
+    }
+  }
+
+  const params = new URLSearchParams({ uid: cleanUid, filename });
+  const { data } = await xhrPut(`${baseUrl}/videos/upload?${params.toString()}`, {
+    ...authHeaders,
+    "Content-Type": contentType
   });
 
-  const headers = {
-    "Content-Type": file.type || "video/mp4"
-  };
-
-  if (effectiveToken) {
-    headers["Authorization"] = `Bearer ${effectiveToken}`;
-  } else {
-    headers["X-User-Id"] = cleanUid;
+  if (data.ok === false || !data?.videoUrl) {
+    throw new Error(data.error || "Video upload failed");
   }
-
-  if (typeof onProgress === "function") onProgress(10);
-
-  const timeout = createTimeoutController(timeoutMs);
-  try {
-    const res = await fetch(`${baseUrl}/videos/upload?${params.toString()}`, {
-      method: "PUT",
-      headers,
-      body: file,
-      signal: timeout.signal
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false || !data?.videoUrl) {
-      throw new Error(data.error || `Video upload failed (${res.status})`);
-    }
-    if (typeof onProgress === "function") onProgress(100);
-    return data;
-  } catch (err) {
-    throw normalizeNetworkError(err, "Video upload timed out — please retry.");
-  } finally {
-    timeout.clear();
-  }
+  if (typeof onProgress === "function") onProgress(100);
+  return data;
 }
 
 export async function fetchVideosBackend({ uid, token, allUsers = false, timeoutMs = 25000 } = {}) {
