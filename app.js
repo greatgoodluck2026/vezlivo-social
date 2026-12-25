@@ -23,6 +23,8 @@ let hydratingAccount = false;
 let pendingOpenItem = null;
 let stealthReturnPage = null;
 let stealthOverlayEl = null;
+let lastOpenedItemKey = "";
+let lastOpenedAt = 0;
 
 export function isHomePageActive() {
   return activePage === "home" && homeSessionActive && !document.hidden;
@@ -181,24 +183,44 @@ function hideSplashFallback() {
   splash.style.display = "none";
 }
 
-function closeStealthOverlay() {
-  if (!stealthOverlayEl) return;
+function removeMediaModalById(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
   try {
-    stealthOverlayEl.querySelectorAll("video, audio").forEach((el) => {
+    el.querySelectorAll("video, audio").forEach((m) => {
       try {
-        el.pause();
-        el.removeAttribute("src");
-        el.load();
+        m.pause();
+        m.removeAttribute("src");
+        m.load();
       } catch (_) {}
     });
-    stealthOverlayEl.remove();
+    el.remove();
   } catch (_) {}
-  stealthOverlayEl = null;
+}
+
+function closeStealthOverlay() {
+  if (stealthOverlayEl) {
+    try {
+      stealthOverlayEl.querySelectorAll("video, audio").forEach((el) => {
+        try {
+          el.pause();
+          el.removeAttribute("src");
+          el.load();
+        } catch (_) {}
+      });
+      stealthOverlayEl.remove();
+    } catch (_) {}
+    stealthOverlayEl = null;
+  }
+  removeMediaModalById("vz-stealth-media-modal");
   stealthReturnPage = null;
 }
 
 function openStealthMediaModal(openItem, onClose) {
+  // Tear down any existing modals and silence all background media first
   closeStealthOverlay();
+  removeMediaModalById("vz-profile-video-modal");
+  stopActiveVideos(document, { unload: true });
 
   const overlay = document.createElement("div");
   overlay.id = "vz-stealth-media-modal";
@@ -239,6 +261,22 @@ function openStealthMediaModal(openItem, onClose) {
     video.autoplay = true;
     video.style.cssText =
       "width:100%;max-height:72vh;border-radius:14px;background:#09090b;display:block;";
+    video.addEventListener("error", () => {
+      if (openItem.posterUrl) {
+        const img = document.createElement("img");
+        img.src = openItem.posterUrl;
+        img.alt = openItem.actor || "Media";
+        img.style.cssText =
+          "width:100%;max-height:72vh;object-fit:contain;border-radius:14px;background:#09090b;display:block;";
+        video.replaceWith(img);
+      } else {
+        const msg = document.createElement("div");
+        msg.textContent = "Video unavailable";
+        msg.style.cssText =
+          "padding:24px;text-align:center;color:#a1a1aa;background:#09090b;border-radius:14px;";
+        video.replaceWith(msg);
+      }
+    });
     overlay.append(video);
     void video.play().catch(() => {});
   } else if (openItem.posterUrl) {
@@ -333,6 +371,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (!stealth) {
         closeStealthOverlay();
+        removeMediaModalById("vz-profile-video-modal");
+        pendingOpenItem = null;
         stealthReturnPage = null;
       }
 
@@ -393,6 +433,22 @@ document.addEventListener("DOMContentLoaded", () => {
       const posterUrl = String(item.posterUrl || "").trim();
       const actor = String(item.actor || "").trim();
       const kind = String(detail.kind || item.itemKind || "video").toLowerCase();
+      const sourcePage = String(detail.sourcePage || "").trim();
+
+      // Ignore stale opens dispatched after the user already left Activity
+      if (sourcePage === "activity" && activePage !== "activity") {
+        return;
+      }
+
+      // Deduplicate rapid duplicate events for the same item
+      const openKey = `${itemId}|${videoUrl}`;
+      const now = Date.now();
+      if (openKey && openKey === lastOpenedItemKey && now - lastOpenedAt < 600) {
+        return;
+      }
+      lastOpenedItemKey = openKey;
+      lastOpenedAt = now;
+
       const fromActivity = activePage === "activity";
 
       pendingOpenItem = {
@@ -421,6 +477,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       if (typeof window.vezlivoOpenItem === "function") {
+        closeStealthOverlay();
+        stopActiveVideos(document, { unload: true });
         window.vezlivoOpenItem(pendingOpenItem);
         return;
       }
@@ -466,6 +524,7 @@ document.addEventListener("DOMContentLoaded", () => {
     window.addEventListener("vezlivo:account-logged-out", () => {
       window.vezlivoAuth?.close?.();
       closeStealthOverlay();
+      removeMediaModalById("vz-profile-video-modal");
       stealthReturnPage = null;
       if (!viewContainer) return;
       const seq = ++navigationSeq;
@@ -534,6 +593,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         ++navigationSeq;
         closeStealthOverlay();
+        removeMediaModalById("vz-profile-video-modal");
         stealthReturnPage = null;
         activePage = "create";
         homeSessionActive = false;
