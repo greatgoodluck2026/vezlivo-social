@@ -12,6 +12,7 @@ let inboxExpanded = false;
 let lastRenderArgs = null;
 let catalogCache = { fetchedAt: 0, byId: new Map() };
 let cleanupActivityListeners = null;
+let activityOpenSeq = 0;
 
 function getOwnerScopeKey(user) {
   const u = user || readStoredSession?.() || null;
@@ -395,7 +396,7 @@ function normalizePlayableVideoUrl(rawUrl) {
   return "";
 }
 
-async function resolveFreshVideoMeta(item) {
+async function resolveFreshVideoMeta(item, signal = null) {
   const kind = String(item?.itemKind || item?.kind || "video").toLowerCase();
   const id = String(item?.itemId || "").trim();
   const cacheKey = `${kind}:${id}`;
@@ -422,9 +423,10 @@ async function resolveFreshVideoMeta(item) {
     catalogCache.fetchedAt = now;
     try {
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const fetchOpts = signal ? { headers, signal } : { headers };
       const [videosRes, likesRes] = await Promise.allSettled([
-        fetch(`${apiBase}/videos`, { headers }),
-        token ? fetch(`${apiBase}/me/likes?kind=video`, { headers }) : Promise.resolve(null)
+        fetch(`${apiBase}/videos`, fetchOpts),
+        token ? fetch(`${apiBase}/me/likes?kind=video`, fetchOpts) : Promise.resolve(null)
       ]);
 
       const collect = (list) => {
@@ -998,15 +1000,30 @@ export function renderActivityList(
   `;
 
   const notifById = new Map(notifications.map((n) => [String(n.id), n]));
+  const mountSeq = activityOpenSeq;
+  let openController = null;
 
   const openNotificationItem = async (item) => {
-    if (!item) return;
+    if (!item || !container.isConnected) return;
     markNotificationAsRead(item.id);
     renderActivityList(container, lastRenderArgs);
 
     if (!item.itemId && !item.videoUrl) return;
 
-    const resolved = await resolveFreshVideoMeta(item);
+    openController?.abort();
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    openController = controller;
+    const seqAtStart = ++activityOpenSeq;
+
+    const resolved = await resolveFreshVideoMeta(item, controller?.signal || null);
+    if (
+      seqAtStart !== activityOpenSeq ||
+      mountSeq !== activityOpenSeq - 1 ||
+      !container.isConnected
+    ) {
+      return;
+    }
+
     const mergedItem = {
       ...item,
       videoUrl: resolved.videoUrl || item.videoUrl || "",
@@ -1017,23 +1034,11 @@ export function renderActivityList(
       id: mergedItem.itemId,
       kind: mergedItem.itemKind || "video",
       videoUrl: mergedItem.videoUrl,
+      sourcePage: "activity",
       item: mergedItem
     };
 
     window.dispatchEvent(new CustomEvent("vezlivo:open-item", { detail }));
-
-    if (typeof window.vezlivoOpenItem !== "function") {
-      window.dispatchEvent(
-        new CustomEvent("vezlivo:navigate", {
-          detail: {
-            page: "activity",
-            itemId: detail.id,
-            kind: detail.kind,
-            videoUrl: detail.videoUrl
-          }
-        })
-      );
-    }
   };
 
   container.querySelector("#vz-messages-card-btn")?.addEventListener("click", () => {
@@ -1129,6 +1134,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
   if (!container) return;
 
   cleanupActivityListeners?.();
+  activityOpenSeq += 1;
 
   const initialUser = ctx.currentUser || readStoredSession?.() || null;
   const nextScope = getOwnerScopeKey(initialUser);
@@ -1215,6 +1221,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
   window.addEventListener("vezlivo:like-toggled", onLikeToggled);
 
   cleanupActivityListeners = () => {
+    activityOpenSeq += 1;
     window.removeEventListener("vezlivo:account-hydrated", onHydrated);
     window.removeEventListener("vezlivo:like-toggled", onLikeToggled);
   };
@@ -1237,3 +1244,4 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     }
   }
 }
+
