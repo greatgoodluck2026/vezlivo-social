@@ -10,6 +10,8 @@ let activeNotificationOwnerKey = "";
 let activeFilter = "all";
 let inboxExpanded = false;
 let lastRenderArgs = null;
+let catalogCache = { fetchedAt: 0, byId: new Map() };
+let cleanupActivityListeners = null;
 
 function getOwnerScopeKey(user) {
   const u = user || readStoredSession?.() || null;
@@ -341,25 +343,101 @@ function buildMediaLookup(posts = [], clips = []) {
   const map = new Map();
   for (const clip of Array.isArray(clips) ? clips : []) {
     if (!clip?.id) continue;
-    map.set(`video:${String(clip.id)}`, {
-      itemKind: "video",
-      itemId: String(clip.id),
-      videoUrl: String(clip.videoUrl || clip.src || clip.url || "").trim(),
-      posterUrl: String(clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || "").trim(),
-      thumbText: String(clip.caption || clip.text || clip.title || "Reel").trim()
-    });
+    const videoUrl = String(clip.videoUrl || clip.src || clip.url || "").trim();
+    const posterUrl = String(clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || "").trim();
+    const thumbText = String(clip.caption || clip.text || clip.title || "Reel").trim();
+    const entry = { itemKind: "video", itemId: String(clip.id), videoUrl, posterUrl, thumbText };
+    map.set(`video:${String(clip.id)}`, entry);
+    if (videoUrl) catalogCache.byId.set(`video:${String(clip.id)}`, entry);
   }
   for (const post of Array.isArray(posts) ? posts : []) {
     if (!post?.id) continue;
-    map.set(`post:${String(post.id)}`, {
+    const entry = {
       itemKind: "post",
       itemId: String(post.id),
       videoUrl: String(post.videoUrl || "").trim(),
       posterUrl: String(post.imageUrl || post.posterUrl || post.thumbUrl || "").trim(),
       thumbText: String(post.text || post.caption || "Post").trim()
-    });
+    };
+    map.set(`post:${String(post.id)}`, entry);
   }
   return map;
+}
+
+function normalizePlayableVideoUrl(rawUrl) {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return "";
+  if (clean.startsWith("http://") || clean.startsWith("https://") || clean.startsWith("/videos/")) {
+    return clean;
+  }
+  return "";
+}
+
+async function resolveFreshVideoMeta(item) {
+  const kind = String(item?.itemKind || item?.kind || "video").toLowerCase();
+  const id = String(item?.itemId || "").trim();
+  const cacheKey = `${kind}:${id}`;
+  const existingUrl = normalizePlayableVideoUrl(item?.videoUrl);
+
+  if (id && catalogCache.byId.has(cacheKey)) {
+    const cached = catalogCache.byId.get(cacheKey);
+    if (cached?.videoUrl) {
+      return {
+        videoUrl: cached.videoUrl,
+        posterUrl: item?.posterUrl || cached.posterUrl || ""
+      };
+    }
+  }
+
+  const apiBase = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+  const token = String(getStoredAuthToken?.() || readStoredSession?.()?.token || "").trim();
+  if (!apiBase || !id) {
+    return { videoUrl: existingUrl, posterUrl: String(item?.posterUrl || "").trim() };
+  }
+
+  const now = Date.now();
+  if (now - catalogCache.fetchedAt > 30_000) {
+    catalogCache.fetchedAt = now;
+    try {
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const [videosRes, likesRes] = await Promise.allSettled([
+        fetch(`${apiBase}/videos`, { headers }),
+        token ? fetch(`${apiBase}/me/likes?kind=video`, { headers }) : Promise.resolve(null)
+      ]);
+
+      const collect = (list) => {
+        if (!Array.isArray(list)) return;
+        for (const v of list) {
+          if (!v?.id) continue;
+          const vUrl = normalizePlayableVideoUrl(v.videoUrl || v.src || v.url || "");
+          if (!vUrl) continue;
+          catalogCache.byId.set(`video:${String(v.id)}`, {
+            itemKind: "video",
+            itemId: String(v.id),
+            videoUrl: vUrl,
+            posterUrl: String(v.posterUrl || v.thumbUrl || v.thumbnailUrl || "").trim()
+          });
+        }
+      };
+
+      if (videosRes.status === "fulfilled" && videosRes.value?.ok) {
+        const d = await videosRes.value.json().catch(() => ({}));
+        collect(d?.videos);
+      }
+      if (likesRes.status === "fulfilled" && likesRes.value?.ok) {
+        const d = await likesRes.value.json().catch(() => ({}));
+        collect(d?.videos);
+      }
+    } catch {
+      // Keep existing URL if lookup fails
+    }
+  }
+
+  const fresh = id ? catalogCache.byId.get(cacheKey) : null;
+  return {
+    videoUrl: fresh?.videoUrl || existingUrl,
+    posterUrl: String(item?.posterUrl || fresh?.posterUrl || "").trim()
+  };
 }
 
 function collectActivityNotifications(
@@ -883,34 +961,30 @@ export function renderActivityList(
 
   const notifById = new Map(notifications.map((n) => [String(n.id), n]));
 
-  const openNotificationItem = (item) => {
+  const openNotificationItem = async (item) => {
     if (!item) return;
     markNotificationAsRead(item.id);
-    if (item.itemId || item.videoUrl) {
-      window.dispatchEvent(
-        new CustomEvent("vezlivo:open-item", {
-          detail: {
-            id: item.itemId,
-            kind: item.itemKind || "video",
-            videoUrl: item.videoUrl || "",
-            item
-          }
-        })
-      );
-      if (typeof window.vezlivoOpenItem !== "function") {
-        window.dispatchEvent(
-          new CustomEvent("vezlivo:navigate", {
-            detail: {
-              page: "home",
-              itemId: item.itemId,
-              kind: item.itemKind || "video",
-              videoUrl: item.videoUrl || ""
-            }
-          })
-        );
-      }
-    }
     renderActivityList(container, lastRenderArgs);
+
+    if (!item.itemId && !item.videoUrl) return;
+
+    const resolved = await resolveFreshVideoMeta(item);
+    const mergedItem = {
+      ...item,
+      videoUrl: resolved.videoUrl || item.videoUrl || "",
+      posterUrl: resolved.posterUrl || item.posterUrl || ""
+    };
+
+    window.dispatchEvent(
+      new CustomEvent("vezlivo:open-item", {
+        detail: {
+          id: mergedItem.itemId,
+          kind: mergedItem.itemKind || "video",
+          videoUrl: mergedItem.videoUrl,
+          item: mergedItem
+        }
+      })
+    );
   };
 
   container.querySelector("#vz-messages-card-btn")?.addEventListener("click", () => {
@@ -945,7 +1019,7 @@ export function renderActivityList(
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const id = btn.getAttribute("data-open-notif-media");
-      openNotificationItem(notifById.get(String(id)));
+      void openNotificationItem(notifById.get(String(id)));
     });
   });
 
@@ -953,11 +1027,12 @@ export function renderActivityList(
     row.addEventListener("click", () => {
       const id = row.getAttribute("data-notif-id");
       const item = notifById.get(String(id));
-      if (id) markNotificationAsRead(id);
-      if (item && (item.itemId || item.videoUrl)) {
-        openNotificationItem(item);
+      if (!item) return;
+      if (item.itemId || item.videoUrl) {
+        void openNotificationItem(item);
         return;
       }
+      markNotificationAsRead(id);
       renderActivityList(container, lastRenderArgs);
     });
   });
@@ -999,6 +1074,8 @@ export function renderActivityList(
 
 export async function mountActivity(container, onSyncFeed, ctx = {}) {
   if (!container) return;
+
+  cleanupActivityListeners?.();
 
   const initialUser = ctx.currentUser || readStoredSession?.() || null;
   const nextScope = getOwnerScopeKey(initialUser);
@@ -1076,6 +1153,11 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     }
   };
   window.addEventListener("vezlivo:like-toggled", onLikeToggled);
+
+  cleanupActivityListeners = () => {
+    window.removeEventListener("vezlivo:account-hydrated", onHydrated);
+    window.removeEventListener("vezlivo:like-toggled", onLikeToggled);
+  };
 
   const remoteNotifs = await fetchNotificationsFromBackend(initialUser);
   if (remoteNotifs && container.isConnected) {
