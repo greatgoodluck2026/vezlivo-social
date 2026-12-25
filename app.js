@@ -22,6 +22,7 @@ let homeSessionActive = true;
 let hydratingAccount = false;
 let pendingOpenItem = null;
 let stealthReturnPage = null;
+let stealthOverlayEl = null;
 
 export function isHomePageActive() {
   return activePage === "home" && homeSessionActive && !document.hidden;
@@ -180,6 +181,89 @@ function hideSplashFallback() {
   splash.style.display = "none";
 }
 
+function closeStealthOverlay() {
+  if (!stealthOverlayEl) return;
+  try {
+    stealthOverlayEl.querySelectorAll("video, audio").forEach((el) => {
+      try {
+        el.pause();
+        el.removeAttribute("src");
+        el.load();
+      } catch (_) {}
+    });
+    stealthOverlayEl.remove();
+  } catch (_) {}
+  stealthOverlayEl = null;
+  stealthReturnPage = null;
+}
+
+function openStealthMediaModal(openItem, onClose) {
+  closeStealthOverlay();
+
+  const overlay = document.createElement("div");
+  overlay.id = "vz-stealth-media-modal";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.style.cssText =
+    "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.88);display:flex;flex-direction:column;justify-content:center;padding:16px;gap:12px;";
+
+  const header = document.createElement("div");
+  header.style.cssText =
+    "display:flex;align-items:center;justify-content:space-between;gap:12px;color:#fff;";
+
+  const titleWrap = document.createElement("div");
+  const titleEl = document.createElement("div");
+  titleEl.textContent = openItem.actor || "Video";
+  titleEl.style.cssText = "font-size:16px;font-weight:800;line-height:1.2;";
+  const subEl = document.createElement("div");
+  subEl.textContent = openItem.kind === "post" ? "Post" : "Video";
+  subEl.style.cssText = "font-size:12px;color:#a1a1aa;";
+  titleWrap.append(titleEl, subEl);
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.textContent = "✕";
+  closeBtn.style.cssText =
+    "width:40px;height:40px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:rgba(24,24,28,0.95);color:#fff;font-size:18px;cursor:pointer;flex-shrink:0;";
+
+  header.append(titleWrap, closeBtn);
+  overlay.append(header);
+
+  if (openItem.videoUrl) {
+    const video = document.createElement("video");
+    video.src = openItem.videoUrl;
+    if (openItem.posterUrl) video.poster = openItem.posterUrl;
+    video.controls = true;
+    video.playsInline = true;
+    video.autoplay = true;
+    video.style.cssText =
+      "width:100%;max-height:72vh;border-radius:14px;background:#09090b;display:block;";
+    overlay.append(video);
+    void video.play().catch(() => {});
+  } else if (openItem.posterUrl) {
+    const img = document.createElement("img");
+    img.src = openItem.posterUrl;
+    img.alt = openItem.actor || "Media";
+    img.style.cssText =
+      "width:100%;max-height:72vh;object-fit:contain;border-radius:14px;background:#09090b;display:block;";
+    overlay.append(img);
+  }
+
+  const finishClose = () => {
+    closeStealthOverlay();
+    if (typeof onClose === "function") onClose();
+  };
+
+  closeBtn.addEventListener("click", finishClose);
+  overlay.addEventListener("click", (ev) => {
+    if (ev.target === overlay) finishClose();
+  });
+
+  stealthOverlayEl = overlay;
+  document.body.appendChild(overlay);
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   try {
     document.body.classList.toggle("vezlivo-native", isNativeApp());
@@ -248,6 +332,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       if (!stealth) {
+        closeStealthOverlay();
         stealthReturnPage = null;
       }
 
@@ -265,6 +350,15 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     window.addEventListener("popstate", (event) => {
+      if (stealthOverlayEl) {
+        const returnTo = stealthReturnPage;
+        closeStealthOverlay();
+        if (returnTo && PAGES[returnTo]) {
+          const seq = ++navigationSeq;
+          renderPageNow(returnTo, seq, { stealth: false });
+        }
+        return;
+      }
       const statePage = event?.state?.vzPage;
       if (statePage && PAGES[statePage]) {
         stealthReturnPage = null;
@@ -299,6 +393,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const posterUrl = String(item.posterUrl || "").trim();
       const actor = String(item.actor || "").trim();
       const kind = String(detail.kind || item.itemKind || "video").toLowerCase();
+      const fromActivity = activePage === "activity";
 
       pendingOpenItem = {
         id: itemId,
@@ -307,19 +402,31 @@ document.addEventListener("DOMContentLoaded", () => {
         posterUrl,
         actor,
         item,
-        fromActivity: activePage === "activity"
+        fromActivity
       };
+
+      if (fromActivity) {
+        stealthReturnPage = "activity";
+        setActiveNav("activity", navButtons, "activity");
+        openStealthMediaModal(pendingOpenItem, () => {
+          pendingOpenItem = null;
+          if (activePage !== "activity") {
+            const seq = ++navigationSeq;
+            renderPageNow("activity", seq, { stealth: false });
+          } else {
+            setActiveNav("activity", navButtons, "activity");
+          }
+        });
+        return;
+      }
 
       if (typeof window.vezlivoOpenItem === "function") {
         window.vezlivoOpenItem(pendingOpenItem);
         return;
       }
 
-      stealthReturnPage = activePage === "activity" ? "activity" : null;
-      void navigateTo("profile", {
-        pushHistory: stealthReturnPage === "activity",
-        stealth: Boolean(stealthReturnPage)
-      });
+      stealthReturnPage = null;
+      void navigateTo("profile", { pushHistory: false, stealth: false });
     });
 
     window.addEventListener("vezlivo:open-auth", (e) => {
@@ -358,6 +465,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     window.addEventListener("vezlivo:account-logged-out", () => {
       window.vezlivoAuth?.close?.();
+      closeStealthOverlay();
       stealthReturnPage = null;
       if (!viewContainer) return;
       const seq = ++navigationSeq;
@@ -425,6 +533,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         ++navigationSeq;
+        closeStealthOverlay();
         stealthReturnPage = null;
         activePage = "create";
         homeSessionActive = false;
