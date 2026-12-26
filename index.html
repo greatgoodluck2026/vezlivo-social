@@ -8,8 +8,8 @@
 
   <!-- Paste verification meta or script tags (e.g., from Bitdefender) below -->
 
-  <link rel="stylesheet" href="./styles.css?v=12" />
-  <link rel="stylesheet" href="./comments.css?v=2" />
+  <link rel="stylesheet" href="./styles.css?v=13" />
+  <link rel="stylesheet" href="./comments.css?v=4" />
   <script>
     window.addEventListener("error", (e) => {
       const msg = e?.error?.message || e?.message || String(e || "Unknown error");
@@ -74,48 +74,6 @@
     </nav>
   </div>
 
-  <script type="module" src="./app.js?v=17"></script>
-
-  <script>
-    (() => {
-      const box = document.createElement("div");
-      box.id = "vz-debug-tap";
-      box.style.cssText =
-        "position:fixed;left:8px;right:8px;bottom:76px;z-index:2147483647;background:rgba(15,23,42,0.94);color:#fff;font:12px/1.35 monospace;padding:8px 10px;border-radius:10px;border:1px solid rgba(255,255,255,0.25);max-height:120px;overflow:auto;";
-      box.textContent = "Tap debug ready";
-      document.body.appendChild(box);
-
-      const log = (msg) => {
-        const line = `${new Date().toLocaleTimeString()} ${msg}`;
-        box.textContent = `${line}\n${box.textContent}`.slice(0, 650);
-      };
-
-      window.addEventListener("error", (e) => {
-        log(`ERR: ${e.message || e.type} @ ${(e.filename || "").split("/").pop()}:${e.lineno || 0}`);
-      });
-      window.addEventListener("unhandledrejection", (e) => {
-        log(`REJ: ${e.reason?.message || e.reason || "rejection"}`);
-      });
-
-      document.addEventListener(
-        "click",
-        (e) => {
-          const btn = e.target instanceof Element ? e.target.closest(".comment-toggle-btn") : null;
-          if (!btn) return;
-          const kind = btn.getAttribute("data-kind");
-          const id = btn.getAttribute("data-id");
-          const panel = document.getElementById(`home-comments-${kind}-${id}`);
-          setTimeout(() => {
-            const disp = panel ? getComputedStyle(panel).display : "none";
-            const rect = panel ? Math.round(panel.getBoundingClientRect().height) : 0;
-            log(
-              `btn=${kind}:${id} panel=${Boolean(panel)} open=${Boolean(panel?.classList.contains("open"))} disp=${disp} h=${rect} body=${document.body.className}`
-            );
-          }, 80);
-        },
-        true
-      );
-    })();
-  </script>
+  <script type="module" src="./app.js?v=19"></script>
 </body>
 </html>
