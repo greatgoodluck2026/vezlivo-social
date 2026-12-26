@@ -11,10 +11,13 @@
   <link rel="stylesheet" href="./styles.css?v=11" />
   <script>
     window.addEventListener("error", (e) => {
-      alert("ERROR: " + (e.message || e) + " (" + (e.filename || "") + ":" + (e.lineno || "") + ")");
+      const msg = e?.error?.message || e?.message || String(e || "Unknown error");
+      const loc = `${e?.filename || ""}:${e?.lineno || ""}`;
+      console.error("Vezlivo window error:", msg, loc, e?.error || e);
     });
     window.addEventListener("unhandledrejection", (e) => {
-      alert("PROMISE ERROR: " + (e.reason?.message || e.reason || "Unhandled rejection"));
+      const reason = e?.reason?.message || e?.reason || "Unhandled rejection";
+      console.error("Vezlivo unhandled rejection:", reason, e?.reason || e);
     });
   </script>
 </head>
@@ -70,6 +73,6 @@
     </nav>
   </div>
 
-  <script type="module" src="./app.js?v=14"></script>
+  <script type="module" src="./app.js?v=15"></script>
 </body>
 </html>
