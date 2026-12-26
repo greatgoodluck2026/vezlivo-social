@@ -9,17 +9,112 @@
   <!-- Paste verification meta or script tags (e.g., from Bitdefender) below -->
 
   <link rel="stylesheet" href="./styles.css?v=13" />
-  <link rel="stylesheet" href="./comments.css?v=4" />
+  <link rel="stylesheet" href="./comments.css?v=6" />
   <script>
-    window.addEventListener("error", (e) => {
-      const msg = e?.error?.message || e?.message || String(e || "Unknown error");
-      const loc = `${e?.filename || ""}:${e?.lineno || ""}`;
-      console.error("Vezlivo window error:", msg, loc, e?.error || e);
-    });
-    window.addEventListener("unhandledrejection", (e) => {
-      const reason = e?.reason?.message || e?.reason || "Unhandled rejection";
-      console.error("Vezlivo unhandled rejection:", reason, e?.reason || e);
-    });
+    (function () {
+      const logs = [];
+      let diagEl = null;
+      let logPre = null;
+
+      function pushLog(kind, detail) {
+        const line = `[${kind}] ${detail}`;
+        logs.push(line);
+        if (logs.length > 40) logs.shift();
+        if (logPre) logPre.textContent = logs.join("\n");
+        try {
+          console.error(line);
+        } catch (_) {}
+      }
+
+      function ensureDiagBox() {
+        if (diagEl || !document.body) return;
+        diagEl = document.createElement("div");
+        diagEl.id = "vz-boot-diag";
+        diagEl.style.cssText =
+          "position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;max-height:45vh;overflow:auto;background:rgba(10,12,20,0.96);color:#f8fafc;border:1px solid rgba(255,255,255,0.22);border-radius:12px;padding:10px;font:12px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;box-shadow:0 12px 32px rgba(0,0,0,0.65);";
+
+        diagEl.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+            <strong style="color:#38bdf8;">Boot Diag</strong>
+            <div style="display:flex;gap:6px;">
+              <button type="button" id="vz-diag-dismiss" style="padding:3px 8px;border-radius:6px;border:0;background:#2563eb;color:#fff;font-size:11px;">Hide Splash</button>
+              <button type="button" id="vz-diag-copy" style="padding:3px 8px;border-radius:6px;border:0;background:#334155;color:#fff;font-size:11px;">Copy</button>
+              <button type="button" id="vz-diag-close" style="padding:3px 8px;border-radius:6px;border:0;background:#475569;color:#fff;font-size:11px;">✕</button>
+            </div>
+          </div>
+          <pre id="vz-diag-pre" style="margin:0;white-space:pre-wrap;word-break:break-word;"></pre>
+        `;
+
+        logPre = diagEl.querySelector("#vz-diag-pre");
+        if (logPre) logPre.textContent = logs.join("\n");
+
+        diagEl.addEventListener("click", (ev) => {
+          const target = ev.target instanceof Element ? ev.target : null;
+          if (!target) return;
+          if (target.id === "vz-diag-close") {
+            diagEl?.remove();
+            diagEl = null;
+            logPre = null;
+          } else if (target.id === "vz-diag-copy") {
+            navigator.clipboard?.writeText(logs.join("\n")).catch(() => {});
+          } else if (target.id === "vz-diag-dismiss") {
+            const splash = document.getElementById("splash-screen");
+            if (splash) {
+              splash.style.setProperty("display", "none", "important");
+              splash.style.setProperty("opacity", "0", "important");
+              splash.style.setProperty("pointer-events", "none", "important");
+            }
+            pushLog("diag", "Splash dismissed manually");
+          }
+        });
+
+        document.body.appendChild(diagEl);
+      }
+
+      window.addEventListener(
+        "error",
+        (e) => {
+          if (
+            e.target &&
+            e.target !== window &&
+            (e.target.tagName === "SCRIPT" || e.target.tagName === "LINK")
+          ) {
+            const url = e.target.src || e.target.href || "unknown";
+            pushLog("asset", `${e.target.tagName} failed: ${url}`);
+          } else {
+            const msg = e?.error?.message || e?.message || String(e || "Unknown error");
+            const loc = `${e?.filename || ""}:${e?.lineno || 0}`;
+            pushLog("error", `${msg} @ ${loc}`);
+          }
+          ensureDiagBox();
+        },
+        true
+      );
+
+      window.addEventListener("unhandledrejection", (e) => {
+        const r = e?.reason;
+        const msg = r && (r.stack || r.message) ? r.stack || r.message : String(r || "Unhandled rejection");
+        pushLog("promise", msg);
+        ensureDiagBox();
+      });
+
+      window.addEventListener("DOMContentLoaded", () => {
+        pushLog("boot", `DOM ready (${location.pathname})`);
+        setTimeout(() => {
+          const splash = document.getElementById("splash-screen");
+          const appView = document.getElementById("app-view");
+          const visible =
+            splash &&
+            getComputedStyle(splash).display !== "none" &&
+            getComputedStyle(splash).opacity !== "0";
+          const appChildren = appView ? appView.children.length : 0;
+          if (visible || appChildren === 0) {
+            pushLog("watch", `Stuck check: splashVisible=${Boolean(visible)} appChildren=${appChildren}`);
+            ensureDiagBox();
+          }
+        }, 4000);
+      });
+    })();
   </script>
 </head>
 <body class="vz-purple-theme">
@@ -74,6 +169,6 @@
     </nav>
   </div>
 
-  <script type="module" src="./app.js?v=19"></script>
+  <script type="module" src="./app.js?v=20"></script>
 </body>
 </html>
