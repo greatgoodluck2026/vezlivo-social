@@ -129,6 +129,14 @@ function canRunHomePlayback(isAllowed = () => true) {
   }
 }
 
+function isVideoNearViewportCenter(videoEl) {
+  if (!videoEl || !videoEl.isConnected) return false;
+  const rect = videoEl.getBoundingClientRect();
+  if (rect.height <= 0 || rect.bottom <= 0 || rect.top >= window.innerHeight) return false;
+  const center = rect.top + rect.height * 0.5;
+  return Math.abs(center - window.innerHeight * 0.5) <= window.innerHeight * 0.55;
+}
+
 function nextMediaToken(el) {
   const next = (mediaTokens.get(el) || 0) + 1;
   mediaTokens.set(el, next);
@@ -545,6 +553,7 @@ export function observeReelVideos(
   let currentActiveIdx = 0;
   let rafScheduled = false;
   let rafId = null;
+  let settleTimer = null;
 
   reelCards.forEach((card, idx) => {
     const vid = card.querySelector(videoSelector);
@@ -552,11 +561,9 @@ export function observeReelVideos(
     delete vid.dataset.vzKilled;
     delete vid.dataset.vzPausedByUser;
     getStoredVideoSrc(vid);
-    if (idx === 0) {
+    if (idx <= 2) {
       warmVideoMetadata(vid);
-    } else if (idx === 1) {
-      warmVideoMetadata(vid);
-      silenceAndPauseElement(vid, { unload: false });
+      if (idx > 0) silenceAndPauseElement(vid, { unload: false });
     } else {
       detachVideoStream(vid);
     }
@@ -567,6 +574,20 @@ export function observeReelVideos(
     ensureVideoAttached(firstVideo, { preload: "metadata" });
     playVideoImmediate(firstVideo, () => !stopped && canRunHomePlayback(isActiveAllowed));
   }
+
+  const updateWindowAround = (centerIdx) => {
+    reelCards.forEach((otherCard, otherIdx) => {
+      const otherVid = otherCard.querySelector(videoSelector);
+      if (!otherVid || otherIdx === centerIdx) return;
+      const dist = Math.abs(otherIdx - centerIdx);
+      if (dist <= 2) {
+        warmVideoMetadata(otherVid);
+        silenceAndPauseElement(otherVid, { unload: false });
+      } else {
+        detachVideoStream(otherVid);
+      }
+    });
+  };
 
   const syncCenterVideo = () => {
     rafScheduled = false;
@@ -599,12 +620,7 @@ export function observeReelVideos(
     });
 
     if (bestIdx === -1) {
-      reelCards.forEach((card, idx) => {
-        if (Math.abs(idx - currentActiveIdx) > 1) {
-          const v = card.querySelector(videoSelector);
-          if (v) detachVideoStream(v);
-        }
-      });
+      updateWindowAround(currentActiveIdx);
       return;
     }
 
@@ -617,24 +633,20 @@ export function observeReelVideos(
       currentActiveIdx = bestIdx;
     }
 
-    const activeVid = reelCards[currentActiveIdx]?.querySelector(videoSelector);
-    if (activeVid) {
-      delete activeVid.dataset.vzPausedByUser;
-      if (activeVid.paused || currentExclusiveVideo !== activeVid) {
-        playVideoImmediate(activeVid, () => !stopped && canRunHomePlayback(isActiveAllowed));
-      }
-    }
+    updateWindowAround(currentActiveIdx);
 
-    reelCards.forEach((otherCard, otherIdx) => {
-      const otherVid = otherCard.querySelector(videoSelector);
-      if (!otherVid || otherIdx === currentActiveIdx) return;
-      if (Math.abs(otherIdx - currentActiveIdx) === 1) {
-        warmVideoMetadata(otherVid);
-        silenceAndPauseElement(otherVid, { unload: false });
-      } else {
-        detachVideoStream(otherVid);
+    if (settleTimer) clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => {
+      settleTimer = null;
+      if (stopped || !canRunHomePlayback(isActiveAllowed)) return;
+      const activeVid = reelCards[currentActiveIdx]?.querySelector(videoSelector);
+      if (activeVid && isVideoNearViewportCenter(activeVid)) {
+        delete activeVid.dataset.vzPausedByUser;
+        if (activeVid.paused || currentExclusiveVideo !== activeVid) {
+          playVideoImmediate(activeVid, () => !stopped && canRunHomePlayback(isActiveAllowed));
+        }
       }
-    });
+    }, 110);
   };
 
   const scheduleSync = () => {
@@ -680,6 +692,10 @@ export function observeReelVideos(
     if (stopped) return;
     stopped = true;
     rafScheduled = false;
+    if (settleTimer) {
+      clearTimeout(settleTimer);
+      settleTimer = null;
+    }
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
@@ -1158,8 +1174,10 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
     hidePauseTransport();
     if (
       !videoEl.ended &&
+      videoEl.dataset.vzDetached !== "1" &&
       videoEl.dataset.vzKilled !== "1" &&
       currentExclusiveVideo === videoEl &&
+      isVideoNearViewportCenter(videoEl) &&
       canRunHomePlayback(isActiveAllowed) &&
       stallRecoveryAttempts < 3
     ) {
@@ -1171,9 +1189,11 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
         if (
           videoEl.paused &&
           !videoEl.ended &&
+          videoEl.dataset.vzDetached !== "1" &&
           videoEl.dataset.vzPausedByUser !== "1" &&
           videoEl.dataset.vzKilled !== "1" &&
           currentExclusiveVideo === videoEl &&
+          isVideoNearViewportCenter(videoEl) &&
           canRunHomePlayback(isActiveAllowed)
         ) {
           attemptPlay(videoEl, { allowUnmuted: audioUnlocked, isAllowed: isActiveAllowed });
@@ -1346,4 +1366,3 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
 
   return registerPlaybackCleanup(cleanupGestures);
 }
-
