@@ -26,6 +26,10 @@ let stealthOverlayEl = null;
 let lastOpenedItemKey = "";
 let lastOpenedAt = 0;
 
+function isCommentsSheetOpen() {
+  return Boolean(document.body?.classList.contains("vz-comments-open"));
+}
+
 export function isHomePageActive() {
   return activePage === "home" && homeSessionActive && !document.hidden;
 }
@@ -222,6 +226,7 @@ function openStealthMediaModal(openItem, onClose) {
   document
     .querySelectorAll(".vz-comments-backdrop.open")
     .forEach((el) => el.classList.remove("open"));
+  document.body.classList.remove("vz-comments-open");
   stopActiveVideos(document, { unload: true });
 
   const overlay = document.createElement("div");
@@ -502,7 +507,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (detail.session) {
         window.vezlivoSession = detail.session;
       }
-      if (activePage === "home" && hydratingAccount) {
+      if (activePage === "home" && (hydratingAccount || isCommentsSheetOpen())) {
         return;
       }
       const seq = ++navigationSeq;
@@ -525,6 +530,7 @@ document.addEventListener("DOMContentLoaded", () => {
       window.vezlivoAuth?.close?.();
       closeStealthOverlay();
       removeMediaModalById("vz-profile-video-modal");
+      document.body.classList.remove("vz-comments-open");
       stealthReturnPage = null;
       if (!viewContainer) return;
       const seq = ++navigationSeq;
@@ -548,7 +554,11 @@ document.addEventListener("DOMContentLoaded", () => {
       (e) => {
         const target = e.target instanceof Element ? e.target : null;
         if (!target) return;
-        if (target.closest("#vz-profile-onboarding, #vz-login-screen, [role='dialog']")) {
+        if (
+          target.closest(
+            "#vz-profile-onboarding, #vz-login-screen, [role='dialog'], .vz-comments-backdrop, .vz-comments-sheet"
+          )
+        ) {
           return;
         }
         const reactionEl = target.closest(
@@ -594,6 +604,7 @@ document.addEventListener("DOMContentLoaded", () => {
         ++navigationSeq;
         closeStealthOverlay();
         removeMediaModalById("vz-profile-video-modal");
+        document.body.classList.remove("vz-comments-open");
         stealthReturnPage = null;
         activePage = "create";
         homeSessionActive = false;
