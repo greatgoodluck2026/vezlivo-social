@@ -1,6 +1,7 @@
 import { isNativeApp, getBackendUrl, getStoredAuthToken, readStoredSession } from "./platform.js";
 
 const commentCache = new Map(); // `${kind}:${itemId}` -> { comments, count }
+const QUICK_EMOJIS = ["🥰", "😂", "😄", "😳", "😏", "😅"];
 let activeViewportCleanup = null;
 let lockedScrollContainers = [];
 let vvRafId = 0;
@@ -155,23 +156,39 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
         <div class="vz-comments-list comments-list">
           ${renderCommentRowsHtml(comments)}
         </div>
-        <div class="vz-comments-bar comment-form-row">
-          <input
-            type="text"
-            class="comment-input"
-            placeholder="Add comment..."
-            enterkeyhint="send"
-            autocomplete="off"
-          />
-          <button
-            type="button"
-            class="vz-comments-send comment-send-btn"
-            data-id="${escapeHtml(item.id)}"
-            data-kind="${escapeHtml(kind)}"
-            aria-label="Send"
-          >
-            ➤
-          </button>
+        <div class="vz-comments-composer">
+          <div class="vz-emoji-strip" aria-label="Quick emojis">
+            ${QUICK_EMOJIS.map(
+              (emoji) =>
+                `<button type="button" class="vz-emoji-btn" data-emoji="${emoji}">${emoji}</button>`
+            ).join("")}
+          </div>
+          <div class="vz-comments-bar comment-form-row">
+            <input
+              type="text"
+              class="comment-input"
+              placeholder="Add comment..."
+              enterkeyhint="send"
+              autocomplete="off"
+            />
+          </div>
+          <div class="vz-composer-tools">
+            <div class="vz-composer-tool-group">
+              <button type="button" class="vz-composer-icon-btn" data-emoji="🖼️" aria-label="Media">🖼️</button>
+              <button type="button" class="vz-composer-icon-btn" data-emoji="☺" aria-label="Sticker">☺</button>
+              <button type="button" class="vz-composer-icon-btn" data-emoji="@" aria-label="Mention">@</button>
+              <button type="button" class="vz-composer-icon-btn" aria-label="Voice">🎤</button>
+            </div>
+            <button
+              type="button"
+              class="vz-comments-send comment-send-btn"
+              data-id="${escapeHtml(item.id)}"
+              data-kind="${escapeHtml(kind)}"
+              aria-label="Send"
+            >
+              ↑
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -241,13 +258,21 @@ function setDockedReelClass(panel, active) {
   }
 }
 
+function syncSendButtonState(panel) {
+  if (!panel) return;
+  const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
+  const sendBtn = panel.querySelector(".comment-send-btn");
+  if (!inputEl || !sendBtn) return;
+  sendBtn.classList.toggle("is-ready", inputEl.value.trim().length > 0);
+}
+
 function attachViewportKeyboardSync(panel) {
   activeViewportCleanup?.();
   lastVvSig = "";
 
   const vv = window.visualViewport;
   const listEl = panel?.querySelector(".comments-list");
-  const barEl = panel?.querySelector(".vz-comments-bar, .comment-form-row");
+  const composerEl = panel?.querySelector(".vz-comments-composer, .vz-comments-bar, .comment-form-row");
 
   const applyMetrics = () => {
     vvRafId = 0;
@@ -257,12 +282,12 @@ function attachViewportKeyboardSync(panel) {
     const vh = vv ? vv.height : layoutH;
     const topOffset = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
     const keyboardOpen = layoutH - vh > 120;
-    const dockHeight = keyboardOpen
-      ? Math.max(110, Math.round(vh * 0.22))
-      : Math.max(190, Math.round(vh * 0.34));
-    const panelHeight = Math.max(160, Math.round(vh - dockHeight));
-    const panelTop = topOffset + dockHeight;
     const bottomInset = Math.max(0, Math.round(layoutH - (topOffset + vh)));
+    const dockHeight = keyboardOpen
+      ? Math.max(96, Math.round(vh * 0.2))
+      : Math.max(190, Math.round(vh * 0.34));
+    const panelTop = topOffset + dockHeight;
+    const panelHeight = Math.max(160, Math.round(vh - dockHeight));
 
     const sig = `${topOffset}|${dockHeight}|${panelTop}|${panelHeight}|${bottomInset}`;
     if (sig === lastVvSig) return;
@@ -275,16 +300,21 @@ function attachViewportKeyboardSync(panel) {
     if (panel instanceof HTMLElement) {
       panel.style.display = "flex";
       panel.style.top = `${panelTop}px`;
-      panel.style.height = `${panelHeight}px`;
-      panel.style.maxHeight = `${panelHeight}px`;
       panel.style.bottom = `${bottomInset}px`;
+      if (bottomInset > 0) {
+        panel.style.height = "";
+        panel.style.maxHeight = "";
+      } else {
+        panel.style.height = `${panelHeight}px`;
+        panel.style.maxHeight = `${panelHeight}px`;
+      }
     }
     if (listEl instanceof HTMLElement) {
       listEl.scrollTop = listEl.scrollHeight;
     }
-    if (keyboardOpen && barEl instanceof HTMLElement) {
+    if (keyboardOpen && composerEl instanceof HTMLElement) {
       try {
-        barEl.scrollIntoView({ block: "nearest" });
+        composerEl.scrollIntoView({ block: "nearest" });
       } catch (_) {}
     }
   };
@@ -365,6 +395,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       if (titleEl) titleEl.textContent = `Comments ${formatCommentCount(count)}`;
       const listEl = panel.querySelector(".comments-list");
       if (listEl) listEl.innerHTML = renderCommentRowsHtml(comments);
+      syncSendButtonState(panel);
     }
 
     rootEl
@@ -403,6 +434,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
     panel.classList.add("open");
     if (panel instanceof HTMLElement) panel.style.display = "flex";
+    syncSendButtonState(panel);
 
     syncBottomNavVisibility(rootEl);
     setDockedReelClass(panel, true);
@@ -505,6 +537,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     }
 
     if (inputEl) inputEl.value = "";
+    syncSendButtonState(panel);
     const listEl = panel?.querySelector(".comments-list");
     if (listEl instanceof HTMLElement) listEl.scrollTop = listEl.scrollHeight;
 
@@ -549,6 +582,21 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
         return;
       }
 
+      const emojiBtn = target.closest("[data-emoji]");
+      if (emojiBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const emoji = emojiBtn.getAttribute("data-emoji") || "";
+        const panel = emojiBtn.closest(".vz-comments-backdrop");
+        const inputEl = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
+        if (inputEl && emoji) {
+          inputEl.value = `${inputEl.value}${emoji}`;
+          inputEl.focus();
+          syncSendButtonState(panel);
+        }
+        return;
+      }
+
       const sendBtn = target.closest(".comment-send-btn");
       if (sendBtn) {
         e.stopPropagation();
@@ -562,6 +610,16 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
         e.stopPropagation();
         closePanel(backdrop.getAttribute("data-kind"), backdrop.getAttribute("data-id"));
       }
+    },
+    true
+  );
+
+  rootEl.addEventListener(
+    "input",
+    (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target?.matches(".comment-input")) return;
+      syncSendButtonState(target.closest(".vz-comments-backdrop"));
     },
     true
   );
