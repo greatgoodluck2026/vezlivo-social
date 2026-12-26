@@ -1,9 +1,8 @@
 const MAX_INLINE_DATA_URL_BYTES = 8 * 1024 * 1024;
-const MAX_VIDEO_SIZE_BYTES = 500 * 1024 * 1024;
-const WARN_DIRECT_UPLOAD_BYTES = 80 * 1024 * 1024;
-const MAX_VIDEO_SIZE_MESSAGE = "This video is more than 500 MB. Please choose a video up to 500 MB.";
-const MAX_VIDEO_DURATION_SECONDS = 30 * 60;
-const MAX_VIDEO_DURATION_MESSAGE = "This video is longer than 30 minutes. Please choose a video up to 30 minutes long.";
+const MAX_VIDEO_SIZE_BYTES = 80 * 1024 * 1024;
+const MAX_VIDEO_SIZE_MESSAGE = "This video is more than 80 MB. Please choose a video up to 80 MB.";
+const MAX_VIDEO_DURATION_SECONDS = 60;
+const MAX_VIDEO_DURATION_MESSAGE = "This video is longer than 60 seconds. Please choose a video up to 60 seconds long.";
 
 import { uploadVideoFile, readStoredSession } from "./platform.js";
 
@@ -202,7 +201,7 @@ function ensureCreateModal() {
           ).join("")}
         </div>
 
-        <div id="create-video-name" class="post-meta" style="padding:4px 14px;background:#000000;">Ready — record or pick from gallery (max 500 MB, 30 min)</div>
+        <div id="create-video-name" class="post-meta" style="padding:4px 14px;background:#000000;">Ready — record or pick from gallery (max 80 MB, 60 sec)</div>
 
         <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px max(14px,env(safe-area-inset-bottom));background:#000000;border-top:1px solid #1c1c1c;gap:12px;">
           <label for="create-gallery-file" style="display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:10px;background:#141414;border:1px solid #262626;color:#ffffff;font-size:13px;font-weight:700;cursor:pointer;">
@@ -271,7 +270,7 @@ function ensureCreateModal() {
             <label for="trim-start-input" style="font-size:12px;font-weight:700;color:#d4d4d4;">
               Start at (sec): <span id="trim-start-val">0</span>s
             </label>
-            <input id="trim-start-input" type="number" min="0" max="600" step="1" value="0" style="background:#141414;border:1px solid #262626;border-radius:8px;padding:8px;color:#ffffff;" />
+            <input id="trim-start-input" type="number" min="0" max="60" step="1" value="0" style="background:#141414;border:1px solid #262626;border-radius:8px;padding:8px;color:#ffffff;" />
           </div>
 
           <div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:#0a0a0a;border:1px solid #262626;">
@@ -537,7 +536,7 @@ export async function openCreateModal(options = {}) {
     } catch (_) {}
 
     recTimerEl.textContent = "Ready";
-    videoNameEl.textContent = "Live camera ready — record or pick from gallery";
+    videoNameEl.textContent = "Live camera ready — record or pick from gallery (max 80 MB, 60 sec)";
   };
 
   const handlePickedFile = async (file) => {
@@ -604,11 +603,7 @@ export async function openCreateModal(options = {}) {
       }
     } else {
       selectedMediaSrc = tempUrl;
-      const sizeNote =
-        isVideoFile && file.size > WARN_DIRECT_UPLOAD_BYTES
-          ? `${file.name} (${formatMb(file.size)} — over 80 MB direct upload limit)`
-          : `${file.name} (${formatMb(file.size)} ready)`;
-      videoNameEl.textContent = sizeNote;
+      videoNameEl.textContent = `${file.name} (${formatMb(file.size)} ready)`;
     }
   };
 
@@ -676,7 +671,7 @@ export async function openCreateModal(options = {}) {
     captionInput.value = "";
     galleryFileInput.value = "";
     audioFileInput.value = "";
-    videoNameEl.textContent = "Ready — record or pick from gallery (max 500 MB, 30 min)";
+    videoNameEl.textContent = "Ready — record or pick from gallery (max 80 MB, 60 sec)";
     trimStartInput.value = "0";
     trimStartVal.textContent = "0";
     previewVideo.removeAttribute("src");
@@ -799,7 +794,7 @@ export async function openCreateModal(options = {}) {
     if (!mediaRecorder || mediaRecorder.state === "inactive") {
       recordedChunks = [];
       recordSec = 0;
-      recTimerEl.textContent = "REC 0s";
+      recTimerEl.textContent = "REC 0s / 60s";
       shutterBtn.textContent = "■ Stop";
 
       const recorderOpts = pickRecorderOptions();
@@ -823,7 +818,7 @@ export async function openCreateModal(options = {}) {
       mediaRecorder.start();
       recordTimer = setInterval(() => {
         recordSec += 1;
-        recTimerEl.textContent = `REC ${recordSec}s`;
+        recTimerEl.textContent = `REC ${recordSec}s / 60s`;
         if (recordSec >= MAX_VIDEO_DURATION_SECONDS && mediaRecorder && mediaRecorder.state !== "inactive") {
           mediaRecorder.stop();
         }
@@ -858,7 +853,8 @@ export async function openCreateModal(options = {}) {
   };
 
   trimStartInput.oninput = () => {
-    trimStartVal.textContent = String(Math.max(0, Number(trimStartInput.value || 0)));
+    const clamped = Math.min(60, Math.max(0, Number(trimStartInput.value || 0)));
+    trimStartVal.textContent = String(clamped);
   };
 
   draftBtn.onclick = () => {
@@ -907,13 +903,6 @@ export async function openCreateModal(options = {}) {
     const allowReuse = Boolean(allowReuseEl.checked);
 
     if (currentType !== "Post" && selectedMediaKind !== "none" && (selectedMediaFile || selectedMediaSrc)) {
-      if (isVideoPost && selectedMediaFile && selectedMediaFile.size > WARN_DIRECT_UPLOAD_BYTES) {
-        setPublishError(
-          `This video is ${formatMb(selectedMediaFile.size)}. Direct upload currently supports up to 80 MB—please trim or compress it first.`
-        );
-        return;
-      }
-
       setSubmitLocked(true, "Uploading...");
       setPublishStatus(
         selectedMediaKind === "video"
@@ -950,7 +939,7 @@ export async function openCreateModal(options = {}) {
       }
 
       const postId = Date.now();
-      const startSec = selectedMediaKind === "video" ? Math.max(0, Number(trimStartInput.value || 0)) : 0;
+      const startSec = selectedMediaKind === "video" ? Math.min(60, Math.max(0, Number(trimStartInput.value || 0))) : 0;
       const resolvedSoundId = attachedSound?.soundId || attachedSound?.soundKey || `original_clip_${postId}`;
       const resolvedSoundTitle = attachedSound?.soundTitle || `Original sound - ${activeUser.name}`;
       const resolvedSoundAuthor = attachedSound?.soundAuthor || activeUser.name;
