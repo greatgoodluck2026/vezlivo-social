@@ -1,32 +1,37 @@
-body.vz-comments-open #main-nav {
-  display: none;
+body.vz-comments-open #main-nav,
+body.vz-comments-open .bottom-nav {
+  display: none !important;
 }
 
 .vz-comments-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483000 !important;
   display: none;
   align-items: flex-end;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.35) !important;
+  isolation: isolate;
 }
 
 .vz-comments-backdrop.open {
-  display: flex;
+  display: flex !important;
 }
 
-.vz-comments-sheet {
-  width: 100%;
-  height: var(--vz-vvh, 62dvh);
-  max-height: var(--vz-vvh, 62dvh);
-  display: flex;
-  flex-direction: column;
-  background: #ffffff;
-  color: #111318;
-  border-top-left-radius: 20px;
-  border-top-right-radius: 20px;
-  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.25);
-  overflow: hidden;
+.vz-comments-sheet,
+.vz-comments-sheet--reel {
+  width: 100% !important;
+  height: var(--vz-vvh, 58dvh) !important;
+  max-height: var(--vz-vvh, 58dvh) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  background: #ffffff !important;
+  color: #111318 !important;
+  border-top-left-radius: 20px !important;
+  border-top-right-radius: 20px !important;
+  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.25) !important;
+  overflow: hidden !important;
+  position: relative;
+  z-index: 2;
   will-change: transform;
 }
 
@@ -85,11 +90,13 @@ body.vz-comments-open #main-nav {
   cursor: pointer;
 }
 
-.vz-comments-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
+.vz-comments-list,
+.vz-comments-sheet .comments-list {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
   padding: 6px 14px 12px;
+  background: #ffffff !important;
 }
 
 .vz-comment-row {
@@ -194,14 +201,15 @@ body.vz-comments-open #main-nav {
   cursor: pointer;
 }
 
-.vz-comments-bar {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
-  background: #ffffff;
-  border-top: 1px solid #eceef2;
+.vz-comments-bar,
+.vz-comments-sheet .comment-form-row {
+  flex-shrink: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+  background: #ffffff !important;
+  border-top: 1px solid #eceef2 !important;
 }
 
 .vz-composer-avatar {
@@ -225,17 +233,18 @@ body.vz-comments-open #main-nav {
   object-fit: cover;
 }
 
-.comment-input {
-  flex: 1;
-  min-width: 0;
-  height: 38px;
-  border: none;
-  border-radius: 999px;
-  background: #eef0f4;
-  color: #111318;
-  padding: 0 14px;
-  font-size: 14px;
-  outline: none;
+.vz-comments-sheet .comment-input {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  height: 38px !important;
+  border: none !important;
+  border-radius: 999px !important;
+  background: #eef0f4 !important;
+  color: #111318 !important;
+  padding: 0 14px !important;
+  font-size: 14px !important;
+  box-shadow: none !important;
+  outline: none !important;
 }
 
 .vz-composer-icon-btn {
@@ -252,18 +261,20 @@ body.vz-comments-open #main-nav {
   flex-shrink: 0;
 }
 
+.vz-comments-sheet .comment-send-btn,
 .vz-comments-send {
-  width: 40px;
-  height: 40px;
-  border: none;
-  border-radius: 999px;
-  background: #ff1e42;
-  color: #ffffff;
-  font-size: 16px;
-  font-weight: 800;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
+  width: 40px !important;
+  height: 40px !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 999px !important;
+  background: #ff1e42 !important;
+  color: #ffffff !important;
+  font-size: 16px !important;
+  font-weight: 800 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
 }
+
