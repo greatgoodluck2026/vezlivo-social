@@ -1,4 +1,4 @@
-Import { openCreateModal } from "./create.js";
+import { openCreateModal } from "./create.js";
 import { openSoundDetailSheet } from "./soundDetail.js";
 import { isHomePageActive } from "./app.js";
 import {
