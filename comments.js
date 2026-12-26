@@ -5,6 +5,7 @@ let activeViewportCleanup = null;
 let dockedReelEl = null;
 let dockedReelParent = null;
 let dockedReelNextSibling = null;
+let lockedScrollContainers = [];
 
 function apiBase() {
   return String(getBackendUrl?.() || "").replace(/\/+$/, "");
@@ -140,16 +141,49 @@ async function fetchCommentsFromBackend(kind, itemId) {
   };
 }
 
+function lockFeedScroll() {
+  if (lockedScrollContainers.length) return;
+  const selectors = "#app-view, .home-feed, .reels-feed, .reels-container, .reels-viewport";
+  const containers = Array.from(document.querySelectorAll(selectors));
+  lockedScrollContainers = containers.map((el) => {
+    const h = /** @type {HTMLElement} */ (el);
+    const prev = {
+      el: h,
+      overflow: h.style.overflow,
+      scrollTop: h.scrollTop,
+      scrollSnapType: h.style.scrollSnapType
+    };
+    h.style.overflow = "hidden";
+    h.style.scrollSnapType = "none";
+    return prev;
+  });
+}
+
+function unlockFeedScroll() {
+  for (const entry of lockedScrollContainers) {
+    entry.el.style.overflow = entry.overflow;
+    entry.el.style.scrollSnapType = entry.scrollSnapType;
+    entry.el.scrollTop = entry.scrollTop;
+  }
+  lockedScrollContainers = [];
+}
+
 function dockActiveVideoForComments(panel) {
   const itemId = panel?.getAttribute("data-id");
   const kind = panel?.getAttribute("data-kind");
   if (kind !== "video" || !itemId || dockedReelEl) return;
 
   const escapedId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(itemId) : itemId;
+  const activeVideo =
+    document.querySelector(`video[data-id="${escapedId}"]`) ||
+    Array.from(document.querySelectorAll("video")).find((v) => !v.paused && !v.ended) ||
+    document.querySelector("video");
+
   const reelCard =
     document.querySelector(`.reel-card[data-id="${escapedId}"]`) ||
     document.querySelector(`.vz-reel-item[data-id="${escapedId}"]`) ||
-    document.querySelector("video.reel-video-el")?.closest(".reel-item, .reel-card, article");
+    activeVideo?.closest("[data-id], .reel-item, .reel-card, article, .vz-reel") ||
+    activeVideo?.parentElement;
 
   if (!(reelCard instanceof HTMLElement)) return;
 
@@ -184,17 +218,18 @@ function attachViewportKeyboardSync(panel) {
   const applyMetrics = () => {
     if (!panel?.classList.contains("open")) return;
     const vh = vv ? vv.height : window.innerHeight;
-    const topOffset = vv ? Math.round(vv.offsetTop) : 0;
+    const topOffset = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
     const keyboardOpen = window.innerHeight - vh > 120;
     const dockHeight = keyboardOpen
-      ? Math.max(150, Math.round(vh * 0.28))
-      : Math.max(210, Math.round(vh * 0.38));
+      ? Math.max(140, Math.round(vh * 0.28))
+      : Math.max(190, Math.round(vh * 0.34));
 
+    document.documentElement.style.setProperty("--vz-vv-top", `${topOffset}px`);
     document.documentElement.style.setProperty("--vz-video-dock-h", `${dockHeight}px`);
 
     if (panel instanceof HTMLElement) {
       panel.style.top = `${topOffset + dockHeight}px`;
-      panel.style.height = `${Math.max(180, Math.round(vh - dockHeight))}px`;
+      panel.style.height = `${Math.max(160, Math.round(vh - dockHeight))}px`;
       panel.style.bottom = "auto";
     }
     if (listEl instanceof HTMLElement) {
@@ -216,6 +251,7 @@ function attachViewportKeyboardSync(panel) {
   activeViewportCleanup = () => {
     vv.removeEventListener("resize", onViewportChange);
     vv.removeEventListener("scroll", onViewportChange);
+    document.documentElement.style.removeProperty("--vz-vv-top");
     document.documentElement.style.removeProperty("--vz-video-dock-h");
     if (panel instanceof HTMLElement) {
       panel.style.top = "";
@@ -227,15 +263,19 @@ function attachViewportKeyboardSync(panel) {
 
 function syncBottomNavVisibility(rootEl) {
   const anyOpen = Boolean(rootEl.querySelector(".vz-comments-backdrop.open"));
+  document.documentElement?.classList.toggle("vz-comments-open", anyOpen);
   document.body?.classList.toggle("vz-comments-open", anyOpen);
   const nav = document.getElementById("main-nav");
   if (nav instanceof HTMLElement) {
     nav.style.display = anyOpen ? "none" : "";
   }
-  if (!anyOpen) {
+  if (anyOpen) {
+    lockFeedScroll();
+  } else {
     activeViewportCleanup?.();
     activeViewportCleanup = null;
     restoreDockedVideo();
+    unlockFeedScroll();
   }
 }
 
@@ -274,7 +314,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     }
   }
 
-  function openPanel(kind, id) {
+  function openPanel(kind, id, { focusInput = false } = {}) {
     const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
     if (!panel) return;
     panel.classList.add("open");
@@ -282,20 +322,28 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     dockActiveVideoForComments(panel);
     attachViewportKeyboardSync(panel);
     void loadAndRenderComments(kind, id);
-    const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
-    if (inputEl) {
-      setTimeout(() => {
-        inputEl.focus();
-        const listEl = panel.querySelector(".comments-list");
-        if (listEl) listEl.scrollTop = listEl.scrollHeight;
-      }, 80);
+    if (focusInput) {
+      const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
+      if (inputEl) {
+        setTimeout(() => {
+          inputEl.focus();
+          const listEl = panel.querySelector(".comments-list");
+          if (listEl) listEl.scrollTop = listEl.scrollHeight;
+        }, 80);
+      }
     }
   }
 
   function closePanel(kind, id) {
     const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
-    if (panel) panel.classList.remove("open");
+    if (!panel) return;
+    const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
+    if (inputEl && document.activeElement === inputEl) {
+      inputEl.blur();
+    }
+    panel.classList.remove("open");
     restoreDockedVideo();
+    unlockFeedScroll();
     syncBottomNavVisibility(rootEl);
   }
 
@@ -314,7 +362,9 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
   rootEl.querySelectorAll(".comment-toggle-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
+      e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
       const id = btn.getAttribute("data-id");
       const kind = btn.getAttribute("data-kind");
       const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
@@ -322,27 +372,30 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       if (panel.classList.contains("open")) {
         closePanel(kind, id);
       } else {
-        openPanel(kind, id);
+        openPanel(kind, id, { focusInput: false });
       }
     });
   });
 
   rootEl.querySelectorAll(".comment-close-btn").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
+    const handleClose = (e) => {
+      e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
       const id = btn.getAttribute("data-id");
       const kind = btn.getAttribute("data-kind");
       closePanel(kind, id);
-    });
+    };
+    btn.addEventListener("pointerdown", handleClose, { passive: false });
+    btn.addEventListener("click", handleClose);
   });
 
   rootEl.querySelectorAll(".vz-comments-backdrop").forEach((backdrop) => {
     backdrop.addEventListener("click", (e) => {
       if (e.target === backdrop) {
+        e.preventDefault();
         e.stopPropagation();
-        backdrop.classList.remove("open");
-        restoreDockedVideo();
-        syncBottomNavVisibility(rootEl);
+        closePanel(backdrop.getAttribute("data-kind"), backdrop.getAttribute("data-id"));
       }
     });
   });
@@ -410,7 +463,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       })
     );
 
-    openPanel(kind, id);
+    openPanel(kind, id, { focusInput: false });
   }
 
   rootEl.querySelectorAll(".comment-send-btn").forEach((btn) => {
