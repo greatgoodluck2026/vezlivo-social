@@ -6,6 +6,35 @@ let lockedScrollContainers = [];
 let vvRafId = 0;
 let lastVvSig = "";
 
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeAttrSelector(val) {
+  const str = String(val ?? "");
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(str);
+  }
+  return str.replace(/["\\]/g, "\\$&");
+}
+
+function findCommentPanel(rootEl, kind, id) {
+  if (!rootEl || !id) return null;
+  const cleanKind = kind === "post" ? "post" : "video";
+  const cleanId = String(id);
+  const direct = document.getElementById(`home-comments-${cleanKind}-${cleanId}`);
+  if (direct && (rootEl.contains(direct) || direct.closest(".vz-comments-backdrop"))) {
+    return direct;
+  }
+  return rootEl.querySelector(
+    `.vz-comments-backdrop[data-kind="${escapeAttrSelector(cleanKind)}"][data-id="${escapeAttrSelector(cleanId)}"]`
+  );
+}
+
 function apiBase() {
   return String(getBackendUrl?.() || "").replace(/\/+$/, "");
 }
@@ -92,15 +121,15 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
     : "vz-comments-sheet";
 
   return `
-    <div class="vz-comments-backdrop" id="home-comments-${kind}-${item.id}" data-kind="${kind}" data-id="${item.id}">
+    <div class="vz-comments-backdrop" id="home-comments-${escapeHtml(kind)}-${escapeHtml(item.id)}" data-kind="${escapeHtml(kind)}" data-id="${escapeHtml(item.id)}">
       <div class="${sheetClasses}" role="dialog" aria-label="Comments">
         <div class="vz-comments-header">
           <strong class="comments-sheet-title">Comments ${formatCommentCount(count)}</strong>
           <button
             type="button"
             class="comment-close-btn"
-            data-id="${item.id}"
-            data-kind="${kind}"
+            data-id="${escapeHtml(item.id)}"
+            data-kind="${escapeHtml(kind)}"
             aria-label="Close comments"
           >
             ✕
@@ -114,8 +143,8 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
           <button
             type="button"
             class="vz-comments-send comment-send-btn"
-            data-id="${item.id}"
-            data-kind="${kind}"
+            data-id="${escapeHtml(item.id)}"
+            data-kind="${escapeHtml(kind)}"
             aria-label="Send"
           >
             ➤
@@ -177,7 +206,7 @@ function setDockedReelClass(panel, active) {
   const kind = panel.getAttribute("data-kind");
   if (kind !== "video" || !itemId) return;
 
-  const escapedId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(itemId) : itemId;
+  const escapedId = escapeAttrSelector(itemId);
   const reelCard =
     document.querySelector(`.reel-card[data-id="${escapedId}"]`) ||
     document.querySelector(`.vz-reel-item[data-id="${escapedId}"]`) ||
@@ -217,6 +246,7 @@ function attachViewportKeyboardSync(panel) {
     document.documentElement.style.setProperty("--vz-video-dock-h", `${dockHeight}px`);
 
     if (panel instanceof HTMLElement) {
+      panel.style.display = "flex";
       panel.style.top = `${panelTop}px`;
       panel.style.height = `${panelHeight}px`;
       panel.style.bottom = "auto";
@@ -294,7 +324,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     const key = `${kind}:${String(id)}`;
     commentCache.set(key, { comments, count });
 
-    const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
+    const panel = findCommentPanel(rootEl, kind, id);
     if (panel) {
       const titleEl = panel.querySelector(".comments-sheet-title");
       if (titleEl) titleEl.textContent = `Comments ${formatCommentCount(count)}`;
@@ -303,7 +333,9 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     }
 
     rootEl
-      .querySelectorAll(`.comment-toggle-btn[data-kind="${kind}"][data-id="${id}"] .reel-rail-count`)
+      .querySelectorAll(
+        `.comment-toggle-btn[data-kind="${escapeAttrSelector(kind)}"][data-id="${escapeAttrSelector(id)}"] .reel-rail-count`
+      )
       .forEach((el) => {
         el.textContent = formatCommentCount(count);
       });
@@ -323,16 +355,25 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
   }
 
   function openPanel(kind, id, { focusInput = false } = {}) {
-    const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
+    const cleanKind = kind === "post" ? "post" : "video";
+    const panel = findCommentPanel(rootEl, cleanKind, id);
     if (!panel) return;
+
     rootEl.querySelectorAll(".vz-comments-backdrop.open").forEach((other) => {
-      if (other !== panel) other.classList.remove("open");
+      if (other !== panel) {
+        other.classList.remove("open");
+        if (other instanceof HTMLElement) other.style.display = "";
+      }
     });
+
     panel.classList.add("open");
+    if (panel instanceof HTMLElement) panel.style.display = "flex";
+
     syncBottomNavVisibility(rootEl);
     setDockedReelClass(panel, true);
     attachViewportKeyboardSync(panel);
-    void loadAndRenderComments(kind, id);
+    void loadAndRenderComments(cleanKind, id);
+
     if (focusInput) {
       const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
       if (inputEl) {
@@ -347,7 +388,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
   function closePanel(kind, id) {
     const panel = id
-      ? rootEl.querySelector(`#home-comments-${kind}-${id}`)
+      ? findCommentPanel(rootEl, kind, id)
       : rootEl.querySelector(".vz-comments-backdrop.open");
     if (!panel) return;
     const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
@@ -355,6 +396,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       inputEl.blur();
     }
     panel.classList.remove("open");
+    if (panel instanceof HTMLElement) panel.style.display = "";
     syncBottomNavVisibility(rootEl);
   }
 
@@ -376,18 +418,18 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     const rawId = btn.getAttribute("data-id");
     const id = String(rawId || "").trim();
     const kind = btn.getAttribute("data-kind") === "video" ? "video" : "post";
-    const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
+    const panel = findCommentPanel(rootEl, kind, id);
     const inputEl = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
     const text = inputEl?.value.trim();
     if (!text || !id) return;
 
     const base = apiBase();
     const headers = authHeaders();
-    if (!headers.Authorization) return;
+    if (!base) return;
 
     const ownerUid =
       panel?.getAttribute("data-owner-uid") ||
-      rootEl.querySelector(`[data-id="${id}"]`)?.getAttribute("data-owner-uid") ||
+      rootEl.querySelector(`[data-id="${escapeAttrSelector(id)}"]`)?.getAttribute("data-owner-uid") ||
       "";
 
     const res = await fetch(`${base}/comments`, {
@@ -436,48 +478,52 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     );
   }
 
-  rootEl.addEventListener("click", (e) => {
-    const target = e.target instanceof Element ? e.target : null;
-    if (!target) return;
+  rootEl.addEventListener(
+    "click",
+    (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
 
-    const closeBtn = target.closest(".comment-close-btn");
-    if (closeBtn) {
-      e.preventDefault();
-      e.stopPropagation();
-      closePanel(closeBtn.getAttribute("data-kind"), closeBtn.getAttribute("data-id"));
-      return;
-    }
-
-    const toggleBtn = target.closest(".comment-toggle-btn");
-    if (toggleBtn) {
-      e.preventDefault();
-      e.stopPropagation();
-      const id = toggleBtn.getAttribute("data-id");
-      const kind = toggleBtn.getAttribute("data-kind");
-      const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
-      if (!panel) return;
-      if (panel.classList.contains("open")) {
-        closePanel(kind, id);
-      } else {
-        openPanel(kind, id, { focusInput: false });
+      const closeBtn = target.closest(".comment-close-btn");
+      if (closeBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        closePanel(closeBtn.getAttribute("data-kind"), closeBtn.getAttribute("data-id"));
+        return;
       }
-      return;
-    }
 
-    const sendBtn = target.closest(".comment-send-btn");
-    if (sendBtn) {
-      e.stopPropagation();
-      void submitComment(sendBtn);
-      return;
-    }
+      const toggleBtn = target.closest(".comment-toggle-btn");
+      if (toggleBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = toggleBtn.getAttribute("data-id");
+        const kind = toggleBtn.getAttribute("data-kind") === "post" ? "post" : "video";
+        const panel = findCommentPanel(rootEl, kind, id);
+        if (!panel) return;
+        if (panel.classList.contains("open")) {
+          closePanel(kind, id);
+        } else {
+          openPanel(kind, id, { focusInput: false });
+        }
+        return;
+      }
 
-    const backdrop = target.closest(".vz-comments-backdrop");
-    if (backdrop && e.target === backdrop) {
-      e.preventDefault();
-      e.stopPropagation();
-      closePanel(backdrop.getAttribute("data-kind"), backdrop.getAttribute("data-id"));
-    }
-  });
+      const sendBtn = target.closest(".comment-send-btn");
+      if (sendBtn) {
+        e.stopPropagation();
+        void submitComment(sendBtn);
+        return;
+      }
+
+      const backdrop = target.closest(".vz-comments-backdrop");
+      if (backdrop && e.target === backdrop) {
+        e.preventDefault();
+        e.stopPropagation();
+        closePanel(backdrop.getAttribute("data-kind"), backdrop.getAttribute("data-id"));
+      }
+    },
+    true
+  );
 
   rootEl.addEventListener("focusin", (e) => {
     const target = e.target instanceof Element ? e.target : null;
@@ -499,12 +545,4 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       if (sendBtn) void submitComment(sendBtn);
     }
   });
-}
-
-function escapeHtml(val) {
-  return String(val ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
