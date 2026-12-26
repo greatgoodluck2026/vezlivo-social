@@ -258,23 +258,26 @@ function attachViewportKeyboardSync(panel) {
     const topOffset = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
     const keyboardOpen = layoutH - vh > 120;
     const dockHeight = keyboardOpen
-      ? Math.max(120, Math.round(vh * 0.24))
+      ? Math.max(110, Math.round(vh * 0.22))
       : Math.max(190, Math.round(vh * 0.34));
-    const panelHeight = Math.max(180, Math.round(vh - dockHeight));
+    const panelHeight = Math.max(160, Math.round(vh - dockHeight));
     const panelTop = topOffset + dockHeight;
+    const bottomInset = Math.max(0, Math.round(layoutH - (topOffset + vh)));
 
-    const sig = `${topOffset}|${dockHeight}|${panelTop}|${panelHeight}`;
+    const sig = `${topOffset}|${dockHeight}|${panelTop}|${panelHeight}|${bottomInset}`;
     if (sig === lastVvSig) return;
     lastVvSig = sig;
 
     document.documentElement.style.setProperty("--vz-vv-top", `${topOffset}px`);
+    document.documentElement.style.setProperty("--vz-vv-bottom", `${bottomInset}px`);
     document.documentElement.style.setProperty("--vz-video-dock-h", `${dockHeight}px`);
 
     if (panel instanceof HTMLElement) {
       panel.style.display = "flex";
       panel.style.top = `${panelTop}px`;
       panel.style.height = `${panelHeight}px`;
-      panel.style.bottom = "auto";
+      panel.style.maxHeight = `${panelHeight}px`;
+      panel.style.bottom = `${bottomInset}px`;
     }
     if (listEl instanceof HTMLElement) {
       listEl.scrollTop = listEl.scrollHeight;
@@ -311,10 +314,12 @@ function attachViewportKeyboardSync(panel) {
     vv.removeEventListener("scroll", scheduleMetrics);
     lastVvSig = "";
     document.documentElement.style.removeProperty("--vz-vv-top");
+    document.documentElement.style.removeProperty("--vz-vv-bottom");
     document.documentElement.style.removeProperty("--vz-video-dock-h");
     if (panel instanceof HTMLElement) {
       panel.style.top = "";
       panel.style.height = "";
+      panel.style.maxHeight = "";
       panel.style.bottom = "";
     }
   };
@@ -585,4 +590,3 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     }
   });
 }
-
