@@ -1,1 +1,40 @@
+.vz-comments-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: none;
+  align-items: flex-end;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.vz-comments-backdrop.open {
+  display: flex;
+}
+
+.vz-comments-sheet {
+  width: 100%;
+  height: var(--vz-vvh, 75dvh);
+  max-height: var(--vz-vvh, 75dvh);
+  display: flex;
+  flex-direction: column;
+  background: #111115;
+  border-top-left-radius: 18px;
+  border-top-right-radius: 18px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+.vz-comments-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.vz-comments-bar {
+  flex-shrink: 0;
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #111115;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
 
