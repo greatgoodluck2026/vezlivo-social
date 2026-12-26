@@ -44,6 +44,9 @@ const FEED_TABS = ["Following", "Community", "For You"];
 const DEFAULT_TEXT_REEL_BG =
   "linear-gradient(155deg, #2563eb 0%, #0284c7 55%, #0f172a 100%)";
 
+const BUFFER_SHOW_DELAY_MS = 450;
+const STALL_RECOVERY_MS = 4500;
+
 /** @type {any[]} */
 let posts = [];
 /** @type {any[]} */
@@ -498,7 +501,11 @@ export function stopAllHomeVideos() {
   });
 }
 
-function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true, posterUrl = "" } = {}) {
+function reviveVideoForHome(
+  videoEl,
+  fallbackSrc = "",
+  { attach = true, posterUrl = "", preloadMode = "metadata" } = {}
+) {
   if (!videoEl) return "";
   delete videoEl.dataset.vzKilled;
   delete videoEl.dataset.vzPausedByUser;
@@ -522,7 +529,7 @@ function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true, posterUr
     }
     return restoredSrc;
   }
-  videoEl.preload = "metadata";
+  videoEl.preload = preloadMode;
   if (String(videoEl.getAttribute("src") || "").trim() !== restoredSrc) {
     videoEl.setAttribute("src", restoredSrc);
     try {
@@ -534,6 +541,114 @@ function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true, posterUr
     } catch (_) {}
   }
   return restoredSrc;
+}
+
+function ensureAdjacentReelPreload(listEl, activeIndex = 0) {
+  if (!listEl) return;
+  const cards = Array.from(listEl.querySelectorAll(".reel-card"));
+  cards.forEach((cardEl, idx) => {
+    const videoEl = /** @type {HTMLVideoElement | null} */ (
+      cardEl.querySelector("video.reel-video-el")
+    );
+    if (!videoEl) return;
+    const src = String(
+      videoEl.getAttribute("data-vz-src") || videoEl.getAttribute("src") || ""
+    ).trim();
+    if (!src) return;
+    if (idx === activeIndex) {
+      videoEl.preload = "auto";
+      if (!videoEl.getAttribute("src")) videoEl.setAttribute("src", src);
+    } else if (idx === activeIndex + 1) {
+      videoEl.preload = "metadata";
+      if (!videoEl.getAttribute("src")) videoEl.setAttribute("src", src);
+    } else if (Math.abs(idx - activeIndex) > 2) {
+      videoEl.preload = "none";
+    }
+  });
+}
+
+function attachBufferingGuard(cardEl, videoEl, isObserverActive) {
+  let showTimer = null;
+  let recoveryTimer = null;
+  let recoveryAttempts = 0;
+
+  const hideSpinner = () => {
+    if (showTimer) {
+      clearTimeout(showTimer);
+      showTimer = null;
+    }
+    cardEl.querySelector(".reel-buffering-badge")?.remove();
+  };
+
+  const clearRecovery = () => {
+    if (recoveryTimer) {
+      clearTimeout(recoveryTimer);
+      recoveryTimer = null;
+    }
+  };
+
+  const showSpinner = () => {
+    if (!isObserverActive() || videoEl.paused || videoEl.dataset.vzKilled === "1") return;
+    if (cardEl.querySelector(".reel-buffering-badge")) return;
+    const badge = document.createElement("div");
+    badge.className = "reel-buffering-badge";
+    badge.style.cssText =
+      "position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,0.55);color:#fff;padding:7px 12px;border-radius:999px;font-size:12px;font-weight:600;z-index:4;pointer-events:none;";
+    badge.textContent = "Loading...";
+    cardEl.appendChild(badge);
+  };
+
+  const scheduleBufferUI = () => {
+    if (!showTimer) {
+      showTimer = setTimeout(showSpinner, BUFFER_SHOW_DELAY_MS);
+    }
+    if (!recoveryTimer && recoveryAttempts < 1) {
+      recoveryTimer = setTimeout(() => {
+        recoveryTimer = null;
+        if (!isObserverActive() || videoEl.paused || videoEl.dataset.vzKilled === "1") return;
+        recoveryAttempts += 1;
+        const src = String(
+          videoEl.getAttribute("src") || videoEl.getAttribute("data-vz-src") || ""
+        ).trim();
+        if (!src) return;
+        try {
+          const t = Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0;
+          videoEl.load();
+          if (t > 0.2) videoEl.currentTime = t;
+          void videoEl.play()?.catch(() => {});
+        } catch (_) {}
+      }, STALL_RECOVERY_MS);
+    }
+  };
+
+  const onHealthy = () => {
+    recoveryAttempts = 0;
+    clearRecovery();
+    hideSpinner();
+    cardEl.querySelector(".reel-load-error")?.remove();
+  };
+
+  videoEl.addEventListener("waiting", scheduleBufferUI);
+  videoEl.addEventListener("stalled", scheduleBufferUI);
+  videoEl.addEventListener("playing", onHealthy);
+  videoEl.addEventListener("canplay", onHealthy);
+  videoEl.addEventListener("loadeddata", onHealthy);
+  videoEl.addEventListener("seeked", onHealthy);
+  videoEl.addEventListener("pause", () => {
+    clearRecovery();
+    hideSpinner();
+  });
+
+  return () => {
+    clearRecovery();
+    hideSpinner();
+    videoEl.removeEventListener("waiting", scheduleBufferUI);
+    videoEl.removeEventListener("stalled", scheduleBufferUI);
+    videoEl.removeEventListener("playing", onHealthy);
+    videoEl.removeEventListener("canplay", onHealthy);
+    videoEl.removeEventListener("loadeddata", onHealthy);
+    videoEl.removeEventListener("seeked", onHealthy);
+  };
 }
 
 function renderSolidShareIcon() {
@@ -917,6 +1032,7 @@ export function mountHome(container, ctx = {}) {
       stopFeedObservers = null;
     }
     const reelCards = Array.from(feedEl.querySelectorAll(".reel-card"));
+    const guardCleanups = [];
     reelCards.forEach((cardEl, idx) => {
       const clipId = cardEl.getAttribute("data-id") || "";
       const matchedClip = clips.find((c) => String(c.id) === String(clipId));
@@ -928,13 +1044,17 @@ export function mountHome(container, ctx = {}) {
           idx <= 1 || (lastWatchedClipId && String(clipId) === String(lastWatchedClipId));
         reviveVideoForHome(videoEl, resolvePlayableMediaSrc(matchedClip), {
           attach: shouldAttach,
-          posterUrl: resolvePosterUrl(matchedClip)
+          posterUrl: resolvePosterUrl(matchedClip),
+          preloadMode: idx === 0 ? "auto" : "metadata"
         });
+        guardCleanups.push(attachBufferingGuard(cardEl, videoEl, isObserverActive));
       }
     });
+    ensureAdjacentReelPreload(feedEl, 0);
     const detachObserver = observeReelVideos(reelCards, "video.reel-video-el", isObserverActive);
     const detachUnlock = unlockVideosOnFirstTap(feedEl, "video.reel-video-el", isObserverActive);
     setObservers(() => {
+      guardCleanups.forEach((fn) => fn());
       if (typeof detachUnlock === "function") detachUnlock();
       if (typeof detachObserver === "function") detachObserver();
     });
@@ -1395,6 +1515,7 @@ function renderHomeExperience(
     });
 
   const gestureCleanups = [];
+  const guardCleanups = [];
   const reelCards = Array.from(listEl.querySelectorAll(".reel-card"));
   reelCards.forEach((cardEl, index) => {
     const clipData = orderedClips[index];
@@ -1406,7 +1527,8 @@ function renderHomeExperience(
         index <= 1 || (!q && lastWatchedClipId && String(clipData?.id) === String(lastWatchedClipId));
       reviveVideoForHome(videoEl, resolvePlayableMediaSrc(clipData), {
         attach: shouldAttachInitial,
-        posterUrl: resolvePosterUrl(clipData)
+        posterUrl: resolvePosterUrl(clipData),
+        preloadMode: index === 0 ? "auto" : "metadata"
       });
 
       const clearLoadError = () => {
@@ -1436,6 +1558,8 @@ function renderHomeExperience(
         }
       });
 
+      guardCleanups.push(attachBufferingGuard(cardEl, videoEl, isObserverActive));
+
       const detachGesture = attachReelGestures(cardEl, videoEl, isObserverActive);
       if (typeof detachGesture === "function") {
         gestureCleanups.push(detachGesture);
@@ -1443,10 +1567,12 @@ function renderHomeExperience(
     }
   });
 
+  ensureAdjacentReelPreload(feedEl, 0);
   const detachReelObserver = observeReelVideos(reelCards, "video.reel-video-el", isObserverActive);
   const detachUnlock = unlockVideosOnFirstTap(listEl, "video.reel-video-el", isObserverActive);
   if (typeof onObserversReady === "function") {
     onObserversReady(() => {
+      guardCleanups.forEach((fn) => fn());
       gestureCleanups.forEach((fn) => fn());
       if (typeof detachUnlock === "function") {
         detachUnlock();
