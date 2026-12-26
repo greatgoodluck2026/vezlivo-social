@@ -52,7 +52,7 @@ body.vz-comments-open .vz-active-reel-docked video {
   position: fixed !important;
   left: 0 !important;
   right: 0 !important;
-  bottom: 0 !important;
+  bottom: var(--vz-vv-bottom, 0px);
   top: var(--vz-sheet-top, calc(var(--vz-vv-top, 0px) + var(--vz-video-dock-h, 34dvh))) !important;
   z-index: 2147483000 !important;
   display: none;
