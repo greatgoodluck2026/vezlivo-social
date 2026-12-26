@@ -1,4 +1,17 @@
-import { isNativeApp } from "./platform.js";
+import { isNativeApp, getBackendUrl, getStoredAuthToken, readStoredSession } from "./platform.js";
+
+const commentCache = new Map(); // `${kind}:${itemId}` -> { comments, count }
+
+function apiBase() {
+  return String(getBackendUrl?.() || "").replace(/\/+$/, "");
+}
+
+function authHeaders() {
+  const token = String(getStoredAuthToken?.() || readStoredSession?.()?.token || "").trim();
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
 
 export function formatCommentCount(num) {
   const n = Number(num || 0);
@@ -7,37 +20,78 @@ export function formatCommentCount(num) {
   return String(n);
 }
 
+export function getCommentCountForItem(item, kind = "video") {
+  const key = `${kind}:${String(item?.id ?? "")}`;
+  const cached = commentCache.get(key);
+  if (cached && typeof cached.count === "number") return cached.count;
+  if (typeof item?.commentsCount === "number") return item.commentsCount;
+  return Array.isArray(item?.commentsList) ? item.commentsList.length : 0;
+}
+
 export function renderReelCommentButton(item) {
-  const comments = Array.isArray(item?.commentsList) ? item.commentsList : [];
+  const count = getCommentCountForItem(item, "video");
   return `
     <button
       type="button"
       class="reel-rail-btn comment-toggle-btn"
-      data-id="${item.id}"
+      data-id="${escapeHtml(item.id)}"
       data-kind="video"
       aria-label="Comments"
     >
       <span class="reel-rail-icon">💬</span>
-      <span class="reel-rail-count">${formatCommentCount(comments.length)}</span>
+      <span class="reel-rail-count">${formatCommentCount(count)}</span>
     </button>
   `;
 }
 
 export function renderPostCommentButton(item) {
+  const count = getCommentCountForItem(item, "post");
   return `
     <button
       type="button"
       class="action-btn comment-toggle-btn"
-      data-id="${item.id}"
+      data-id="${escapeHtml(item.id)}"
       data-kind="post"
     >
-      💬 Comment
+      💬 Comment${count > 0 ? ` (${formatCommentCount(count)})` : ""}
     </button>
   `;
 }
 
+function renderCommentRowsHtml(comments = []) {
+  if (!Array.isArray(comments) || !comments.length) {
+    return `<div class="vz-comments-empty post-meta">No comments yet.</div>`;
+  }
+  return comments
+    .map((c) => {
+      const author = c.authorName || c.author || "Member";
+      const avatar = String(c.authorAvatar || "").trim();
+      const initial = String(author).trim().charAt(0).toUpperCase() || "V";
+      const isReply = Boolean(c.parentId);
+      return `
+        <div class="vz-comment-row comment-item${isReply ? " vz-comment-row--reply" : ""}" data-comment-id="${escapeHtml(c.id || "")}">
+          <div class="vz-comment-avatar">
+            ${
+              avatar
+                ? `<img src="${escapeHtml(avatar)}" alt="${escapeHtml(author)}" onerror="this.remove();this.parentElement.textContent='${escapeHtml(initial)}';" />`
+                : escapeHtml(initial)
+            }
+          </div>
+          <div class="vz-comment-body">
+            <div class="vz-comment-user">${escapeHtml(author)}</div>
+            <div class="vz-comment-text">${escapeHtml(c.text || "")}</div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
 export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}) {
-  const comments = Array.isArray(item?.commentsList) ? item.commentsList : [];
+  const key = `${kind}:${String(item?.id ?? "")}`;
+  const cached = commentCache.get(key);
+  const comments = cached?.comments ?? (Array.isArray(item?.commentsList) ? item.commentsList : []);
+  const count = getCommentCountForItem(item, kind);
   const sheetClasses = isReel
     ? "vz-comments-sheet vz-comments-sheet--reel"
     : "vz-comments-sheet";
@@ -46,7 +100,7 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
     <div class="vz-comments-backdrop" id="home-comments-${kind}-${item.id}" data-kind="${kind}" data-id="${item.id}">
       <div class="${sheetClasses}" role="dialog" aria-label="Comments">
         <div class="vz-comments-header">
-          <strong class="comments-sheet-title">Comments ${formatCommentCount(comments.length)}</strong>
+          <strong class="comments-sheet-title">Comments ${formatCommentCount(count)}</strong>
           <button
             type="button"
             class="comment-close-btn"
@@ -58,23 +112,7 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
           </button>
         </div>
         <div class="vz-comments-list comments-list">
-          ${
-            comments.length
-              ? comments
-                  .map(
-                    (c) => `
-                <div class="vz-comment-row comment-item">
-                  <div class="vz-comment-avatar">${String(c.author || "V").trim().charAt(0).toUpperCase() || "V"}</div>
-                  <div class="vz-comment-body">
-                    <div class="vz-comment-user">${escapeHtml(c.author || "Member")}</div>
-                    <div class="vz-comment-text">${escapeHtml(c.text || "")}</div>
-                  </div>
-                </div>
-              `
-                  )
-                  .join("")
-              : `<div class="vz-comments-empty post-meta">No comments yet.</div>`
-          }
+          ${renderCommentRowsHtml(comments)}
         </div>
         <div class="vz-comments-bar comment-form-row">
           <input type="text" class="comment-input" placeholder="Add comment..." />
@@ -92,13 +130,60 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
   `;
 }
 
+async function fetchCommentsFromBackend(kind, itemId) {
+  const base = apiBase();
+  if (!base || !itemId) return null;
+  const qs = new URLSearchParams({ kind, itemId: String(itemId), limit: "50" });
+  const res = await fetch(`${base}/comments?${qs.toString()}`);
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  if (!data?.ok || !Array.isArray(data.comments)) return null;
+  return {
+    comments: data.comments,
+    count: Number(data.count ?? data.comments.length)
+  };
+}
+
 export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
   if (!rootEl) return;
+
+  function syncPanelAndBadge(kind, id, comments, count) {
+    const key = `${kind}:${String(id)}`;
+    commentCache.set(key, { comments, count });
+
+    const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
+    if (panel) {
+      const titleEl = panel.querySelector(".comments-sheet-title");
+      if (titleEl) titleEl.textContent = `Comments ${formatCommentCount(count)}`;
+      const listEl = panel.querySelector(".comments-list");
+      if (listEl) listEl.innerHTML = renderCommentRowsHtml(comments);
+    }
+
+    rootEl
+      .querySelectorAll(`.comment-toggle-btn[data-kind="${kind}"][data-id="${id}"] .reel-rail-count`)
+      .forEach((el) => {
+        el.textContent = formatCommentCount(count);
+      });
+  }
+
+  async function loadAndRenderComments(kind, id) {
+    const remote = await fetchCommentsFromBackend(kind, id);
+    if (!remote) return;
+    syncPanelAndBadge(kind, id, remote.comments, remote.count);
+    if (typeof mutateItem === "function") {
+      mutateItem(kind, id, (item) => ({
+        ...item,
+        commentsCount: remote.count,
+        commentsList: remote.comments
+      }));
+    }
+  }
 
   function openPanel(kind, id) {
     const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
     if (!panel) return;
     panel.classList.add("open");
+    void loadAndRenderComments(kind, id);
     const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
     if (inputEl) {
       setTimeout(() => inputEl.focus(), 40);
@@ -107,10 +192,21 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
   function closePanel(kind, id) {
     const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
-    if (panel) {
-      panel.classList.remove("open");
-    }
+    if (panel) panel.classList.remove("open");
   }
+
+  // Hydrate visible comment counts on initial mount
+  rootEl.querySelectorAll(".comment-toggle-btn").forEach((btn) => {
+    const id = btn.getAttribute("data-id");
+    const kind = btn.getAttribute("data-kind") === "video" ? "video" : "post";
+    if (!id) return;
+    const key = `${kind}:${id}`;
+    if (!commentCache.has(key)) {
+      void fetchCommentsFromBackend(kind, id).then((remote) => {
+        if (remote) syncPanelAndBadge(kind, id, remote.comments, remote.count);
+      });
+    }
+  });
 
   rootEl.querySelectorAll(".comment-toggle-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
@@ -119,7 +215,6 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       const kind = btn.getAttribute("data-kind");
       const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
       if (!panel) return;
-
       if (panel.classList.contains("open")) {
         closePanel(kind, id);
       } else {
@@ -146,46 +241,66 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     });
   });
 
-  function submitComment(btn) {
-    const activeUser = options?.currentUser || { name: "Member", email: "", handle: "" };
-
+  async function submitComment(btn) {
+    const activeUser = options?.currentUser || readStoredSession?.() || { name: "Member" };
     const rawId = btn.getAttribute("data-id");
-    const id = Number.isFinite(Number(rawId)) && String(rawId).trim() !== "" ? Number(rawId) : rawId;
+    const id = String(rawId || "").trim();
     const kind = btn.getAttribute("data-kind") === "video" ? "video" : "post";
     const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
     const inputEl = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
     const text = inputEl?.value.trim();
-    if (!text) return;
+    if (!text || !id) return;
 
-    const platformName = isNativeApp() ? "native" : "web";
-    const commentId = `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const newComment = {
-      id: commentId,
-      author: activeUser.name || "Member",
-      authorEmail: String(activeUser.email || "").trim().toLowerCase(),
-      authorHandle: String(activeUser.handle || "").trim(),
-      text,
-      platform: platformName,
-      createdAt: new Date().toISOString()
-    };
+    const base = apiBase();
+    const headers = authHeaders();
+    if (!headers.Authorization) {
+      return;
+    }
 
-    mutateItem(kind, id, (item) => {
-      const nextComments = [
-        ...(Array.isArray(item.commentsList) ? item.commentsList : []),
-        newComment
-      ];
-      return { ...item, commentsList: nextComments };
+    const ownerUid =
+      panel?.getAttribute("data-owner-uid") ||
+      rootEl.querySelector(`[data-id="${id}"]`)?.getAttribute("data-owner-uid") ||
+      "";
+
+    const res = await fetch(`${base}/comments`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        kind,
+        itemId: id,
+        text,
+        ownerUid,
+        platform: isNativeApp() ? "native" : "web"
+      })
     });
 
-    if (inputEl) inputEl.value = "";
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok || !data.comment) return;
 
+    const savedComment = data.comment;
+    const key = `${kind}:${id}`;
+    const prev = commentCache.get(key)?.comments || [];
+    const nextComments = [savedComment, ...prev.filter((c) => c.id !== savedComment.id)];
+    const nextCount = Number(data.count ?? nextComments.length);
+
+    syncPanelAndBadge(kind, id, nextComments, nextCount);
+
+    if (typeof mutateItem === "function") {
+      mutateItem(kind, id, (item) => ({
+        ...item,
+        commentsCount: nextCount,
+        commentsList: nextComments
+      }));
+    }
+
+    if (inputEl) inputEl.value = "";
     if (typeof onAfterComment === "function") {
       onAfterComment(kind, id);
     }
 
     window.dispatchEvent(
       new CustomEvent("vezlivo:comments-changed", {
-        detail: { kind, itemId: id, comment: newComment }
+        detail: { kind, itemId: id, comment: savedComment, count: nextCount, actor: activeUser }
       })
     );
 
@@ -195,7 +310,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
   rootEl.querySelectorAll(".comment-send-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      submitComment(btn);
+      void submitComment(btn);
     });
   });
 
@@ -206,7 +321,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
         e.preventDefault();
         e.stopPropagation();
         const sendBtn = inputEl.closest(".vz-comments-sheet")?.querySelector(".comment-send-btn");
-        if (sendBtn) submitComment(sendBtn);
+        if (sendBtn) void submitComment(sendBtn);
       }
     });
   });
@@ -219,3 +334,4 @@ function escapeHtml(val) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+
