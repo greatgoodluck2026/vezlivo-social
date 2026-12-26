@@ -60,6 +60,7 @@ let homeMountSeq = 0;
 let activeHomeCleanup = null;
 let lastWatchedClipId = null;
 let lastWatchedClipTime = 0;
+let isHydratingFeed = false;
 /** @type {Map<string, string>} */
 let avatarMap = new Map();
 /** @type {Map<string, { name?: string, handle?: string, email?: string, uid?: string }>} */
@@ -721,6 +722,8 @@ function updateCardDomInPlace(listEl, kind, id, item) {
 
   const isLiked = isItemLikedByUser(item, activeUser);
   const cleanComments = filterComments(item.commentsList);
+  const backendCount = Number(item.commentsCount ?? item.comments ?? cleanComments.length);
+  const effectiveCommentCount = Math.max(cleanComments.length, backendCount);
   const isFav = isItemFavoritedByUser(item, activeUser);
   const favCount = Number(item.favorites ?? (isFav ? 1 : 0));
 
@@ -754,17 +757,20 @@ function updateCardDomInPlace(listEl, kind, id, item) {
 
   const commentCountEl = card.querySelector(".comment-toggle-btn .reel-rail-count");
   if (commentCountEl) {
-    commentCountEl.textContent = formatCommentCount(cleanComments.length);
+    commentCountEl.textContent = formatCommentCount(effectiveCommentCount);
   }
 
+  // Only sync the comments panel when closed and not clobbering already-fetched rows
   const panel = card.querySelector(`#home-comments-${kind}-${id}`);
-  if (panel) {
+  const isPanelOpen = panel?.classList.contains("open");
+  if (panel && !isPanelOpen) {
+    const existingRows = panel.querySelectorAll(".vz-comment-row").length;
     const titleEl = panel.querySelector(".comments-sheet-title");
     if (titleEl) {
-      titleEl.textContent = `Comments ${formatCommentCount(cleanComments.length)}`;
+      titleEl.textContent = `Comments ${formatCommentCount(effectiveCommentCount)}`;
     }
     const listContainer = panel.querySelector(".comments-list");
-    if (listContainer) {
+    if (listContainer && !(cleanComments.length === 0 && existingRows > 0)) {
       listContainer.innerHTML = cleanComments.length
         ? cleanComments
             .map(
@@ -790,7 +796,7 @@ function updateCardDomInPlace(listEl, kind, id, item) {
   if (kind === "post") {
     const statsSpans = card.querySelectorAll(".post-stats span");
     if (statsSpans[0]) statsSpans[0].textContent = `${formatLikeCount(item.likes)} Likes`;
-    if (statsSpans[1]) statsSpans[1].textContent = `${formatCommentCount(cleanComments.length)} Comments`;
+    if (statsSpans[1]) statsSpans[1].textContent = `${formatCommentCount(effectiveCommentCount)} Comments`;
     if (statsSpans[2]) statsSpans[2].textContent = `${Number(item.shares || 0)} Shares`;
   }
 }
@@ -813,11 +819,11 @@ function applyTabOrderingAndFilter(items, tab) {
     return [...sortedByRecency].sort((a, b) => {
       const scoreA =
         Number(a?.likes || 0) +
-        (Array.isArray(a?.commentsList) ? a.commentsList.length : 0) * 2 +
+        (Array.isArray(a?.commentsList) ? a.commentsList.length : Number(a?.commentsCount || 0)) * 2 +
         Number(a?.shares || 0) * 2;
       const scoreB =
         Number(b?.likes || 0) +
-        (Array.isArray(b?.commentsList) ? b.commentsList.length : 0) * 2 +
+        (Array.isArray(b?.commentsList) ? b.commentsList.length : Number(b?.commentsCount || 0)) * 2 +
         Number(b?.shares || 0) * 2;
       if (scoreB !== scoreA) return scoreB - scoreA;
       return Number(b?.id || 0) - Number(a?.id || 0);
@@ -925,7 +931,7 @@ export function mountHome(container, ctx = {}) {
       );
       if (videoEl) {
         const shouldAttach =
-          idx <= 1 || (lastWatchedClipId && String(clipId) === String(lastWatchedClipId));
+          idx === 0 || (lastWatchedClipId && String(clipId) === String(lastWatchedClipId));
         reviveVideoForHome(videoEl, resolvePlayableMediaSrc(matchedClip), {
           attach: shouldAttach,
           posterUrl: resolvePosterUrl(matchedClip)
@@ -941,7 +947,8 @@ export function mountHome(container, ctx = {}) {
   };
 
   const hydrateBackendVideos = async () => {
-    if (isCommentsSheetOpen()) return;
+    if (isCommentsSheetOpen() || isHydratingFeed) return;
+    isHydratingFeed = true;
     const stored = readStoredSession?.() || {};
     const uid = String(activeUser?.uid || savedProfile?.uid || stored?.uid || "").trim();
     const token = String(getStoredAuthToken?.() || stored?.token || "").trim();
@@ -954,11 +961,21 @@ export function mountHome(container, ctx = {}) {
         remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
       }
 
-      if (!remoteVideos.length || !isHomeStillActive() || isCommentsSheetOpen()) return;
+      if (!isHomeStillActive() || isCommentsSheetOpen()) return;
+
+      if (!remoteVideos.length) {
+        if (!clips.length && !posts.length && feedEl?.querySelector(".empty-state")) {
+          feedEl.innerHTML = `<div class="empty-state">No videos or posts yet. Tap + to create one.</div>`;
+        }
+        return;
+      }
 
       const buildSig = (list) =>
         list
-          .map((c) => `${clipDedupeKey(c)}:${Number(c.likes || 0)}:${Boolean(c.liked)}`)
+          .map(
+            (c) =>
+              `${clipDedupeKey(c)}:${Number(c.likes || 0)}:${Number(c.commentsCount || c.comments || 0)}:${Boolean(c.liked)}`
+          )
           .join("|");
 
       const prevSig = buildSig(clips);
@@ -977,6 +994,11 @@ export function mountHome(container, ctx = {}) {
       }
     } catch (err) {
       console.warn("[home] hydrateBackendVideos failed:", err);
+      if (!clips.length && !posts.length && feedEl?.querySelector(".empty-state")) {
+        feedEl.innerHTML = `<div class="empty-state">Could not load feed. Pull or switch tabs to retry.</div>`;
+      }
+    } finally {
+      isHydratingFeed = false;
     }
   };
 
@@ -1247,7 +1269,9 @@ function renderHomeExperience(
   );
 
   if (!orderedClips.length && !standalonePosts.length) {
-    listEl.innerHTML = `<div class="empty-state">No videos or posts yet. Tap + to create one.</div>`;
+    listEl.innerHTML = `<div class="empty-state">${
+      isHydratingFeed ? "Loading feed..." : "No videos or posts yet. Tap + to create one."
+    }</div>`;
     return;
   }
 
@@ -1261,14 +1285,14 @@ function renderHomeExperience(
       const displayAuthor = resolveDisplayAuthor(clip, "Creator");
       const clipWithCleanComments = { ...clip, commentsList: comments };
       const shouldAttachInitial =
-        idx <= 1 || (!q && lastWatchedClipId && String(clip.id) === String(lastWatchedClipId));
+        idx === 0 || (!q && lastWatchedClipId && String(clip.id) === String(lastWatchedClipId));
       const playableSrc = resolvePlayableMediaSrc(clip);
       const posterSrc = resolvePosterUrl(clip);
 
       const stageMediaHtml = playableSrc
         ? `<video
              class="reel-video-el"
-             ${shouldAttachInitial ? `src="${escapeHtml(playableSrc)}" preload="${idx === 0 ? "auto" : "metadata"}"` : `preload="none"`}
+             ${shouldAttachInitial ? `src="${escapeHtml(playableSrc)}" preload="metadata"` : `preload="none"`}
              ${posterSrc ? `poster="${escapeHtml(posterSrc)}"` : ""}
              data-vz-src="${escapeHtml(playableSrc)}"
              playsinline
@@ -1403,7 +1427,7 @@ function renderHomeExperience(
     );
     if (videoEl) {
       const shouldAttachInitial =
-        index <= 1 || (!q && lastWatchedClipId && String(clipData?.id) === String(lastWatchedClipId));
+        index === 0 || (!q && lastWatchedClipId && String(clipData?.id) === String(lastWatchedClipId));
       reviveVideoForHome(videoEl, resolvePlayableMediaSrc(clipData), {
         attach: shouldAttachInitial,
         posterUrl: resolvePosterUrl(clipData)
