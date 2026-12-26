@@ -22,6 +22,23 @@ function escapeAttrSelector(val) {
   return str.replace(/["\\]/g, "\\$&");
 }
 
+function resolveActorName(fallbackUser) {
+  const session = readStoredSession?.() || /** @type {any} */ (window).vezlivoSession || null;
+  const candidates = [
+    fallbackUser?.name,
+    fallbackUser?.displayName,
+    session?.name,
+    session?.displayName,
+    fallbackUser?.handle,
+    session?.handle
+  ];
+  for (const raw of candidates) {
+    const clean = String(raw || "").trim();
+    if (clean) return clean;
+  }
+  return "Member";
+}
+
 function findCommentPanel(rootEl, kind, id) {
   if (!rootEl || !id) return null;
   const cleanKind = kind === "post" ? "post" : "video";
@@ -139,7 +156,13 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
           ${renderCommentRowsHtml(comments)}
         </div>
         <div class="vz-comments-bar comment-form-row">
-          <input type="text" class="comment-input" placeholder="Add comment..." />
+          <input
+            type="text"
+            class="comment-input"
+            placeholder="Add comment..."
+            enterkeyhint="send"
+            autocomplete="off"
+          />
           <button
             type="button"
             class="vz-comments-send comment-send-btn"
@@ -224,18 +247,20 @@ function attachViewportKeyboardSync(panel) {
 
   const vv = window.visualViewport;
   const listEl = panel?.querySelector(".comments-list");
+  const barEl = panel?.querySelector(".vz-comments-bar, .comment-form-row");
 
   const applyMetrics = () => {
     vvRafId = 0;
     if (!panel?.classList.contains("open")) return;
 
-    const vh = vv ? vv.height : window.innerHeight;
+    const layoutH = window.innerHeight;
+    const vh = vv ? vv.height : layoutH;
     const topOffset = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
-    const keyboardOpen = window.innerHeight - vh > 120;
+    const keyboardOpen = layoutH - vh > 120;
     const dockHeight = keyboardOpen
-      ? Math.max(140, Math.round(vh * 0.28))
+      ? Math.max(120, Math.round(vh * 0.24))
       : Math.max(190, Math.round(vh * 0.34));
-    const panelHeight = Math.max(160, Math.round(vh - dockHeight));
+    const panelHeight = Math.max(180, Math.round(vh - dockHeight));
     const panelTop = topOffset + dockHeight;
 
     const sig = `${topOffset}|${dockHeight}|${panelTop}|${panelHeight}`;
@@ -253,6 +278,11 @@ function attachViewportKeyboardSync(panel) {
     }
     if (listEl instanceof HTMLElement) {
       listEl.scrollTop = listEl.scrollHeight;
+    }
+    if (keyboardOpen && barEl instanceof HTMLElement) {
+      try {
+        barEl.scrollIntoView({ block: "nearest" });
+      } catch (_) {}
     }
   };
 
@@ -414,7 +444,8 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
   });
 
   async function submitComment(btn) {
-    const activeUser = options?.currentUser || readStoredSession?.() || { name: "Member" };
+    const actorName = resolveActorName(options?.currentUser);
+    const activeUser = { ...(options?.currentUser || {}), name: actorName };
     const rawId = btn.getAttribute("data-id");
     const id = String(rawId || "").trim();
     const kind = btn.getAttribute("data-kind") === "video" ? "video" : "post";
@@ -439,6 +470,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
         kind,
         itemId: id,
         text,
+        authorName: actorName,
         ownerUid,
         platform: isNativeApp() ? "native" : "web"
       })
@@ -447,7 +479,11 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.ok || !data.comment) return;
 
-    const savedComment = data.comment;
+    const savedComment = {
+      ...data.comment,
+      authorName: data.comment.authorName || data.comment.author || actorName,
+      author: data.comment.author || data.comment.authorName || actorName
+    };
     const key = `${kind}:${id}`;
     const prev = commentCache.get(key)?.comments || [];
     const nextComments = [savedComment, ...prev.filter((c) => c.id !== savedComment.id)];
@@ -533,6 +569,9 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     setTimeout(() => {
       const listEl = panel?.querySelector(".comments-list");
       if (listEl) listEl.scrollTop = listEl.scrollHeight;
+      try {
+        target.scrollIntoView({ block: "nearest" });
+      } catch (_) {}
     }, 120);
   });
 
@@ -546,3 +585,4 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     }
   });
 }
+
