@@ -53,7 +53,7 @@ body.vz-comments-open .vz-active-reel-docked video {
   left: 0 !important;
   right: 0 !important;
   bottom: 0 !important;
-  top: calc(var(--vz-vv-top, 0px) + var(--vz-video-dock-h, 34dvh)) !important;
+  top: var(--vz-sheet-top, calc(var(--vz-vv-top, 0px) + var(--vz-video-dock-h, 34dvh))) !important;
   z-index: 2147483000 !important;
   display: none;
   align-items: stretch;
@@ -70,6 +70,7 @@ body.vz-comments-open .vz-active-reel-docked video {
 .vz-comments-sheet--reel {
   width: 100% !important;
   height: 100% !important;
+  min-height: 0 !important;
   max-height: 100% !important;
   display: flex !important;
   flex-direction: column !important;
@@ -151,6 +152,7 @@ body.vz-comments-open .vz-active-reel-docked video {
   padding: 6px 14px 12px;
   background: #ffffff !important;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .vz-comment-row {
@@ -266,6 +268,7 @@ body.vz-comments-open .vz-active-reel-docked video {
   font-size: 14px !important;
   box-shadow: none !important;
   outline: none !important;
+  touch-action: manipulation;
 }
 
 .vz-composer-icon-btn {
@@ -297,4 +300,5 @@ body.vz-comments-open .vz-active-reel-docked video {
   align-items: center !important;
   justify-content: center !important;
   flex-shrink: 0 !important;
+  touch-action: manipulation;
 }
