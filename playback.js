@@ -116,7 +116,14 @@ export function formatTime(sec) {
   return `${mins}:${String(rem).padStart(2, "0")}`;
 }
 
+function isCommentsSheetOpen() {
+  return Boolean(typeof document !== "undefined" && document.body?.classList.contains("vz-comments-open"));
+}
+
 function canRunHomePlayback(isAllowed = () => true) {
+  if (isCommentsSheetOpen()) {
+    return false;
+  }
   try {
     if (typeof isHomePageActive === "function" && !isHomePageActive()) {
       return false;
@@ -481,6 +488,9 @@ export function playVideoImmediate(videoEl, isAllowed = () => true) {
 
 export function unlockVideosOnFirstTap(rootEl, selector = "video.reel-video-el", isAllowed = () => true) {
   const unlockAudio = () => {
+    if (isCommentsSheetOpen()) {
+      return;
+    }
     if (!canRunHomePlayback(isAllowed)) {
       killAllAudioAndVideo({ unload: true });
       return;
@@ -607,7 +617,13 @@ export function observeReelVideos(
     rafScheduled = false;
     rafId = null;
 
-    if (stopped || !canRunHomePlayback(isActiveAllowed)) {
+    if (stopped) return;
+
+    if (isCommentsSheetOpen()) {
+      return;
+    }
+
+    if (!canRunHomePlayback(isActiveAllowed)) {
       stopAllReelPlayback(videoSelector, { unload: true });
       return;
     }
@@ -665,7 +681,7 @@ export function observeReelVideos(
   };
 
   const scheduleSync = () => {
-    if (stopped) return;
+    if (stopped || isCommentsSheetOpen()) return;
     if (!canRunHomePlayback(isActiveAllowed)) {
       stopAllReelPlayback(videoSelector, { unload: true });
       return;
@@ -674,7 +690,7 @@ export function observeReelVideos(
     if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
     scrollIdleTimer = setTimeout(() => {
       isScrolling = false;
-      if (!stopped && !rafScheduled) {
+      if (!stopped && !isCommentsSheetOpen() && !rafScheduled) {
         rafScheduled = true;
         rafId = requestAnimationFrame(syncCenterVideo);
       }
@@ -684,6 +700,25 @@ export function observeReelVideos(
     rafScheduled = true;
     rafId = requestAnimationFrame(syncCenterVideo);
   };
+
+  const onCommentsStateChange = (event) => {
+    if (stopped) return;
+    const isOpen = Boolean(event?.detail?.open) || isCommentsSheetOpen();
+    if (isOpen) {
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+      }
+      if (scrollIdleTimer) {
+        clearTimeout(scrollIdleTimer);
+        scrollIdleTimer = null;
+      }
+      return;
+    }
+    scheduleSync();
+  };
+
+  window.addEventListener("vezlivo:comments-open-change", onCommentsStateChange);
 
   const observer =
     "IntersectionObserver" in window
@@ -731,6 +766,7 @@ export function observeReelVideos(
       rafId = null;
     }
     observer?.disconnect();
+    window.removeEventListener("vezlivo:comments-open-change", onCommentsStateChange);
     window.removeEventListener("scroll", scheduleSync);
     scrollTargets.forEach((el) => el.removeEventListener("scroll", scheduleSync));
   };
@@ -1004,7 +1040,9 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
 
   const seekBySeconds = (delta) => {
     if (!canRunHomePlayback(isActiveAllowed)) {
-      killAllAudioAndVideo({ unload: true });
+      if (!isCommentsSheetOpen()) {
+        killAllAudioAndVideo({ unload: true });
+      }
       return;
     }
     const now = Date.now();
@@ -1094,7 +1132,9 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
 
   const togglePlayPause = () => {
     if (!canRunHomePlayback(isActiveAllowed)) {
-      killAllAudioAndVideo({ unload: true });
+      if (!isCommentsSheetOpen()) {
+        killAllAudioAndVideo({ unload: true });
+      }
       return;
     }
     audioUnlocked = true;
@@ -1148,7 +1188,11 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
 
   videoEl.addEventListener("play", () => {
     if (videoEl.dataset.vzKilled === "1" || !canRunHomePlayback(isActiveAllowed)) {
-      hardKillVideoElement(videoEl, { unload: true });
+      if (isCommentsSheetOpen()) {
+        silenceAndPauseElement(videoEl, { unload: false });
+      } else {
+        hardKillVideoElement(videoEl, { unload: true });
+      }
       return;
     }
     if (videoEl.dataset.vzPausedByUser === "1") {
@@ -1274,6 +1318,7 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
   if (tapSurface) {
     tapSurface.addEventListener("pointerdown", (e) => {
       if (e.button !== undefined && e.button !== 0) return;
+      if (isCommentsSheetOpen()) return;
       if (!canRunHomePlayback(isActiveAllowed)) {
         killAllAudioAndVideo({ unload: true });
         return;
@@ -1314,6 +1359,11 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
       const moved = didDrag;
       stopFastForward();
       activePointerId = null;
+
+      if (isCommentsSheetOpen()) {
+        clearGestureTimers();
+        return;
+      }
 
       if (!canRunHomePlayback(isActiveAllowed)) {
         clearGestureTimers();
