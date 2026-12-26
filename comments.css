@@ -3,6 +3,13 @@ body.vz-comments-open .bottom-nav {
   display: none !important;
 }
 
+body.vz-comments-open .reel-rail,
+body.vz-comments-open .reel-actions,
+body.vz-comments-open .reel-right-rail {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 .vz-comments-backdrop {
   position: fixed !important;
   inset: 0 !important;
@@ -108,29 +115,15 @@ body.vz-comments-open .bottom-nav {
 }
 
 .vz-comment-row--reply {
-  margin-left: 44px;
+  margin-left: 24px;
 }
 
-.vz-comment-avatar {
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  background: #1f2430;
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 800;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-.vz-comment-avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
+/* Remove all profile pictures / avatars inside comments & composer */
+.vz-comments-sheet .vz-comment-avatar,
+.vz-comments-sheet .vz-comment-avatar img,
+.vz-comments-sheet .vz-composer-avatar,
+.vz-comments-sheet .vz-composer-avatar img {
+  display: none !important;
 }
 
 .vz-comment-body {
@@ -212,27 +205,6 @@ body.vz-comments-open .bottom-nav {
   border-top: 1px solid #eceef2 !important;
 }
 
-.vz-composer-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 999px;
-  background: #111318;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 800;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-.vz-composer-avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
 .vz-comments-sheet .comment-input {
   flex: 1 1 auto !important;
   min-width: 0 !important;
@@ -277,4 +249,3 @@ body.vz-comments-open .bottom-nav {
   justify-content: center !important;
   flex-shrink: 0 !important;
 }
-
