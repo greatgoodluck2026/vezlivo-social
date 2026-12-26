@@ -146,17 +146,18 @@ function attachViewportKeyboardSync(panel) {
 
   const applyMetrics = () => {
     if (!panel?.classList.contains("open")) return;
-    if (vv) {
-      const keyboardOffset = Math.max(
-        0,
-        Math.round(window.innerHeight - vv.height - vv.offsetTop)
-      );
-      const sheetHeight = Math.max(260, Math.round(vv.height * 0.58));
-      document.documentElement.style.setProperty("--vz-vvh", `${sheetHeight}px`);
-      document.documentElement.style.setProperty("--vz-kb-offset", `${keyboardOffset}px`);
-      if (sheet instanceof HTMLElement) {
-        sheet.style.transform = `translateY(-${keyboardOffset}px)`;
-      }
+    const vh = vv ? vv.height : window.innerHeight;
+    const sheetHeight = Math.max(220, Math.round(vh * 0.58));
+
+    if (panel instanceof HTMLElement) {
+      panel.style.height = `${Math.round(vh)}px`;
+      panel.style.top = vv ? `${Math.round(vv.offsetTop)}px` : "0px";
+      panel.style.bottom = "auto";
+    }
+    if (sheet instanceof HTMLElement) {
+      sheet.style.height = `${sheetHeight}px`;
+      sheet.style.maxHeight = `${sheetHeight}px`;
+      sheet.style.transform = "";
     }
     if (listEl instanceof HTMLElement) {
       listEl.scrollTop = listEl.scrollHeight;
@@ -177,9 +178,14 @@ function attachViewportKeyboardSync(panel) {
   activeViewportCleanup = () => {
     vv.removeEventListener("resize", onViewportChange);
     vv.removeEventListener("scroll", onViewportChange);
-    document.documentElement.style.removeProperty("--vz-vvh");
-    document.documentElement.style.removeProperty("--vz-kb-offset");
+    if (panel instanceof HTMLElement) {
+      panel.style.height = "";
+      panel.style.top = "";
+      panel.style.bottom = "";
+    }
     if (sheet instanceof HTMLElement) {
+      sheet.style.height = "";
+      sheet.style.maxHeight = "";
       sheet.style.transform = "";
     }
   };
