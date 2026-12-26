@@ -169,6 +169,20 @@ function resolvePlayableMediaSrc(itemOrSrc) {
   return clean;
 }
 
+function resolvePosterUrl(item) {
+  if (!item || typeof item !== "object") return "";
+  const raw =
+    item.posterUrl ||
+    item.poster ||
+    item.thumbUrl ||
+    item.thumbnailUrl ||
+    item.thumbnail ||
+    "";
+  const clean = String(raw || "").trim();
+  if (!clean || clean.startsWith("blob:")) return "";
+  return clean;
+}
+
 function resolveAvatarUrl(src) {
   const raw = String(src || "").trim();
   if (!raw || raw.startsWith("blob:")) return "";
@@ -480,10 +494,13 @@ export function stopAllHomeVideos() {
   });
 }
 
-function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true } = {}) {
+function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true, posterUrl = "" } = {}) {
   if (!videoEl) return "";
   delete videoEl.dataset.vzKilled;
   delete videoEl.dataset.vzPausedByUser;
+  if (posterUrl && !videoEl.getAttribute("poster")) {
+    videoEl.setAttribute("poster", posterUrl);
+  }
   const restoredSrc =
     String(videoEl.getAttribute("data-vz-src") || "").trim() ||
     String(videoEl.getAttribute("src") || "").trim() ||
@@ -501,7 +518,7 @@ function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true } = {}) {
     }
     return restoredSrc;
   }
-  videoEl.preload = "auto";
+  videoEl.preload = "metadata";
   if (String(videoEl.getAttribute("src") || "").trim() !== restoredSrc) {
     videoEl.setAttribute("src", restoredSrc);
     try {
@@ -903,8 +920,11 @@ export function mountHome(container, ctx = {}) {
       );
       if (videoEl) {
         const shouldAttach =
-          idx === 0 || (lastWatchedClipId && String(clipId) === String(lastWatchedClipId));
-        reviveVideoForHome(videoEl, resolvePlayableMediaSrc(matchedClip), { attach: shouldAttach });
+          idx <= 1 || (lastWatchedClipId && String(clipId) === String(lastWatchedClipId));
+        reviveVideoForHome(videoEl, resolvePlayableMediaSrc(matchedClip), {
+          attach: shouldAttach,
+          posterUrl: resolvePosterUrl(matchedClip)
+        });
       }
     });
     const detachObserver = observeReelVideos(reelCards, "video.reel-video-el", isHomeStillActive);
@@ -1196,13 +1216,15 @@ function renderHomeExperience(
       const displayAuthor = resolveDisplayAuthor(clip, "Creator");
       const clipWithCleanComments = { ...clip, commentsList: comments };
       const shouldAttachInitial =
-        idx === 0 || (!q && lastWatchedClipId && String(clip.id) === String(lastWatchedClipId));
+        idx <= 1 || (!q && lastWatchedClipId && String(clip.id) === String(lastWatchedClipId));
       const playableSrc = resolvePlayableMediaSrc(clip);
+      const posterSrc = resolvePosterUrl(clip);
 
       const stageMediaHtml = playableSrc
         ? `<video
              class="reel-video-el"
-             ${shouldAttachInitial ? `src="${escapeHtml(playableSrc)}" preload="auto"` : `preload="none"`}
+             ${shouldAttachInitial ? `src="${escapeHtml(playableSrc)}" preload="${idx === 0 ? "auto" : "metadata"}"` : `preload="none"`}
+             ${posterSrc ? `poster="${escapeHtml(posterSrc)}"` : ""}
              data-vz-src="${escapeHtml(playableSrc)}"
              playsinline
              muted
@@ -1225,7 +1247,7 @@ function renderHomeExperience(
           <div class="reel-gesture-layer" title="Tap to pause/controls • Hold to fast forward"></div>
 
           <div class="reel-top-status">
-            <span class="reel-ff-badge hidden">⏩ 2.5x</span>
+            <span class="reel-ff-badge hidden">⏩ 1.75x</span>
           </div>
 
           <div class="reel-center-transport hidden">
@@ -1336,8 +1358,11 @@ function renderHomeExperience(
     );
     if (videoEl) {
       const shouldAttachInitial =
-        index === 0 || (!q && lastWatchedClipId && String(clipData?.id) === String(lastWatchedClipId));
-      reviveVideoForHome(videoEl, resolvePlayableMediaSrc(clipData), { attach: shouldAttachInitial });
+        index <= 1 || (!q && lastWatchedClipId && String(clipData?.id) === String(lastWatchedClipId));
+      reviveVideoForHome(videoEl, resolvePlayableMediaSrc(clipData), {
+        attach: shouldAttachInitial,
+        posterUrl: resolvePosterUrl(clipData)
+      });
 
       const clearLoadError = () => {
         cardEl.querySelector(".reel-load-error")?.remove();
