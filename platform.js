@@ -1,4 +1,4 @@
-export const BACKEND_API_URL = "https://vezlive-backend.vezlivo-api.workers.dev";
+export const BACKEND_API_URL = "https://vezlivo-api.vezlivo-api.workers.dev";
 
 const SESSION_STORAGE_KEYS = [
   "vezlivo_session_v1",
@@ -812,3 +812,4 @@ export async function updateProfileBackend(patch, { uid, token, timeoutMs = 2500
 
   return data;
 }
+
