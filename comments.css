@@ -1,10 +1,14 @@
 /* Lock feed swiping/shifting while comments are open */
+html.vz-comments-open,
 body.vz-comments-open,
 body.vz-comments-open #app-view,
 body.vz-comments-open .home-feed,
 body.vz-comments-open .reels-feed,
-body.vz-comments-open .reels-container {
+body.vz-comments-open .reels-container,
+body.vz-comments-open .reels-viewport {
   overflow: hidden !important;
+  overscroll-behavior: none !important;
+  scroll-snap-type: none !important;
   touch-action: none !important;
 }
 
@@ -21,10 +25,10 @@ body.vz-comments-open .reel-right-rail {
 /* Top-docked active video slot */
 body.vz-comments-open .vz-active-reel-docked {
   position: fixed !important;
-  top: 0 !important;
+  top: var(--vz-vv-top, 0px) !important;
   left: 0 !important;
   right: 0 !important;
-  height: var(--vz-video-dock-h, 38dvh) !important;
+  height: var(--vz-video-dock-h, 34dvh) !important;
   z-index: 2147482999 !important;
   background: #000000 !important;
   display: flex !important;
@@ -33,6 +37,7 @@ body.vz-comments-open .vz-active-reel-docked {
   overflow: hidden !important;
   margin: 0 !important;
   padding: 0 !important;
+  pointer-events: none !important;
 }
 
 body.vz-comments-open .vz-active-reel-docked video {
@@ -48,7 +53,7 @@ body.vz-comments-open .vz-active-reel-docked video {
   left: 0 !important;
   right: 0 !important;
   bottom: 0 !important;
-  top: var(--vz-video-dock-h, 38dvh) !important;
+  top: calc(var(--vz-vv-top, 0px) + var(--vz-video-dock-h, 34dvh)) !important;
   z-index: 2147483000 !important;
   display: none;
   align-items: stretch;
@@ -99,6 +104,8 @@ body.vz-comments-open .vz-active-reel-docked video {
   padding: 8px 14px 10px;
   border-bottom: 1px solid #eceef2;
   flex-shrink: 0;
+  position: relative;
+  z-index: 5;
 }
 
 .comments-sheet-title {
@@ -125,14 +132,15 @@ body.vz-comments-open .vz-active-reel-docked video {
 }
 
 .comment-close-btn {
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
   border: none;
   background: transparent;
   color: #111318;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 700;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .vz-comments-list,
@@ -237,7 +245,7 @@ body.vz-comments-open .vz-active-reel-docked video {
 .vz-comments-sheet .comment-form-row {
   flex-shrink: 0 !important;
   position: relative;
-  z-index: 3;
+  z-index: 5;
   display: flex !important;
   align-items: center !important;
   gap: 8px !important;
