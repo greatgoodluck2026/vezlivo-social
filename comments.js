@@ -279,35 +279,30 @@ function attachViewportKeyboardSync(panel) {
     if (!panel?.classList.contains("open")) return;
 
     const layoutH = window.innerHeight;
-    const vh = vv ? vv.height : layoutH;
-    const topOffset = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
-    const keyboardOpen = layoutH - vh > 120;
-    const bottomInset = Math.max(0, Math.round(layoutH - (topOffset + vh)));
+    const vvTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+    const vvHeight = vv ? Math.round(vv.height) : layoutH;
+    const keyboardOpen = layoutH - vvHeight > 120;
     const dockHeight = keyboardOpen
-      ? Math.max(96, Math.round(vh * 0.2))
-      : Math.max(190, Math.round(vh * 0.34));
-    const panelTop = topOffset + dockHeight;
-    const panelHeight = Math.max(160, Math.round(vh - dockHeight));
+      ? Math.max(84, Math.round(vvHeight * 0.18))
+      : Math.max(180, Math.round(vvHeight * 0.34));
+    const sheetHeight = Math.max(190, vvHeight - dockHeight);
+    const sheetTop = vvTop + dockHeight;
 
-    const sig = `${topOffset}|${dockHeight}|${panelTop}|${panelHeight}|${bottomInset}`;
+    const sig = `${vvTop}|${dockHeight}|${sheetTop}|${sheetHeight}|${keyboardOpen ? 1 : 0}`;
     if (sig === lastVvSig) return;
     lastVvSig = sig;
 
-    document.documentElement.style.setProperty("--vz-vv-top", `${topOffset}px`);
-    document.documentElement.style.setProperty("--vz-vv-bottom", `${bottomInset}px`);
+    document.documentElement.style.setProperty("--vz-vv-top", `${vvTop}px`);
     document.documentElement.style.setProperty("--vz-video-dock-h", `${dockHeight}px`);
+    document.documentElement.style.setProperty("--vz-sheet-top", `${sheetTop}px`);
+    document.documentElement.style.setProperty("--vz-sheet-h", `${sheetHeight}px`);
 
     if (panel instanceof HTMLElement) {
+      panel.classList.toggle("vz-keyboard-open", keyboardOpen);
       panel.style.display = "flex";
-      panel.style.top = `${panelTop}px`;
-      panel.style.bottom = `${bottomInset}px`;
-      if (bottomInset > 0) {
-        panel.style.height = "";
-        panel.style.maxHeight = "";
-      } else {
-        panel.style.height = `${panelHeight}px`;
-        panel.style.maxHeight = `${panelHeight}px`;
-      }
+      panel.style.top = `${sheetTop}px`;
+      panel.style.height = `${sheetHeight}px`;
+      panel.style.bottom = "auto";
     }
     if (listEl instanceof HTMLElement) {
       listEl.scrollTop = listEl.scrollHeight;
@@ -344,12 +339,13 @@ function attachViewportKeyboardSync(panel) {
     vv.removeEventListener("scroll", scheduleMetrics);
     lastVvSig = "";
     document.documentElement.style.removeProperty("--vz-vv-top");
-    document.documentElement.style.removeProperty("--vz-vv-bottom");
     document.documentElement.style.removeProperty("--vz-video-dock-h");
+    document.documentElement.style.removeProperty("--vz-sheet-top");
+    document.documentElement.style.removeProperty("--vz-sheet-h");
     if (panel instanceof HTMLElement) {
+      panel.classList.remove("vz-keyboard-open");
       panel.style.top = "";
       panel.style.height = "";
-      panel.style.maxHeight = "";
       panel.style.bottom = "";
     }
   };
@@ -463,6 +459,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       inputEl.blur();
     }
     panel.classList.remove("open");
+    panel.classList.remove("vz-keyboard-open");
     if (panel instanceof HTMLElement) panel.style.display = "";
     syncBottomNavVisibility(rootEl);
   }
