@@ -217,9 +217,11 @@ function closeStealthOverlay() {
 }
 
 function openStealthMediaModal(openItem, onClose) {
-  // Tear down any existing modals and silence all background media first
   closeStealthOverlay();
   removeMediaModalById("vz-profile-video-modal");
+  document
+    .querySelectorAll(".vz-comments-backdrop.open")
+    .forEach((el) => el.classList.remove("open"));
   stopActiveVideos(document, { unload: true });
 
   const overlay = document.createElement("div");
@@ -227,7 +229,7 @@ function openStealthMediaModal(openItem, onClose) {
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
   overlay.style.cssText =
-    "position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;justify-content:center;padding:0;gap:0;width:100vw;height:100vh;";
+    "position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;justify-content:center;padding:0;gap:0;width:100vw;height:100dvh;";
 
   const header = document.createElement("div");
   header.style.cssText =
@@ -260,14 +262,14 @@ function openStealthMediaModal(openItem, onClose) {
     video.playsInline = true;
     video.autoplay = true;
     video.style.cssText =
-      "width:100vw;height:100vh;max-height:none;border-radius:0;background:#000;object-fit:cover;display:block;";
+      "width:100vw;height:100dvh;max-height:none;border-radius:0;background:#000;object-fit:cover;display:block;";
     video.addEventListener("error", () => {
       if (openItem.posterUrl) {
         const img = document.createElement("img");
         img.src = openItem.posterUrl;
         img.alt = openItem.actor || "Media";
         img.style.cssText =
-          "width:100vw;height:100vh;max-height:none;object-fit:cover;border-radius:0;background:#000;display:block;";
+          "width:100vw;height:100dvh;max-height:none;object-fit:cover;border-radius:0;background:#000;display:block;";
         video.replaceWith(img);
       } else {
         const msg = document.createElement("div");
@@ -284,7 +286,7 @@ function openStealthMediaModal(openItem, onClose) {
     img.src = openItem.posterUrl;
     img.alt = openItem.actor || "Media";
     img.style.cssText =
-      "width:100vw;height:100vh;max-height:none;object-fit:cover;border-radius:0;background:#000;display:block;";
+      "width:100vw;height:100dvh;max-height:none;object-fit:cover;border-radius:0;background:#000;display:block;";
     overlay.append(img);
   }
 
@@ -621,4 +623,3 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 export { getInboxMessages, saveInboxMessages, mergeInboxMessages };
-
