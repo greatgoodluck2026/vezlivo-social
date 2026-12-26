@@ -188,7 +188,7 @@ function ensureVideoAttached(videoEl, { preload = "metadata" } = {}) {
   return targetSrc;
 }
 
-function warmVideoMetadata(videoEl) {
+function warmVideoHead(videoEl, { preload = "metadata" } = {}) {
   if (!videoEl || videoEl.dataset.vzKilled === "1") return;
   const targetSrc = getStoredVideoSrc(videoEl);
   if (!targetSrc) return;
@@ -196,8 +196,8 @@ function warmVideoMetadata(videoEl) {
   if (videoEl.getAttribute("src") !== targetSrc) {
     videoEl.setAttribute("src", targetSrc);
   }
-  if (videoEl.preload !== "metadata") {
-    videoEl.preload = "metadata";
+  if (videoEl.preload !== preload) {
+    videoEl.preload = preload;
   }
   if (videoEl.readyState === 0) {
     try {
@@ -566,9 +566,11 @@ export function observeReelVideos(
     delete vid.dataset.vzKilled;
     delete vid.dataset.vzPausedByUser;
     getStoredVideoSrc(vid);
-    if (idx <= 2) {
-      warmVideoMetadata(vid);
-      if (idx > 0) silenceAndPauseElement(vid, { unload: false });
+    if (idx === 0) {
+      warmVideoHead(vid, { preload: "metadata" });
+    } else if (idx === 1) {
+      warmVideoHead(vid, { preload: "auto" });
+      silenceAndPauseElement(vid, { unload: false });
     } else {
       detachVideoStream(vid);
     }
@@ -584,9 +586,14 @@ export function observeReelVideos(
     reelCards.forEach((otherCard, otherIdx) => {
       const otherVid = otherCard.querySelector(videoSelector);
       if (!otherVid || otherIdx === centerIdx) return;
-      const dist = Math.abs(otherIdx - centerIdx);
-      if (dist <= 2) {
-        warmVideoMetadata(otherVid);
+
+      if (otherIdx === centerIdx + 1 && !isScrolling) {
+        warmVideoHead(otherVid, { preload: "auto" });
+        if (!otherVid.paused || !otherVid.muted) {
+          silenceAndPauseElement(otherVid, { unload: false });
+        }
+      } else if (otherIdx === centerIdx - 1 || otherIdx === centerIdx + 1) {
+        warmVideoHead(otherVid, { preload: "metadata" });
         if (!otherVid.paused || !otherVid.muted) {
           silenceAndPauseElement(otherVid, { unload: false });
         }
@@ -653,7 +660,8 @@ export function observeReelVideos(
           playVideoImmediate(activeVid, () => !stopped && canRunHomePlayback(isActiveAllowed));
         }
       }
-    }, 140);
+      updateWindowAround(currentActiveIdx);
+    }, 120);
   };
 
   const scheduleSync = () => {
@@ -670,7 +678,7 @@ export function observeReelVideos(
         rafScheduled = true;
         rafId = requestAnimationFrame(syncCenterVideo);
       }
-    }, 140);
+    }, 120);
 
     if (rafScheduled) return;
     rafScheduled = true;
@@ -989,7 +997,7 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
     flashJumpBadgeTimer = setTimeout(() => {
       if (!isHoldingFastForward) {
         ffBadge.classList.add("hidden");
-        ffBadge.textContent = "⏩ 2.5x";
+        ffBadge.textContent = "⏩ 1.75x";
       }
     }, 650);
   };
@@ -1050,10 +1058,10 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
 
   const applyFastForwardRate = () => {
     isHoldingFastForward = true;
-    videoEl.defaultPlaybackRate = 2.5;
-    videoEl.playbackRate = 2.5;
+    videoEl.defaultPlaybackRate = 1.75;
+    videoEl.playbackRate = 1.75;
     if (ffBadge) {
-      ffBadge.textContent = "⏩ 2.5x";
+      ffBadge.textContent = "⏩ 1.75x";
       ffBadge.classList.remove("hidden");
     }
   };
@@ -1064,7 +1072,6 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
     delete videoEl.dataset.vzPausedByUser;
     delete videoEl.dataset.vzKilled;
     pauseOtherReelVideos(videoEl);
-    ensureVideoAttached(videoEl, { preload: "metadata" });
     applyFastForwardRate();
     if (videoEl.paused) {
       attemptPlay(videoEl, { allowUnmuted: true, isAllowed: isActiveAllowed, ignoreUserPause: true });
@@ -1081,7 +1088,7 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
       videoEl.defaultPlaybackRate = 1.0;
       videoEl.playbackRate = 1.0;
       ffBadge?.classList.add("hidden");
-      if (ffBadge) ffBadge.textContent = "⏩ 2.5x";
+      if (ffBadge) ffBadge.textContent = "⏩ 1.75x";
     }
   };
 
