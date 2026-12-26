@@ -66,18 +66,9 @@ function renderCommentRowsHtml(comments = []) {
   return comments
     .map((c) => {
       const author = c.authorName || c.author || "Member";
-      const avatar = String(c.authorAvatar || "").trim();
-      const initial = String(author).trim().charAt(0).toUpperCase() || "V";
       const isReply = Boolean(c.parentId);
       return `
         <div class="vz-comment-row comment-item${isReply ? " vz-comment-row--reply" : ""}" data-comment-id="${escapeHtml(c.id || "")}">
-          <div class="vz-comment-avatar">
-            ${
-              avatar
-                ? `<img src="${escapeHtml(avatar)}" alt="${escapeHtml(author)}" onerror="this.remove();this.parentElement.textContent='${escapeHtml(initial)}';" />`
-                : escapeHtml(initial)
-            }
-          </div>
           <div class="vz-comment-body">
             <div class="vz-comment-user">${escapeHtml(author)}</div>
             <div class="vz-comment-text">${escapeHtml(c.text || "")}</div>
@@ -122,8 +113,9 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
             class="vz-comments-send comment-send-btn"
             data-id="${item.id}"
             data-kind="${kind}"
+            aria-label="Send"
           >
-            Send
+            ➤
           </button>
         </div>
       </div>
@@ -159,7 +151,7 @@ function attachViewportKeyboardSync(panel) {
         0,
         Math.round(window.innerHeight - vv.height - vv.offsetTop)
       );
-      const sheetHeight = Math.max(260, Math.round(vv.height * 0.85));
+      const sheetHeight = Math.max(260, Math.round(vv.height * 0.58));
       document.documentElement.style.setProperty("--vz-vvh", `${sheetHeight}px`);
       document.documentElement.style.setProperty("--vz-kb-offset", `${keyboardOffset}px`);
       if (sheet instanceof HTMLElement) {
@@ -412,4 +404,3 @@ function escapeHtml(val) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
-
