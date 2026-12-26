@@ -1005,7 +1005,6 @@ export function renderActivityList(
   `;
 
   const notifById = new Map(notifications.map((n) => [String(n.id), n]));
-  const mountSeq = activityOpenSeq;
   let openController = null;
 
   const openNotificationItem = async (item) => {
@@ -1021,11 +1020,7 @@ export function renderActivityList(
     const seqAtStart = ++activityOpenSeq;
 
     const resolved = await resolveFreshVideoMeta(item, controller?.signal || null);
-    if (
-      seqAtStart !== activityOpenSeq ||
-      mountSeq !== activityOpenSeq - 1 ||
-      !container.isConnected
-    ) {
+    if (seqAtStart !== activityOpenSeq || !container.isConnected) {
       return;
     }
 
