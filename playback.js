@@ -334,17 +334,16 @@ function releaseVideoElement(videoEl, { detach = false } = {}) {
 }
 
 export function pauseOtherReelVideos(activeVideoEl, selector = "video.reel-video-el") {
-  const allVideos = new Set([
-    ...Array.from(document.querySelectorAll(selector)),
-    ...Array.from(document.querySelectorAll("video"))
-  ]);
-  allVideos.forEach((v) => {
-    if (v !== activeVideoEl) {
-      releaseVideoElement(v, { detach: false });
-    }
+  const candidates = Array.from(document.querySelectorAll(selector));
+  candidates.forEach((v) => {
+    if (v === activeVideoEl) return;
+    if (v.paused && v.muted && v.volume === 0) return;
+    releaseVideoElement(v, { detach: false });
   });
   document.querySelectorAll("audio").forEach((a) => {
-    silenceAndPauseElement(a, { unload: false });
+    if (!a.paused || !a.muted) {
+      silenceAndPauseElement(a, { unload: false });
+    }
   });
 }
 
@@ -405,7 +404,8 @@ function attemptPlay(videoEl, { allowUnmuted = false, isAllowed = () => true, ig
 
   const kickAfterFrameReady = () => {
     if (!canStillPlay() || !videoEl.paused) return;
-    videoEl.muted = !wantUnmuted;
+    const okToUnmute = wantUnmuted && isVideoNearViewportCenter(videoEl);
+    videoEl.muted = !okToUnmute;
     videoEl.play()?.catch(() => {
       if (!canStillPlay()) return;
       videoEl.muted = true;
@@ -437,9 +437,12 @@ function attemptPlay(videoEl, { allowUnmuted = false, isAllowed = () => true, ig
           silenceAndPauseElement(videoEl, { unload: videoEl.dataset.vzKilled === "1" });
           return;
         }
-        if (wantUnmuted) {
+        if (wantUnmuted && isVideoNearViewportCenter(videoEl)) {
           videoEl.muted = false;
           videoEl.volume = 1;
+        } else {
+          videoEl.muted = true;
+          videoEl.volume = 0;
         }
       })
       .catch(() => {
@@ -512,7 +515,7 @@ export function unlockVideosOnFirstTap(rootEl, selector = "video.reel-video-el",
 
     if (!activeVideo) activeVideo = videos[0] || null;
 
-    if (activeVideo && activeVideo.dataset.vzPausedByUser !== "1") {
+    if (activeVideo && activeVideo.dataset.vzPausedByUser !== "1" && isVideoNearViewportCenter(activeVideo)) {
       delete activeVideo.dataset.vzKilled;
       currentExclusiveVideo = activeVideo;
       pauseOtherReelVideos(activeVideo, selector);
@@ -554,6 +557,8 @@ export function observeReelVideos(
   let rafScheduled = false;
   let rafId = null;
   let settleTimer = null;
+  let scrollIdleTimer = null;
+  let isScrolling = false;
 
   reelCards.forEach((card, idx) => {
     const vid = card.querySelector(videoSelector);
@@ -582,8 +587,10 @@ export function observeReelVideos(
       const dist = Math.abs(otherIdx - centerIdx);
       if (dist <= 2) {
         warmVideoMetadata(otherVid);
-        silenceAndPauseElement(otherVid, { unload: false });
-      } else {
+        if (!otherVid.paused || !otherVid.muted) {
+          silenceAndPauseElement(otherVid, { unload: false });
+        }
+      } else if (otherVid.dataset.vzDetached !== "1") {
         detachVideoStream(otherVid);
       }
     });
@@ -638,7 +645,7 @@ export function observeReelVideos(
     if (settleTimer) clearTimeout(settleTimer);
     settleTimer = setTimeout(() => {
       settleTimer = null;
-      if (stopped || !canRunHomePlayback(isActiveAllowed)) return;
+      if (stopped || isScrolling || !canRunHomePlayback(isActiveAllowed)) return;
       const activeVid = reelCards[currentActiveIdx]?.querySelector(videoSelector);
       if (activeVid && isVideoNearViewportCenter(activeVid)) {
         delete activeVid.dataset.vzPausedByUser;
@@ -646,7 +653,7 @@ export function observeReelVideos(
           playVideoImmediate(activeVid, () => !stopped && canRunHomePlayback(isActiveAllowed));
         }
       }
-    }, 110);
+    }, 140);
   };
 
   const scheduleSync = () => {
@@ -655,6 +662,16 @@ export function observeReelVideos(
       stopAllReelPlayback(videoSelector, { unload: true });
       return;
     }
+    isScrolling = true;
+    if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
+    scrollIdleTimer = setTimeout(() => {
+      isScrolling = false;
+      if (!stopped && !rafScheduled) {
+        rafScheduled = true;
+        rafId = requestAnimationFrame(syncCenterVideo);
+      }
+    }, 140);
+
     if (rafScheduled) return;
     rafScheduled = true;
     rafId = requestAnimationFrame(syncCenterVideo);
@@ -691,10 +708,15 @@ export function observeReelVideos(
   const cleanup = () => {
     if (stopped) return;
     stopped = true;
+    isScrolling = false;
     rafScheduled = false;
     if (settleTimer) {
       clearTimeout(settleTimer);
       settleTimer = null;
+    }
+    if (scrollIdleTimer) {
+      clearTimeout(scrollIdleTimer);
+      scrollIdleTimer = null;
     }
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
@@ -751,7 +773,6 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
   let isScrubbing = false;
   let lastStepAt = 0;
 
-  // Watch-time state (counts only advancing playback, not buffering or seeks)
   let lastTickAt = null;
   let pendingFlushSeconds = 0;
   const videoId =
@@ -1130,9 +1151,12 @@ export function attachReelGestures(cardEl, videoEl, isActiveAllowed = () => true
     clearRecoveryTimer();
     currentExclusiveVideo = videoEl;
     pauseOtherReelVideos(videoEl);
-    if (audioUnlocked) {
+    if (audioUnlocked && isVideoNearViewportCenter(videoEl)) {
       videoEl.muted = false;
       videoEl.volume = 1;
+    } else {
+      videoEl.muted = true;
+      videoEl.volume = 0;
     }
     if (videoEl.readyState >= 3) {
       hideBufferState();
