@@ -464,19 +464,6 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     syncBottomNavVisibility(rootEl);
   }
 
-  // Hydrate visible comment counts on initial mount
-  rootEl.querySelectorAll(".comment-toggle-btn").forEach((btn) => {
-    const id = btn.getAttribute("data-id");
-    const kind = btn.getAttribute("data-kind") === "video" ? "video" : "post";
-    if (!id) return;
-    const key = `${kind}:${id}`;
-    if (!commentCache.has(key)) {
-      void fetchCommentsFromBackend(kind, id).then((remote) => {
-        if (remote) syncPanelAndBadge(kind, id, remote.comments, remote.count);
-      });
-    }
-  });
-
   async function submitComment(btn) {
     const actorName = resolveActorName(options?.currentUser);
     const activeUser = { ...(options?.currentUser || {}), name: actorName };
