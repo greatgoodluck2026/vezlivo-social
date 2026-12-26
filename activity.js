@@ -501,12 +501,17 @@ function collectActivityNotifications(
     const itemId = String(n?.itemId || "").trim();
     const matched = itemId ? mediaLookup.get(`${itemKind}:${itemId}`) : null;
     const isVideo = itemKind === "video";
+    const commentPreview = String(n?.thumbText || n?.detail || "").trim();
     const defaultSummary =
       kind === "like"
         ? `${actor} liked your ${isVideo ? "video" : "post"}`
-        : kind === "follow"
-          ? `${actor} started following you`
-          : `${actor} interacted with your ${isVideo ? "video" : "post"}`;
+        : kind === "comment"
+          ? commentPreview
+            ? `${actor} commented: "${commentPreview}"`
+            : `${actor} commented on your ${isVideo ? "video" : "post"}`
+          : kind === "follow"
+            ? `${actor} started following you`
+            : `${actor} interacted with your ${isVideo ? "video" : "post"}`;
 
     pushUnique({
       id: n?.id || `srv-${kind}-${itemId || idx}-${actor}`,
@@ -517,10 +522,10 @@ function collectActivityNotifications(
       actor,
       avatar: String(n?.actorAvatar || n?.avatar || "").trim(),
       summary: n?.summary || defaultSummary,
-      detail: n?.thumbText || n?.detail || matched?.thumbText || "",
+      detail: commentPreview || matched?.thumbText || "",
       timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 30_000,
       timeLabel: formatTimeAgo(rawTime),
-      thumbText: String(n?.thumbText || matched?.thumbText || "").trim(),
+      thumbText: commentPreview || String(matched?.thumbText || "").trim(),
       videoUrl: String(n?.videoUrl || n?.mediaUrl || matched?.videoUrl || "").trim(),
       posterUrl: String(
         n?.posterUrl || n?.thumbUrl || n?.thumbnailUrl || matched?.posterUrl || ""
@@ -1220,10 +1225,52 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
   };
   window.addEventListener("vezlivo:like-toggled", onLikeToggled);
 
+  const onCommentsChanged = (event) => {
+    if (!container.isConnected) return;
+    const detail = event?.detail || {};
+    const comment = detail.comment;
+    if (!comment?.id) return;
+
+    const activeUser = currentCtx.currentUser || readStoredSession?.() || null;
+    const myUid = String(activeUser?.uid || "").trim().toLowerCase();
+    const actorUid = String(comment.authorUid || detail.actor?.uid || "").trim().toLowerCase();
+    if (myUid && actorUid && myUid === actorUid) return;
+
+    const ownerUid = String(detail.ownerUid || "").trim().toLowerCase();
+    const ownerHandle = normalizeHandle(detail.ownerHandle);
+    const myHandle = normalizeHandle(activeUser?.handle);
+    const isOwner = Boolean(
+      (myUid && ownerUid && myUid === ownerUid) ||
+        (myHandle && ownerHandle && myHandle === ownerHandle) ||
+        !ownerUid
+    );
+
+    if (!isOwner) return;
+
+    const actorName = toCleanNickname(
+      comment.authorName || comment.author || detail.actor?.name || "Member"
+    );
+    const entry = {
+      id: `comment:${comment.id}`,
+      type: "comment",
+      itemKind: detail.kind || "video",
+      itemId: String(detail.itemId || ""),
+      actorUid,
+      actorName,
+      actorAvatar: comment.authorAvatar || detail.actor?.avatar || "",
+      thumbText: String(comment.text || "").slice(0, 80),
+      createdAt: comment.createdAt || new Date().toISOString()
+    };
+    sessionBackendNotifications = mergeActivityNotifications(sessionBackendNotifications, [entry]);
+    renderActivityList(container, { preserveDraft: true, ...currentCtx });
+  };
+  window.addEventListener("vezlivo:comments-changed", onCommentsChanged);
+
   cleanupActivityListeners = () => {
     activityOpenSeq += 1;
     window.removeEventListener("vezlivo:account-hydrated", onHydrated);
     window.removeEventListener("vezlivo:like-toggled", onLikeToggled);
+    window.removeEventListener("vezlivo:comments-changed", onCommentsChanged);
   };
 
   const remoteNotifs = await fetchNotificationsFromBackend(initialUser);
