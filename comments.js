@@ -1,6 +1,7 @@
 import { isNativeApp, getBackendUrl, getStoredAuthToken, readStoredSession } from "./platform.js";
 
 const commentCache = new Map(); // `${kind}:${itemId}` -> { comments, count }
+let activeViewportCleanup = null;
 
 function apiBase() {
   return String(getBackendUrl?.() || "").replace(/\/+$/, "");
@@ -144,6 +145,67 @@ async function fetchCommentsFromBackend(kind, itemId) {
   };
 }
 
+function attachViewportKeyboardSync(panel) {
+  activeViewportCleanup?.();
+
+  const vv = window.visualViewport;
+  const sheet = panel?.querySelector(".vz-comments-sheet");
+  const listEl = panel?.querySelector(".comments-list");
+
+  const applyMetrics = () => {
+    if (!panel?.classList.contains("open")) return;
+    if (vv) {
+      const keyboardOffset = Math.max(
+        0,
+        Math.round(window.innerHeight - vv.height - vv.offsetTop)
+      );
+      const sheetHeight = Math.max(260, Math.round(vv.height * 0.85));
+      document.documentElement.style.setProperty("--vz-vvh", `${sheetHeight}px`);
+      document.documentElement.style.setProperty("--vz-kb-offset", `${keyboardOffset}px`);
+      if (sheet instanceof HTMLElement) {
+        sheet.style.transform = `translateY(-${keyboardOffset}px)`;
+      }
+    }
+    if (listEl instanceof HTMLElement) {
+      listEl.scrollTop = listEl.scrollHeight;
+    }
+  };
+
+  applyMetrics();
+
+  if (!vv) {
+    activeViewportCleanup = null;
+    return;
+  }
+
+  const onViewportChange = () => applyMetrics();
+  vv.addEventListener("resize", onViewportChange);
+  vv.addEventListener("scroll", onViewportChange);
+
+  activeViewportCleanup = () => {
+    vv.removeEventListener("resize", onViewportChange);
+    vv.removeEventListener("scroll", onViewportChange);
+    document.documentElement.style.removeProperty("--vz-vvh");
+    document.documentElement.style.removeProperty("--vz-kb-offset");
+    if (sheet instanceof HTMLElement) {
+      sheet.style.transform = "";
+    }
+  };
+}
+
+function syncBottomNavVisibility(rootEl) {
+  const anyOpen = Boolean(rootEl.querySelector(".vz-comments-backdrop.open"));
+  document.body?.classList.toggle("vz-comments-open", anyOpen);
+  const nav = document.getElementById("main-nav");
+  if (nav instanceof HTMLElement) {
+    nav.style.display = anyOpen ? "none" : "";
+  }
+  if (!anyOpen) {
+    activeViewportCleanup?.();
+    activeViewportCleanup = null;
+  }
+}
+
 export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
   if (!rootEl) return;
 
@@ -183,16 +245,23 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
     if (!panel) return;
     panel.classList.add("open");
+    syncBottomNavVisibility(rootEl);
+    attachViewportKeyboardSync(panel);
     void loadAndRenderComments(kind, id);
     const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
     if (inputEl) {
-      setTimeout(() => inputEl.focus(), 40);
+      setTimeout(() => {
+        inputEl.focus();
+        const listEl = panel.querySelector(".comments-list");
+        if (listEl) listEl.scrollTop = listEl.scrollHeight;
+      }, 80);
     }
   }
 
   function closePanel(kind, id) {
     const panel = rootEl.querySelector(`#home-comments-${kind}-${id}`);
     if (panel) panel.classList.remove("open");
+    syncBottomNavVisibility(rootEl);
   }
 
   // Hydrate visible comment counts on initial mount
@@ -237,6 +306,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       if (e.target === backdrop) {
         e.stopPropagation();
         backdrop.classList.remove("open");
+        syncBottomNavVisibility(rootEl);
       }
     });
   });
@@ -316,6 +386,14 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
   rootEl.querySelectorAll(".comment-input").forEach((inputEl) => {
     inputEl.addEventListener("click", (e) => e.stopPropagation());
+    inputEl.addEventListener("focus", () => {
+      const panel = inputEl.closest(".vz-comments-backdrop");
+      if (panel) attachViewportKeyboardSync(panel);
+      setTimeout(() => {
+        const listEl = panel?.querySelector(".comments-list");
+        if (listEl) listEl.scrollTop = listEl.scrollHeight;
+      }, 120);
+    });
     inputEl.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
