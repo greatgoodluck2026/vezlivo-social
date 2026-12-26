@@ -69,6 +69,10 @@ let knownAvatarHandles = new Set();
 /** @type {Set<string>} */
 let knownAvatarEmails = new Set();
 
+function isCommentsSheetOpen() {
+  return Boolean(document.body?.classList.contains("vz-comments-open"));
+}
+
 function clipDedupeKey(item) {
   if (!item || typeof item !== "object") return "";
   const key = String(item.videoKey || item.key || "").trim();
@@ -766,7 +770,6 @@ function updateCardDomInPlace(listEl, kind, id, item) {
             .map(
               (c) => `
             <div class="vz-comment-row comment-item">
-              <div class="vz-comment-avatar">${escapeHtml(String(c.author || "V").trim().charAt(0).toUpperCase() || "V")}</div>
               <div class="vz-comment-body">
                 <div class="vz-comment-user">${escapeHtml(c.author || "Member")}</div>
                 <div class="vz-comment-text">${escapeHtml(c.text || "")}</div>
@@ -846,6 +849,8 @@ export function mountHome(container, ctx = {}) {
     Boolean(container.querySelector("#home-feed-list")) &&
     !container.classList.contains("hidden") &&
     getComputedStyle(container).display !== "none";
+
+  const isObserverActive = () => isHomeStillActive() && !isCommentsSheetOpen();
 
   stopAllHomeVideos();
   rebuildAvatarMap();
@@ -927,8 +932,8 @@ export function mountHome(container, ctx = {}) {
         });
       }
     });
-    const detachObserver = observeReelVideos(reelCards, "video.reel-video-el", isHomeStillActive);
-    const detachUnlock = unlockVideosOnFirstTap(feedEl, "video.reel-video-el", isHomeStillActive);
+    const detachObserver = observeReelVideos(reelCards, "video.reel-video-el", isObserverActive);
+    const detachUnlock = unlockVideosOnFirstTap(feedEl, "video.reel-video-el", isObserverActive);
     setObservers(() => {
       if (typeof detachUnlock === "function") detachUnlock();
       if (typeof detachObserver === "function") detachObserver();
@@ -936,6 +941,7 @@ export function mountHome(container, ctx = {}) {
   };
 
   const hydrateBackendVideos = async () => {
+    if (isCommentsSheetOpen()) return;
     const stored = readStoredSession?.() || {};
     const uid = String(activeUser?.uid || savedProfile?.uid || stored?.uid || "").trim();
     const token = String(getStoredAuthToken?.() || stored?.token || "").trim();
@@ -948,7 +954,7 @@ export function mountHome(container, ctx = {}) {
         remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
       }
 
-      if (!remoteVideos.length || !isHomeStillActive()) return;
+      if (!remoteVideos.length || !isHomeStillActive() || isCommentsSheetOpen()) return;
 
       const buildSig = (list) =>
         list
@@ -961,7 +967,13 @@ export function mountHome(container, ctx = {}) {
 
       if (nextSig !== prevSig || Boolean(feedEl?.querySelector(".empty-state"))) {
         rebuildAvatarMap();
-        renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
+        renderHomeExperience(
+          feedEl,
+          searchInput?.value || "",
+          isHomeStillActive,
+          isObserverActive,
+          setObservers
+        );
       }
     } catch (err) {
       console.warn("[home] hydrateBackendVideos failed:", err);
@@ -977,7 +989,14 @@ export function mountHome(container, ctx = {}) {
       stopAllHomeVideos();
       return;
     }
-    renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
+    if (isCommentsSheetOpen()) return;
+    renderHomeExperience(
+      feedEl,
+      searchInput?.value || "",
+      isHomeStillActive,
+      isObserverActive,
+      setObservers
+    );
   };
   window.addEventListener("vezlivo:profile-updated", onProfileUpdated);
 
@@ -1003,8 +1022,15 @@ export function mountHome(container, ctx = {}) {
       stopAllHomeVideos();
       return;
     }
+    if (isCommentsSheetOpen()) return;
     if (prevUid !== nextUid || !feedEl?.querySelector(".reel-card")) {
-      renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
+      renderHomeExperience(
+        feedEl,
+        searchInput?.value || "",
+        isHomeStillActive,
+        isObserverActive,
+        setObservers
+      );
     }
   };
   window.addEventListener("vezlivo:account-hydrated", onAccountHydrated);
@@ -1069,7 +1095,13 @@ export function mountHome(container, ctx = {}) {
       container.querySelectorAll(".home-feed-tab").forEach((b) => {
         b.classList.toggle("active", b === tabBtn);
       });
-      renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
+      renderHomeExperience(
+        feedEl,
+        searchInput?.value || "",
+        isHomeStillActive,
+        isObserverActive,
+        setObservers
+      );
     });
   });
 
@@ -1090,7 +1122,13 @@ export function mountHome(container, ctx = {}) {
           posts = [createdItem, ...posts];
         }
         rebuildAvatarMap();
-        renderHomeExperience(feedEl, searchInput?.value || "", isHomeStillActive, setObservers);
+        renderHomeExperience(
+          feedEl,
+          searchInput?.value || "",
+          isHomeStillActive,
+          isObserverActive,
+          setObservers
+        );
       }
     });
     if (isHomeStillActive()) {
@@ -1125,20 +1163,26 @@ export function mountHome(container, ctx = {}) {
 
   searchClearBtn?.addEventListener("click", () => {
     if (searchInput) searchInput.value = "";
-    renderHomeExperience(feedEl, "", isHomeStillActive, setObservers);
+    renderHomeExperience(feedEl, "", isHomeStillActive, isObserverActive, setObservers);
   });
 
   searchCancelBtn?.addEventListener("click", () => {
     if (searchInput) searchInput.value = "";
     searchBox?.classList.add("hidden");
-    renderHomeExperience(feedEl, "", isHomeStillActive, setObservers);
+    renderHomeExperience(feedEl, "", isHomeStillActive, isObserverActive, setObservers);
   });
 
   searchInput?.addEventListener("input", () => {
-    renderHomeExperience(feedEl, searchInput.value, isHomeStillActive, setObservers);
+    renderHomeExperience(
+      feedEl,
+      searchInput.value,
+      isHomeStillActive,
+      isObserverActive,
+      setObservers
+    );
   });
 
-  renderHomeExperience(feedEl, "", isHomeStillActive, setObservers);
+  renderHomeExperience(feedEl, "", isHomeStillActive, isObserverActive, setObservers);
   void hydrateBackendVideos();
 }
 
@@ -1146,6 +1190,7 @@ function renderHomeExperience(
   listEl,
   query = "",
   isHomeStillActive = () => true,
+  isObserverActive = () => true,
   onObserversReady = null
 ) {
   if (!listEl) return;
@@ -1287,9 +1332,9 @@ function renderHomeExperience(
               <span class="reel-time-pill">0:00 / 0:00</span>
               <input type="range" class="reel-seek-input" min="0" max="100" step="0.1" value="0" aria-label="Seek video" />
             </div>
-
-            ${renderCommentsPanel(clipWithCleanComments, "video", { isReel: true })}
           </div>
+
+          ${renderCommentsPanel(clipWithCleanComments, "video", { isReel: true })}
         </article>
       `;
     })
@@ -1391,15 +1436,15 @@ function renderHomeExperience(
         }
       });
 
-      const detachGesture = attachReelGestures(cardEl, videoEl, isHomeStillActive);
+      const detachGesture = attachReelGestures(cardEl, videoEl, isObserverActive);
       if (typeof detachGesture === "function") {
         gestureCleanups.push(detachGesture);
       }
     }
   });
 
-  const detachReelObserver = observeReelVideos(reelCards, "video.reel-video-el", isHomeStillActive);
-  const detachUnlock = unlockVideosOnFirstTap(listEl, "video.reel-video-el", isHomeStillActive);
+  const detachReelObserver = observeReelVideos(reelCards, "video.reel-video-el", isObserverActive);
+  const detachUnlock = unlockVideosOnFirstTap(listEl, "video.reel-video-el", isObserverActive);
   if (typeof onObserversReady === "function") {
     onObserversReady(() => {
       gestureCleanups.forEach((fn) => fn());
@@ -1519,7 +1564,13 @@ function renderHomeExperience(
           posts = [createdItem, ...posts];
         }
         rebuildAvatarMap();
-        renderHomeExperience(listEl, query, isHomeStillActive, onObserversReady);
+        renderHomeExperience(
+          listEl,
+          query,
+          isHomeStillActive,
+          isObserverActive,
+          onObserversReady
+        );
       },
       onSelectClip: (pickedClip) => {
         const targetCard = listEl.querySelector(`.reel-card[data-id="${pickedClip.id}"]`);
@@ -1563,7 +1614,13 @@ function renderHomeExperience(
             posts = posts.filter((p) => String(p.id) !== String(id));
           }
           if (isHomeStillActive()) {
-            renderHomeExperience(listEl, query, isHomeStillActive, onObserversReady);
+            renderHomeExperience(
+              listEl,
+              query,
+              isHomeStillActive,
+              isObserverActive,
+              onObserversReady
+            );
           }
         }
       });
