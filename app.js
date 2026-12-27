@@ -221,6 +221,50 @@ function closeStealthOverlay() {
   stealthReturnPage = null;
 }
 
+function getNotificationIcon(kind) {
+  switch (String(kind || "").toLowerCase()) {
+    case "comment_like":
+    case "like":
+      return "❤️";
+    case "reply":
+      return "↩️";
+    case "comment":
+      return "💬";
+    case "follow":
+      return "➕";
+    case "mention":
+      return "@";
+    default:
+      return "🔔";
+  }
+}
+
+function buildContextSummary(openItem) {
+  const raw = openItem?.item || {};
+  const actor = String(openItem?.actor || raw.actor || "Member").trim();
+  const kind = String(raw.kind || raw.type || openItem?.kind || "").toLowerCase();
+  const snippet = String(raw.detail || raw.thumbText || raw.text || "").trim();
+
+  if (raw.summary) {
+    return String(raw.summary).trim();
+  }
+  if (kind === "comment_like") {
+    return snippet ? `${actor} liked your comment: "${snippet}"` : `${actor} liked your comment`;
+  }
+  if (kind === "reply") {
+    return snippet
+      ? `${actor} replied to your comment: "${snippet}"`
+      : `${actor} replied to your comment`;
+  }
+  if (kind === "comment") {
+    return snippet ? `${actor} commented: "${snippet}"` : `${actor} commented on your video`;
+  }
+  if (kind === "like") {
+    return `${actor} liked your ${openItem?.kind === "post" ? "post" : "video"}`;
+  }
+  return `${actor} interacted with your ${openItem?.kind === "post" ? "post" : "video"}`;
+}
+
 function openStealthMediaModal(openItem, onClose) {
   closeStealthOverlay();
   removeMediaModalById("vz-profile-video-modal");
@@ -230,25 +274,45 @@ function openStealthMediaModal(openItem, onClose) {
   document.body.classList.remove("vz-comments-open");
   stopActiveVideos(document, { unload: true });
 
+  const rawItem = openItem?.item || {};
+  const notifKind = rawItem.kind || rawItem.type || openItem.kind || "video";
+  const contextText = buildContextSummary(openItem);
+  const iconGlyph = getNotificationIcon(notifKind);
+
   const overlay = document.createElement("div");
   overlay.id = "vz-stealth-media-modal";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
   overlay.style.cssText =
-    "position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;justify-content:center;padding:0;gap:0;width:100vw;height:100dvh;";
+    "position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:0;gap:0;width:100vw;height:100dvh;overflow:hidden;";
 
   const header = document.createElement("div");
   header.style.cssText =
-    "position:absolute;top:0;left:0;right:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;color:#fff;padding:14px 16px;background:linear-gradient(180deg,rgba(0,0,0,0.72) 0%,transparent 100%);";
+    "position:absolute;top:0;left:0;right:0;z-index:4;display:flex;align-items:center;justify-content:space-between;gap:12px;color:#fff;padding:14px 16px;background:linear-gradient(180deg,rgba(0,0,0,0.82) 0%,rgba(0,0,0,0.35) 70%,transparent 100%);";
 
   const titleWrap = document.createElement("div");
+  titleWrap.style.cssText = "display:flex;align-items:center;gap:10px;min-width:0;";
+
+  const iconBadge = document.createElement("div");
+  iconBadge.textContent = iconGlyph;
+  iconBadge.style.cssText =
+    "width:38px;height:38px;border-radius:999px;background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.22);display:flex;align-items:center;justify-content:center;font-size:17px;flex-shrink:0;";
+
+  const textCol = document.createElement("div");
+  textCol.style.cssText = "min-width:0;";
+
   const titleEl = document.createElement("div");
   titleEl.textContent = openItem.actor || "Video";
-  titleEl.style.cssText = "font-size:16px;font-weight:800;line-height:1.2;";
+  titleEl.style.cssText =
+    "font-size:15px;font-weight:800;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+
   const subEl = document.createElement("div");
-  subEl.textContent = openItem.kind === "post" ? "Post" : "Video";
-  subEl.style.cssText = "font-size:12px;color:#d4d4d8;";
-  titleWrap.append(titleEl, subEl);
+  subEl.textContent = contextText;
+  subEl.style.cssText =
+    "font-size:12px;color:#e4e4e7;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;";
+
+  textCol.append(titleEl, subEl);
+  titleWrap.append(iconBadge, textCol);
 
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
@@ -260,40 +324,75 @@ function openStealthMediaModal(openItem, onClose) {
   header.append(titleWrap, closeBtn);
   overlay.append(header);
 
+  const loadingLayer = document.createElement("div");
+  loadingLayer.style.cssText =
+    "position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#09090b;color:#e4e4e7;pointer-events:none;transition:opacity 180ms ease;";
+
+  if (openItem.posterUrl) {
+    const posterImg = document.createElement("img");
+    posterImg.src = openItem.posterUrl;
+    posterImg.alt = openItem.actor || "Video preview";
+    posterImg.style.cssText =
+      "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0.45;";
+    loadingLayer.append(posterImg);
+  }
+
+  const spinnerRow = document.createElement("div");
+  spinnerRow.style.cssText =
+    "position:relative;z-index:1;display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:999px;background:rgba(0,0,0,0.72);border:1px solid rgba(255,255,255,0.16);font-size:13px;font-weight:600;";
+  spinnerRow.textContent = `${iconGlyph} Loading ${openItem.kind === "post" ? "post" : "video"}…`;
+  loadingLayer.append(spinnerRow);
+  overlay.append(loadingLayer);
+
+  const hideLoadingLayer = () => {
+    loadingLayer.style.opacity = "0";
+    setTimeout(() => {
+      if (loadingLayer.parentNode) loadingLayer.remove();
+    }, 200);
+  };
+
   if (openItem.videoUrl) {
     const video = document.createElement("video");
+    video.preload = "auto";
     video.src = openItem.videoUrl;
     if (openItem.posterUrl) video.poster = openItem.posterUrl;
     video.controls = true;
     video.playsInline = true;
     video.autoplay = true;
     video.style.cssText =
-      "width:100vw;height:100dvh;max-height:none;border-radius:0;background:#000;object-fit:cover;display:block;";
+      "position:relative;z-index:3;width:100vw;height:100dvh;max-height:none;border-radius:0;background:transparent;object-fit:cover;display:block;";
+
+    video.addEventListener("loadeddata", hideLoadingLayer, { once: true });
+    video.addEventListener("playing", hideLoadingLayer, { once: true });
     video.addEventListener("error", () => {
+      hideLoadingLayer();
       if (openItem.posterUrl) {
         const img = document.createElement("img");
         img.src = openItem.posterUrl;
         img.alt = openItem.actor || "Media";
         img.style.cssText =
-          "width:100vw;height:100dvh;max-height:none;object-fit:cover;border-radius:0;background:#000;display:block;";
+          "position:relative;z-index:3;width:100vw;height:100dvh;max-height:none;object-fit:cover;border-radius:0;background:#000;display:block;";
         video.replaceWith(img);
       } else {
         const msg = document.createElement("div");
         msg.textContent = "Video unavailable";
         msg.style.cssText =
-          "padding:24px;text-align:center;color:#a1a1aa;background:#000;border-radius:0;";
+          "position:relative;z-index:3;padding:24px;text-align:center;color:#a1a1aa;background:#000;border-radius:0;";
         video.replaceWith(msg);
       }
     });
     overlay.append(video);
     void video.play().catch(() => {});
   } else if (openItem.posterUrl) {
+    hideLoadingLayer();
     const img = document.createElement("img");
     img.src = openItem.posterUrl;
     img.alt = openItem.actor || "Media";
     img.style.cssText =
-      "width:100vw;height:100dvh;max-height:none;object-fit:cover;border-radius:0;background:#000;display:block;";
+      "position:relative;z-index:3;width:100vw;height:100dvh;max-height:none;object-fit:cover;border-radius:0;background:#000;display:block;";
     overlay.append(img);
+  } else {
+    spinnerRow.textContent = `${iconGlyph} ${contextText}`;
   }
 
   const finishClose = () => {
