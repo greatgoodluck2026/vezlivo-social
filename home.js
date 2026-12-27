@@ -1078,7 +1078,8 @@ export function mountHome(container, ctx = {}) {
       return;
     }
     if (isCommentsSheetOpen()) return;
-    if (prevUid !== nextUid || !feedEl?.querySelector(".reel-card")) {
+    const hasRenderedFeed = Boolean(feedEl?.querySelector(".reel-card, .post-card"));
+    if (prevUid !== nextUid || !hasRenderedFeed) {
       renderHomeExperience(
         feedEl,
         searchInput?.value || "",
@@ -1594,7 +1595,6 @@ function renderHomeExperience(
     commentOpts
   );
 
-  listEl.dataset.vzCommentsBound = "";
   bindComments(
     listEl,
     mutateItem,
