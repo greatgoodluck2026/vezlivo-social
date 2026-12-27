@@ -574,7 +574,7 @@ function collectActivityNotifications(
       timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 30_000,
       timeLabel: formatTimeAgo(rawTime),
       thumbText: videoTitle,
-      videoUrl: String(n?.videoUrl || n?.mediaUrl || matched?.videoUrl || "").trim(),
+      videoUrl: normalizePlayableVideoUrl(n?.videoUrl || n?.mediaUrl || matched?.videoUrl || ""),
       posterUrl: String(
         n?.posterUrl || n?.thumbUrl || n?.thumbnailUrl || matched?.posterUrl || ""
       ).trim(),
@@ -584,7 +584,7 @@ function collectActivityNotifications(
 
   for (const clip of Array.isArray(clips) ? clips : []) {
     const label = String(clip.caption || clip.text || "Video").trim();
-    const clipVideoUrl = String(clip.videoUrl || clip.src || clip.url || "").trim();
+    const clipVideoUrl = normalizePlayableVideoUrl(clip.videoUrl || clip.src || clip.url || "");
     const clipPosterUrl = String(
       clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || ""
     ).trim();
@@ -862,27 +862,49 @@ function renderNotificationMediaTileHtml(item) {
   const label = escapeHtml(
     String(item.videoTitle || (item.itemKind === "post" ? "Post" : "Video")).slice(0, 14)
   );
-  const btnAttrs = `type="button" data-open-notif-media="${escapeHtml(item.id)}" aria-label="Open ${escapeHtml(item.itemKind || "video")}" style="width:52px;height:66px;border-radius:10px;background:linear-gradient(160deg,#27272a 0%,#111115 100%);border:1px solid rgba(255,255,255,0.18);padding:0;overflow:hidden;position:relative;flex-shrink:0;cursor:${hasTarget ? "pointer" : "default"};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#fff;"`;
+  const cursorStyle = hasTarget ? "pointer" : "default";
+  const baseBtn = `type="button" data-open-notif-media="${escapeHtml(item.id)}" aria-label="Open ${escapeHtml(item.itemKind || "video")}" style="width:52px;height:66px;border-radius:10px;background:linear-gradient(160deg,#27272a 0%,#111115 100%);border:1px solid rgba(255,255,255,0.18);padding:0;overflow:hidden;position:relative;flex-shrink:0;cursor:${cursorStyle};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#fff;"`;
+  const fallbackHtml = `<span data-tile-fallback style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0 4px;"><span style="font-size:15px;line-height:1;">${actionIcon}</span><span style="font-size:9px;font-weight:700;color:#e4e4e7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46px;">${label}</span></span>`;
+  const badgeHtml = `<span style="position:absolute;top:4px;left:4px;width:18px;height:18px;border-radius:999px;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;font-size:10px;pointer-events:none;">${actionIcon}</span>`;
 
   if (item.posterUrl) {
     return `
-      <button ${btnAttrs}>
+      <button ${baseBtn}>
         <img
           src="${escapeHtml(item.posterUrl)}"
           alt="${label}"
           style="width:100%;height:100%;object-fit:cover;display:block;"
-          onerror="this.closest('button').classList.add('vz-poster-fallback');this.remove();"
+          onerror="const btn=this.closest('button');this.remove();if(btn&&!btn.querySelector('[data-tile-fallback]')){btn.insertAdjacentHTML('afterbegin',\`${fallbackHtml}\`);}"
         />
-        <span style="position:absolute;top:4px;left:4px;width:18px;height:18px;border-radius:999px;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;font-size:10px;pointer-events:none;">${actionIcon}</span>
+        ${badgeHtml}
+        <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(0,0,0,0.72));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
+      </button>
+    `;
+  }
+
+  if (item.videoUrl && item.itemKind !== "post") {
+    const srcWithSeek = item.videoUrl.includes("#")
+      ? item.videoUrl
+      : `${item.videoUrl}#t=0.1`;
+    return `
+      <button ${baseBtn}>
+        <video
+          src="${escapeHtml(srcWithSeek)}"
+          preload="metadata"
+          muted
+          playsinline
+          style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;"
+          onerror="const btn=this.closest('button');this.remove();if(btn&&!btn.querySelector('[data-tile-fallback]')){btn.insertAdjacentHTML('afterbegin',\`${fallbackHtml}\`);}"
+        ></video>
+        ${badgeHtml}
         <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(0,0,0,0.72));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
       </button>
     `;
   }
 
   return `
-    <button ${btnAttrs}>
-      <span style="font-size:15px;line-height:1;">${actionIcon}</span>
-      <span style="padding:0 4px;font-size:9px;font-weight:700;color:#e4e4e7;text-align:center;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;">${label}</span>
+    <button ${baseBtn}>
+      ${fallbackHtml}
     </button>
   `;
 }
@@ -1352,3 +1374,4 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     }
   }
 }
+
