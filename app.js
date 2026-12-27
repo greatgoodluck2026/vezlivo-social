@@ -20,6 +20,7 @@ let activePage = "home";
 let navigationSeq = 0;
 let homeSessionActive = true;
 let hydratingAccount = false;
+let lastHydratedUid = "";
 let pendingOpenItem = null;
 let stealthReturnPage = null;
 let stealthOverlayEl = null;
@@ -507,9 +508,21 @@ document.addEventListener("DOMContentLoaded", () => {
       if (detail.session) {
         window.vezlivoSession = detail.session;
       }
+      const nextUid = String(
+        detail.user?.uid || detail.session?.uid || detail.profile?.uid || ""
+      ).trim();
+      const uidChanged = Boolean(nextUid && nextUid !== lastHydratedUid);
+      if (nextUid) lastHydratedUid = nextUid;
+
       if (activePage === "home" && (hydratingAccount || isCommentsSheetOpen())) {
         return;
       }
+      // On Home, let home.js's own vezlivo:account-hydrated listener update in-place
+      // unless the signed-in account actually changed or the feed hasn't mounted yet.
+      if (activePage === "home" && !uidChanged && viewContainer.querySelector("#home-feed-list")) {
+        return;
+      }
+
       const seq = ++navigationSeq;
       if (activePage === "home") {
         stopActiveVideos(viewContainer, { unload: false });
@@ -527,6 +540,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     window.addEventListener("vezlivo:account-logged-out", () => {
+      lastHydratedUid = "";
       window.vezlivoAuth?.close?.();
       closeStealthOverlay();
       removeMediaModalById("vz-profile-video-modal");
