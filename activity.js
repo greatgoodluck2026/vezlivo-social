@@ -358,13 +358,13 @@ function buildMediaLookup(posts = [], clips = []) {
     if (!clip?.id) continue;
     const videoUrl = String(clip.videoUrl || clip.src || clip.url || "").trim();
     const posterUrl = String(clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || "").trim();
-    const thumbText = String(clip.caption || clip.text || clip.title || "Reel").trim();
+    const title = String(clip.caption || clip.text || clip.title || "Video").trim();
     const entry = {
       itemKind: "video",
       itemId: String(clip.id),
       videoUrl,
       posterUrl,
-      thumbText
+      title
     };
     map.set(`video:${String(clip.id)}`, entry);
     if (videoUrl) catalogCache.byId.set(`video:${String(clip.id)}`, entry);
@@ -376,7 +376,7 @@ function buildMediaLookup(posts = [], clips = []) {
       itemId: String(post.id),
       videoUrl: String(post.videoUrl || "").trim(),
       posterUrl: String(post.imageUrl || post.posterUrl || post.thumbUrl || "").trim(),
-      thumbText: String(post.text || post.caption || "Post").trim()
+      title: String(post.text || post.caption || "Post").trim()
     };
     map.set(`post:${String(post.id)}`, entry);
   }
@@ -407,7 +407,8 @@ async function resolveFreshVideoMeta(item, signal = null) {
     if (cached?.videoUrl) {
       return {
         videoUrl: cached.videoUrl,
-        posterUrl: item?.posterUrl || cached.posterUrl || ""
+        posterUrl: item?.posterUrl || cached.posterUrl || "",
+        title: item?.videoTitle || cached.title || ""
       };
     }
   }
@@ -415,7 +416,11 @@ async function resolveFreshVideoMeta(item, signal = null) {
   const apiBase = String(getBackendUrl?.() || "").replace(/\/+$/, "");
   const token = String(getStoredAuthToken?.() || readStoredSession?.()?.token || "").trim();
   if (!apiBase || !id) {
-    return { videoUrl: existingUrl, posterUrl: String(item?.posterUrl || "").trim() };
+    return {
+      videoUrl: existingUrl,
+      posterUrl: String(item?.posterUrl || "").trim(),
+      title: String(item?.videoTitle || "").trim()
+    };
   }
 
   const now = Date.now();
@@ -439,7 +444,8 @@ async function resolveFreshVideoMeta(item, signal = null) {
             itemKind: "video",
             itemId: String(v.id),
             videoUrl: vUrl,
-            posterUrl: String(v.posterUrl || v.thumbUrl || v.thumbnailUrl || "").trim()
+            posterUrl: String(v.posterUrl || v.thumbUrl || v.thumbnailUrl || "").trim(),
+            title: String(v.caption || v.text || v.title || "Video").trim()
           });
         }
       };
@@ -460,8 +466,28 @@ async function resolveFreshVideoMeta(item, signal = null) {
   const fresh = id ? catalogCache.byId.get(cacheKey) : null;
   return {
     videoUrl: fresh?.videoUrl || existingUrl,
-    posterUrl: String(item?.posterUrl || fresh?.posterUrl || "").trim()
+    posterUrl: String(item?.posterUrl || fresh?.posterUrl || "").trim(),
+    title: String(item?.videoTitle || fresh?.title || "").trim()
   };
+}
+
+function getNotifActionIcon(kind) {
+  switch (String(kind || "").toLowerCase()) {
+    case "comment_like":
+      return "❤️";
+    case "like":
+      return "👍";
+    case "reply":
+      return "↩️";
+    case "comment":
+      return "💬";
+    case "follow":
+      return "➕";
+    case "mention":
+      return "@";
+    default:
+      return "▶";
+  }
 }
 
 function collectActivityNotifications(
@@ -501,21 +527,26 @@ function collectActivityNotifications(
     const itemId = String(n?.itemId || "").trim();
     const matched = itemId ? mediaLookup.get(`${itemKind}:${itemId}`) : null;
     const isVideo = itemKind === "video";
-    const commentPreview = String(n?.thumbText || n?.detail || "").trim();
+
+    const videoTitle = String(
+      n?.videoTitle || matched?.title || (isVideo ? "Video" : "Post")
+    ).trim();
+    const quoteText = String(n?.detail || n?.thumbText || "").trim();
+
     const defaultSummary =
       kind === "like"
         ? `${actor} liked your ${isVideo ? "video" : "post"}`
         : kind === "comment_like"
-          ? `${actor} liked your comment`
+          ? quoteText
+            ? `${actor} liked your comment: "${quoteText}"`
+            : `${actor} liked your comment`
           : kind === "reply"
-            ? n?.text
-              ? `${actor} ${String(n.text).trim()}`
-              : commentPreview
-                ? `${actor} replied to your comment: "${commentPreview}"`
-                : `${actor} replied to your comment`
+            ? quoteText
+              ? `${actor} replied to your comment: "${quoteText}"`
+              : `${actor} replied to your comment`
             : kind === "comment"
-              ? commentPreview
-                ? `${actor} commented: "${commentPreview}"`
+              ? quoteText
+                ? `${actor} commented: "${quoteText}"`
                 : `${actor} commented on your ${isVideo ? "video" : "post"}`
               : kind === "follow"
                 ? `${actor} started following you`
@@ -538,10 +569,11 @@ function collectActivityNotifications(
       actor,
       avatar: String(n?.actorAvatar || n?.avatar || "").trim(),
       summary: n?.summary || defaultSummary,
-      detail: commentPreview || matched?.thumbText || "",
+      detail: quoteText,
+      videoTitle,
       timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 30_000,
       timeLabel: formatTimeAgo(rawTime),
-      thumbText: commentPreview || String(matched?.thumbText || "").trim(),
+      thumbText: videoTitle,
       videoUrl: String(n?.videoUrl || n?.mediaUrl || matched?.videoUrl || "").trim(),
       posterUrl: String(
         n?.posterUrl || n?.thumbUrl || n?.thumbnailUrl || matched?.posterUrl || ""
@@ -551,7 +583,7 @@ function collectActivityNotifications(
   }
 
   for (const clip of Array.isArray(clips) ? clips : []) {
-    const label = clip.caption || clip.text || "Reel";
+    const label = String(clip.caption || clip.text || "Video").trim();
     const clipVideoUrl = String(clip.videoUrl || clip.src || clip.url || "").trim();
     const clipPosterUrl = String(
       clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || ""
@@ -569,7 +601,8 @@ function collectActivityNotifications(
         badge: "Comment",
         actor: commenterNickname,
         summary: `${commenterNickname} commented: "${c.text || label}"`,
-        detail: c.text ? `On "${label}"` : "",
+        detail: String(c.text || "").trim(),
+        videoTitle: label,
         timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 60_000,
         timeLabel: formatTimeAgo(rawTime),
         thumbText: label,
@@ -590,7 +623,8 @@ function collectActivityNotifications(
         badge: "Like",
         actor: liker.name,
         summary: `${liker.name} liked your video`,
-        detail: label,
+        detail: "",
+        videoTitle: label,
         timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 90_000,
         timeLabel: formatTimeAgo(rawTime),
         thumbText: label,
@@ -619,7 +653,8 @@ function collectActivityNotifications(
         badge: "Comment",
         actor: commenterNickname,
         summary: `${commenterNickname} commented: "${c.text || label}"`,
-        detail: c.text ? `On "${label}"` : "",
+        detail: String(c.text || "").trim(),
+        videoTitle: label,
         timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 60_000,
         timeLabel: formatTimeAgo(rawTime),
         thumbText: label,
@@ -639,7 +674,8 @@ function collectActivityNotifications(
         badge: "Like",
         actor: liker.name,
         summary: `${liker.name} liked your post`,
-        detail: label,
+        detail: "",
+        videoTitle: label,
         timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 90_000,
         timeLabel: formatTimeAgo(rawTime),
         thumbText: label,
@@ -820,12 +856,13 @@ function renderNotificationMediaTileHtml(item) {
     item.kind === "reply" ||
     item.kind === "comment_like";
   const hasTarget = Boolean(item.itemId || item.videoUrl || item.posterUrl);
-  if (!hasTarget && !item.thumbText && !isMediaNotif) return "";
+  if (!hasTarget && !item.videoTitle && !isMediaNotif) return "";
 
+  const actionIcon = getNotifActionIcon(item.kind);
   const label = escapeHtml(
-    String(item.thumbText || (item.itemKind === "post" ? "Post" : "Video")).slice(0, 20)
+    String(item.videoTitle || (item.itemKind === "post" ? "Post" : "Video")).slice(0, 14)
   );
-  const btnAttrs = `type="button" data-open-notif-media="${escapeHtml(item.id)}" aria-label="Open ${escapeHtml(item.itemKind || "video")}" style="width:48px;height:64px;border-radius:10px;background:#18181b;border:1px solid rgba(255,255,255,0.18);padding:0;overflow:hidden;position:relative;flex-shrink:0;cursor:${hasTarget ? "pointer" : "default"};display:flex;align-items:center;justify-content:center;color:#fff;"`;
+  const btnAttrs = `type="button" data-open-notif-media="${escapeHtml(item.id)}" aria-label="Open ${escapeHtml(item.itemKind || "video")}" style="width:52px;height:66px;border-radius:10px;background:linear-gradient(160deg,#27272a 0%,#111115 100%);border:1px solid rgba(255,255,255,0.18);padding:0;overflow:hidden;position:relative;flex-shrink:0;cursor:${hasTarget ? "pointer" : "default"};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#fff;"`;
 
   if (item.posterUrl) {
     return `
@@ -834,16 +871,18 @@ function renderNotificationMediaTileHtml(item) {
           src="${escapeHtml(item.posterUrl)}"
           alt="${label}"
           style="width:100%;height:100%;object-fit:cover;display:block;"
-          onerror="this.remove();"
+          onerror="this.closest('button').classList.add('vz-poster-fallback');this.remove();"
         />
-        <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 50%,rgba(0,0,0,0.6));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
+        <span style="position:absolute;top:4px;left:4px;width:18px;height:18px;border-radius:999px;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;font-size:10px;pointer-events:none;">${actionIcon}</span>
+        <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(0,0,0,0.72));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
       </button>
     `;
   }
 
   return `
     <button ${btnAttrs}>
-      <span style="padding:4px;font-size:10px;color:#e4e4e7;text-align:center;line-height:1.15;overflow:hidden;">▶ ${label}</span>
+      <span style="font-size:15px;line-height:1;">${actionIcon}</span>
+      <span style="padding:0 4px;font-size:9px;font-weight:700;color:#e4e4e7;text-align:center;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;">${label}</span>
     </button>
   `;
 }
@@ -1048,7 +1087,8 @@ export function renderActivityList(
     const mergedItem = {
       ...item,
       videoUrl: resolved.videoUrl || item.videoUrl || "",
-      posterUrl: resolved.posterUrl || item.posterUrl || ""
+      posterUrl: resolved.posterUrl || item.posterUrl || "",
+      videoTitle: resolved.title || item.videoTitle || ""
     };
 
     const detail = {
@@ -1233,6 +1273,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
         actorAvatar: detail.actor?.avatar || "",
         videoUrl: detail.videoUrl || "",
         posterUrl: detail.posterUrl || detail.thumbUrl || "",
+        videoTitle: detail.videoTitle || detail.thumbText || "",
         thumbText: detail.thumbText || "",
         createdAt: new Date().toISOString()
       };
@@ -1276,6 +1317,8 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
       actorUid,
       actorName,
       actorAvatar: comment.authorAvatar || detail.actor?.avatar || "",
+      videoTitle: detail.videoTitle || "",
+      detail: String(comment.text || "").slice(0, 80),
       thumbText: String(comment.text || "").slice(0, 80),
       createdAt: comment.createdAt || new Date().toISOString()
     };
