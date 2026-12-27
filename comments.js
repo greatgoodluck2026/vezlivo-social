@@ -54,38 +54,6 @@ function resolveActorName(fallbackUser) {
   return "Member";
 }
 
-function resolveCommentAvatar(comment) {
-  const raw =
-    comment?.authorAvatar ||
-    comment?.avatarUrl ||
-    comment?.avatar ||
-    comment?.photoURL ||
-    comment?.userAvatar ||
-    "";
-
-  const url = String(raw || "").trim();
-
-  if (/^(https?:\/\/|\/|data:image\/)/i.test(url)) {
-    return url;
-  }
-
-  return "";
-}
-
-function resolveInitials(author) {
-  const parts = String(author || "Member")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-
-  if (!parts.length) return "M";
-
-  return parts
-    .slice(0, 2)
-    .map((part) => part[0].toUpperCase())
-    .join("");
-}
-
 function findCommentPanel(rootEl, kind, id) {
   if (!id) return null;
 
@@ -207,21 +175,12 @@ function renderCommentRowsHtml(comments = []) {
         "Member";
 
       const isReply = Boolean(comment.parentId);
-      const avatarUrl = resolveCommentAvatar(comment);
-      const initials = resolveInitials(author);
-
-      const avatarHtml = avatarUrl
-        ? `<img class="vz-comment-avatar-img" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(author)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span class="vz-comment-avatar-fallback" style="display:none;" aria-hidden="true">${escapeHtml(initials)}</span>`
-        : `<span class="vz-comment-avatar-fallback" aria-hidden="true">${escapeHtml(initials)}</span>`;
 
       return `
         <div
           class="vz-comment-row comment-item${isReply ? " vz-comment-row--reply" : ""}"
           data-comment-id="${escapeHtml(comment.id || "")}"
         >
-          <div class="vz-comment-avatar">
-            ${avatarHtml}
-          </div>
           <div class="vz-comment-body">
             <div class="vz-comment-user">${escapeHtml(author)}</div>
             <div class="vz-comment-text">${escapeHtml(comment.text || "")}</div>
