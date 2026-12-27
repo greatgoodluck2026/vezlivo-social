@@ -284,13 +284,13 @@ function applyDockMetricsImmediately(panel, { scrollToBottom = false } = {}) {
   const vvHeight = vv ? Math.round(vv.height) : layoutH;
   const keyboardOpen = layoutH - vvHeight > 120;
 
-  // TikTok-style split: ~64% sheet when closed, ~58% when keyboard is open.
-  const sheetHeight = keyboardOpen
-    ? Math.min(Math.round(vvHeight * 0.72), Math.max(260, Math.round(vvHeight * 0.58)))
-    : Math.min(Math.round(vvHeight * 0.78), Math.max(320, Math.round(vvHeight * 0.64)));
+  // Keep the docked video clearly visible at the top even with the keyboard open.
+  const dockHeight = keyboardOpen
+    ? Math.max(130, Math.round(vvHeight * 0.28))
+    : Math.max(180, Math.round(vvHeight * 0.36));
 
-  const dockHeight = Math.max(110, vvHeight - sheetHeight);
   const sheetTop = vvTop + dockHeight;
+  const sheetHeight = Math.max(180, vvHeight - dockHeight);
 
   const sig = `${vvTop}|${dockHeight}|${sheetTop}|${sheetHeight}|${keyboardOpen ? 1 : 0}`;
   if (sig !== lastVvSig) {
@@ -305,8 +305,8 @@ function applyDockMetricsImmediately(panel, { scrollToBottom = false } = {}) {
   if (panel instanceof HTMLElement) {
     panel.classList.toggle("vz-keyboard-open", keyboardOpen);
     panel.style.display = "flex";
-    panel.style.top = "auto";
-    panel.style.bottom = "0px";
+    panel.style.top = `${sheetTop}px`;
+    panel.style.bottom = "auto";
     panel.style.height = `${sheetHeight}px`;
   }
 
