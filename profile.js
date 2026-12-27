@@ -1718,6 +1718,7 @@ export function mountProfile(container, options = {}) {
 
     const latestUser = sessionState.user || user || readStoredSession?.();
     const latestProfile = sessionState.profile || savedProfile || readStoredSession?.();
+    const previousName = String(latestUser?.name || latestProfile?.name || displayName).trim();
     const uid = getUserUid(latestUser, latestProfile);
     const token = getUserToken(latestUser, latestProfile);
 
@@ -1825,6 +1826,12 @@ export function mountProfile(container, options = {}) {
     window.dispatchEvent(
       new CustomEvent("vezlivo:profile-updated", {
         detail: {
+          uid,
+          name: finalName,
+          previousName,
+          avatar: finalAvatar,
+          avatarUrl: rawAvatarForDb || finalAvatar,
+          updatedAt: nowStamp,
           user: nextUser,
           profile: nextProfile,
           savedLocallyOnly: false
