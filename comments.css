@@ -10,6 +10,8 @@
   --vz-pink: #0f172a;
   --vz-gold: #1877f2;
   --vz-gold-light: #e7f0ff;
+  --vz-vote-color: #334155;
+  --vz-vote-active-color: #ef4444; /* change to any active color */
 }
 
 html.vz-comments-open,
@@ -188,7 +190,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   flex: 0 0 auto;
   width: 42px;
   height: 5px;
-  margin: 8px auto 4px;
+  margin: 7px auto 3px;
   border-radius: 999px;
   background: #cfd4dc;
   box-shadow: none;
@@ -204,8 +206,8 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 44px;
-  padding: 2px 16px 8px;
+  min-height: 42px;
+  padding: 2px 16px 6px;
   overflow: hidden;
 
   border-bottom: 1px solid #eef0f3;
@@ -273,7 +275,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   min-height: 0 !important;
   overflow-x: hidden !important;
   overflow-y: auto !important;
-  padding: 4px 16px 12px;
+  padding: 2px 14px 10px;
   background: #ffffff !important;
 
   -webkit-overflow-scrolling: touch;
@@ -282,36 +284,36 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 }
 
 .vz-comments-empty {
-  padding: 24px 8px;
+  padding: 22px 8px;
   color: #64748b !important;
   font-size: 14px;
   text-align: center;
 }
 
 .vz-comment-thread {
-  padding: 2px 0;
+  padding: 0;
 }
 
 .vz-comment-row {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 8px 0;
-  border-bottom: 1px solid #f1f3f5;
+  padding: 6px 0;
+  border-bottom: 0 !important;
 }
 
 /* AVATARS */
 
 .vz-comment-avatar {
   display: flex;
-  flex: 0 0 36px;
+  flex: 0 0 32px;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   overflow: hidden;
-  border: 2px solid #1877f2;
+  border: 1.5px solid #1877f2;
   background: #eef2f7;
 }
 
@@ -334,8 +336,8 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 }
 
 .vz-comment-row--reply {
-  margin-left: 34px;
-  padding: 6px 0;
+  margin-left: 30px;
+  padding: 4px 0;
 }
 
 .vz-comment-body {
@@ -348,14 +350,14 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  line-height: 1.2;
+  line-height: 1.15;
 }
 
 .vz-comment-user {
   color: #0f172a !important;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.15;
 }
 
 .vz-comment-time {
@@ -376,10 +378,10 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 }
 
 .vz-comment-text {
-  margin-top: 2px;
+  margin-top: 1px;
   color: #111827 !important;
-  font-size: 14px;
-  line-height: 1.32;
+  font-size: 13.5px;
+  line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
@@ -388,7 +390,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
 .vz-comment-reply-btn,
@@ -401,7 +403,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   color: #475569 !important;
   font-size: 12px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.15;
   white-space: nowrap;
   visibility: visible !important;
   opacity: 1 !important;
@@ -415,27 +417,49 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   flex-shrink: 0;
 }
 
+/* SVG THUMB VOTES (NO EMOJI) */
+
 .vz-vote-btn,
 .vz-comment-like-btn,
 .vz-comment-more-btn {
-  padding: 1px 4px;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0 !important;
   border: 0;
   background: transparent !important;
-  color: #475569 !important;
-  font-size: 14px;
-  line-height: 1.2;
+  color: var(--vz-vote-color) !important;
+  line-height: 1;
   cursor: pointer;
+}
+
+.vz-vote-btn svg,
+.vz-comment-like-btn svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .vz-vote-btn.is-active,
 .vz-comment-like-btn.is-active {
-  color: #1877f2 !important;
+  color: var(--vz-vote-active-color) !important;
+}
+
+.vz-vote-btn.is-active svg,
+.vz-comment-like-btn.is-active svg {
+  fill: currentColor;
 }
 
 .vz-replies-wrap {
-  margin-left: 46px;
-  margin-top: 2px;
-  margin-bottom: 4px;
+  margin-left: 42px;
+  margin-top: 1px;
+  margin-bottom: 3px;
 }
 
 /* BOTTOM COMPOSER */
