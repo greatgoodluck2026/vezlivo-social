@@ -266,66 +266,72 @@ function syncSendButtonState(panel) {
   sendBtn.classList.toggle("is-ready", inputEl.value.trim().length > 0);
 }
 
+function applyDockMetricsImmediately(panel) {
+  if (!panel?.classList.contains("open")) return;
+
+  const vv = window.visualViewport;
+  const layoutH = window.innerHeight;
+  const vvTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+  const vvHeight = vv ? Math.round(vv.height) : layoutH;
+  const keyboardOpen = layoutH - vvHeight > 120;
+
+  // Dock the video immediately on open; tighten slightly when keyboard opens.
+  const dockHeight = keyboardOpen
+    ? Math.max(88, Math.round(vvHeight * 0.16))
+    : Math.max(120, Math.round(vvHeight * 0.22));
+  const sheetTop = vvTop + dockHeight;
+  const sheetHeight = Math.max(220, vvTop + vvHeight - sheetTop);
+
+  const sig = `${vvTop}|${dockHeight}|${sheetTop}|${sheetHeight}|${keyboardOpen ? 1 : 0}`;
+  if (sig === lastVvSig) return;
+  lastVvSig = sig;
+
+  document.documentElement.style.setProperty("--vz-vv-top", `${vvTop}px`);
+  document.documentElement.style.setProperty("--vz-video-dock-h", `${dockHeight}px`);
+  document.documentElement.style.setProperty("--vz-sheet-top", `${sheetTop}px`);
+  document.documentElement.style.setProperty("--vz-sheet-h", `${sheetHeight}px`);
+
+  if (panel instanceof HTMLElement) {
+    panel.classList.toggle("vz-keyboard-open", keyboardOpen);
+    panel.style.display = "flex";
+    panel.style.top = `${sheetTop}px`;
+    panel.style.height = `${sheetHeight}px`;
+    panel.style.bottom = "auto";
+  }
+
+  const listEl = panel?.querySelector(".comments-list");
+  if (listEl instanceof HTMLElement) {
+    listEl.scrollTop = listEl.scrollHeight;
+  }
+
+  const composerEl = panel?.querySelector(".vz-comments-composer, .vz-comments-bar, .comment-form-row");
+  if (keyboardOpen && composerEl instanceof HTMLElement) {
+    try {
+      composerEl.scrollIntoView({ block: "nearest" });
+    } catch (_) {}
+  }
+}
+
 function attachViewportKeyboardSync(panel) {
   activeViewportCleanup?.();
   lastVvSig = "";
 
   const vv = window.visualViewport;
-  const listEl = panel?.querySelector(".comments-list");
-  const composerEl = panel?.querySelector(".vz-comments-composer, .vz-comments-bar, .comment-form-row");
-
-  const applyMetrics = () => {
-    vvRafId = 0;
-    if (!panel?.classList.contains("open")) return;
-
-    const layoutH = window.innerHeight;
-    const vvTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
-    const vvHeight = vv ? Math.round(vv.height) : layoutH;
-    const keyboardOpen = layoutH - vvHeight > 120;
-    const dockHeight = keyboardOpen
-      ? Math.max(84, Math.round(vvHeight * 0.18))
-      : Math.max(180, Math.round(vvHeight * 0.34));
-    const sheetTop = vvTop + dockHeight;
-    const sheetHeight = Math.max(200, vvTop + vvHeight - sheetTop);
-
-    const sig = `${vvTop}|${dockHeight}|${sheetTop}|${sheetHeight}|${keyboardOpen ? 1 : 0}`;
-    if (sig === lastVvSig) return;
-    lastVvSig = sig;
-
-    document.documentElement.style.setProperty("--vz-vv-top", `${vvTop}px`);
-    document.documentElement.style.setProperty("--vz-video-dock-h", `${dockHeight}px`);
-    document.documentElement.style.setProperty("--vz-sheet-top", `${sheetTop}px`);
-    document.documentElement.style.setProperty("--vz-sheet-h", `${sheetHeight}px`);
-
-    if (panel instanceof HTMLElement) {
-      panel.classList.toggle("vz-keyboard-open", keyboardOpen);
-      panel.style.display = "flex";
-      panel.style.top = `${sheetTop}px`;
-      panel.style.height = `${sheetHeight}px`;
-      panel.style.bottom = "auto";
-    }
-    if (listEl instanceof HTMLElement) {
-      listEl.scrollTop = listEl.scrollHeight;
-    }
-    if (keyboardOpen && composerEl instanceof HTMLElement) {
-      try {
-        composerEl.scrollIntoView({ block: "nearest" });
-      } catch (_) {}
-    }
-  };
-
-  const scheduleMetrics = () => {
-    if (!vvRafId) {
-      vvRafId = window.requestAnimationFrame(applyMetrics);
-    }
-  };
-
-  applyMetrics();
+  applyDockMetricsImmediately(panel);
 
   if (!vv) {
     activeViewportCleanup = null;
     return;
   }
+
+  const scheduleMetrics = () => {
+    if (!vvRafId) {
+      vvRafId = window.requestAnimationFrame(() => {
+        vvRafId = 0;
+        applyDockMetricsImmediately(panel);
+      });
+    }
+  };
 
   vv.addEventListener("resize", scheduleMetrics, { passive: true });
   vv.addEventListener("scroll", scheduleMetrics, { passive: true });
@@ -432,9 +438,11 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     if (panel instanceof HTMLElement) panel.style.display = "flex";
     syncSendButtonState(panel);
 
-    syncBottomNavVisibility(rootEl);
+    // Dock the reel and set CSS vars synchronously before painting.
     setDockedReelClass(panel, true);
     attachViewportKeyboardSync(panel);
+    syncBottomNavVisibility(rootEl);
+
     void loadAndRenderComments(cleanKind, id);
 
     if (focusInput) {
@@ -444,7 +452,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
           inputEl.focus();
           const listEl = panel.querySelector(".comments-list");
           if (listEl) listEl.scrollTop = listEl.scrollHeight;
-        }, 80);
+        }, 60);
       }
     }
   }
@@ -498,7 +506,14 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     });
 
     const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.ok || !data.comment) return;
+    if (!res.ok || !data?.ok || !data.comment) {
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:comments-error", {
+          detail: { kind, itemId: id, status: res.status, error: data?.error || "post_failed" }
+        })
+      );
+      return;
+    }
 
     const savedComment = {
       ...data.comment,
@@ -612,14 +627,14 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     const target = e.target instanceof Element ? e.target : null;
     if (!target?.matches(".comment-input")) return;
     const panel = target.closest(".vz-comments-backdrop");
-    if (panel) attachViewportKeyboardSync(panel);
+    if (panel) applyDockMetricsImmediately(panel);
     setTimeout(() => {
       const listEl = panel?.querySelector(".comments-list");
       if (listEl) listEl.scrollTop = listEl.scrollHeight;
       try {
         target.scrollIntoView({ block: "nearest" });
       } catch (_) {}
-    }, 120);
+    }, 100);
   });
 
   rootEl.addEventListener("keydown", (e) => {
