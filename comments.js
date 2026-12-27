@@ -8,7 +8,7 @@ import {
 const commentCache = new Map();
 const expandedReplies = new Set();
 const commentReactions = new Map(); // commentId -> "up" | "down"
-const activeReplyTarget = new Map(); // `${kind}:${id}` -> { id, authorName }
+const activeReplyTarget = new Map(); // `${kind}:${id}` -> { id, authorName, authorUid }
 
 const QUICK_EMOJIS = ["🥰", "😂", "😄", "😳", "😏", "😅"];
 
@@ -253,6 +253,27 @@ function authHeaders() {
   return headers;
 }
 
+async function notifyCommentLike({ kind, itemId, commentId, commentAuthorUid, liked }) {
+  const base = apiBase();
+  if (!base || !itemId || !commentId) return;
+
+  try {
+    await fetch(`${base}/comments/like`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        kind,
+        itemId,
+        commentId,
+        commentAuthorUid: commentAuthorUid || "",
+        liked: Boolean(liked)
+      })
+    });
+  } catch (error) {
+    console.error("Vezlivo comment like notification error:", error);
+  }
+}
+
 export function formatCommentCount(num) {
   const n = Number(num || 0);
   if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}M`;
@@ -316,6 +337,7 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
     <div
       class="vz-comment-row comment-item${isReply ? " vz-comment-row--reply" : ""}"
       data-comment-id="${escapeHtml(commentId)}"
+      data-author-uid="${escapeHtml(authorUid)}"
     >
       <div class="vz-comment-avatar">${avatarHtml}</div>
       <div class="vz-comment-body">
@@ -331,6 +353,7 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
             class="vz-comment-reply-btn"
             data-comment-id="${escapeHtml(commentId)}"
             data-author="${escapeHtml(author)}"
+            data-author-uid="${escapeHtml(authorUid)}"
           >Reply</button>
           <div class="vz-comment-votes">
             <button
@@ -338,6 +361,7 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
               class="vz-vote-btn${reaction === "up" ? " is-active" : ""}"
               data-vote="up"
               data-comment-id="${escapeHtml(commentId)}"
+              data-author-uid="${escapeHtml(authorUid)}"
               aria-label="Like comment"
             >${THUMB_UP_SVG}</button>
             <button
@@ -345,6 +369,7 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
               class="vz-vote-btn${reaction === "down" ? " is-active" : ""}"
               data-vote="down"
               data-comment-id="${escapeHtml(commentId)}"
+              data-author-uid="${escapeHtml(authorUid)}"
               aria-label="Dislike comment"
             >${THUMB_DOWN_SVG}</button>
           </div>
@@ -921,6 +946,7 @@ async function submitComment(button) {
         kind,
         itemId: id,
         parentId: replyTarget?.id || null,
+        parentAuthorUid: replyTarget?.authorUid || "",
         text,
         authorName: actor.name,
         authorAvatar: actor.avatar || "",
@@ -1059,7 +1085,8 @@ function handleGlobalCommentClick(event) {
     const id = String(panel.getAttribute("data-id") || "");
     activeReplyTarget.set(`${kind}:${id}`, {
       id: String(replyBtn.getAttribute("data-comment-id") || ""),
-      authorName: String(replyBtn.getAttribute("data-author") || "Member")
+      authorName: String(replyBtn.getAttribute("data-author") || "Member"),
+      authorUid: String(replyBtn.getAttribute("data-author-uid") || "")
     });
     syncReplyBanner(panel);
     const input = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
@@ -1088,8 +1115,9 @@ function handleGlobalCommentClick(event) {
     const vote = String(voteBtn.getAttribute("data-vote") || "");
     if (!commentId || !vote) return;
     const current = commentReactions.get(commentId);
-    if (current === vote) commentReactions.delete(commentId);
-    else commentReactions.set(commentId, vote);
+    const nextReaction = current === vote ? "" : vote;
+    if (nextReaction) commentReactions.set(commentId, nextReaction);
+    else commentReactions.delete(commentId);
 
     const row = voteBtn.closest(".vz-comment-row");
     row?.querySelectorAll(".vz-vote-btn").forEach((btn) => {
@@ -1098,6 +1126,25 @@ function handleGlobalCommentClick(event) {
         commentReactions.get(commentId) === btn.getAttribute("data-vote")
       );
     });
+
+    if (vote === "up") {
+      const panel = /** @type {HTMLElement | null} */ (voteBtn.closest(".vz-comments-backdrop"));
+      const kind = panel?.getAttribute("data-kind") === "post" ? "post" : "video";
+      const itemId = String(panel?.getAttribute("data-id") || "").trim();
+      const commentAuthorUid = String(
+        voteBtn.getAttribute("data-author-uid") ||
+          row?.getAttribute("data-author-uid") ||
+          ""
+      ).trim();
+
+      void notifyCommentLike({
+        kind,
+        itemId,
+        commentId,
+        commentAuthorUid,
+        liked: nextReaction === "up"
+      });
+    }
     return;
   }
 
