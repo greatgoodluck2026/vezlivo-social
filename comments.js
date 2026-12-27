@@ -34,7 +34,7 @@ function escapeAttrSelector(val) {
 function resolveActorName(fallbackUser) {
   const session =
     readStoredSession?.() ||
-    window.vezlivoSession ||
+    /** @type {any} */ (window).vezlivoSession ||
     null;
 
   const candidates = [
@@ -52,6 +52,40 @@ function resolveActorName(fallbackUser) {
   }
 
   return "Member";
+}
+
+function resolveCommentAvatarUrl(comment) {
+  const raw =
+    comment?.authorAvatar ||
+    comment?.avatarUrl ||
+    comment?.avatar_url ||
+    comment?.avatar ||
+    comment?.photoURL ||
+    comment?.photo_url ||
+    comment?.userAvatar ||
+    comment?.user_avatar ||
+    comment?.profilePic ||
+    comment?.profile_pic ||
+    "";
+
+  const url = String(raw || "").trim();
+  if (/^(https?:\/\/|\/|data:image\/)/i.test(url)) {
+    return url;
+  }
+  return "";
+}
+
+function resolveInitials(author) {
+  const parts = String(author || "Member")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (!parts.length) return "M";
+  return parts
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join("");
 }
 
 function findCommentPanel(rootEl, kind, id) {
@@ -175,12 +209,19 @@ function renderCommentRowsHtml(comments = []) {
         "Member";
 
       const isReply = Boolean(comment.parentId);
+      const avatarUrl = resolveCommentAvatarUrl(comment);
+      const initials = resolveInitials(author);
+
+      const avatarHtml = avatarUrl
+        ? `<img class="vz-comment-avatar-img" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(author)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span class="vz-comment-avatar-fallback" style="display:none;" aria-hidden="true">${escapeHtml(initials)}</span>`
+        : `<span class="vz-comment-avatar-fallback" aria-hidden="true">${escapeHtml(initials)}</span>`;
 
       return `
         <div
           class="vz-comment-row comment-item${isReply ? " vz-comment-row--reply" : ""}"
           data-comment-id="${escapeHtml(comment.id || "")}"
         >
+          <div class="vz-comment-avatar">${avatarHtml}</div>
           <div class="vz-comment-body">
             <div class="vz-comment-user">${escapeHtml(author)}</div>
             <div class="vz-comment-text">${escapeHtml(comment.text || "")}</div>
@@ -333,14 +374,15 @@ function lockFeedScroll() {
   );
 
   lockedScrollContainers = containers.map((element) => {
+    const h = /** @type {HTMLElement} */ (element);
     const previous = {
-      el: element,
-      overflow: element.style.overflow,
-      scrollSnapType: element.style.scrollSnapType
+      el: h,
+      overflow: h.style.overflow,
+      scrollSnapType: h.style.scrollSnapType
     };
 
-    element.style.overflow = "hidden";
-    element.style.scrollSnapType = "none";
+    h.style.overflow = "hidden";
+    h.style.scrollSnapType = "none";
 
     return previous;
   });
@@ -404,7 +446,7 @@ function setDockedReelClass(panel, active) {
 function syncSendButtonState(panel) {
   if (!panel) return;
 
-  const input = panel.querySelector(".comment-input");
+  const input = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
   const button = panel.querySelector(".comment-send-btn");
 
   if (!input || !button) return;
@@ -472,21 +514,22 @@ function applyDockMetricsImmediately(
     );
   }
 
-  panel.classList.toggle("vz-keyboard-open", keyboardOpen);
+  const panelEl = /** @type {HTMLElement} */ (panel);
+  panelEl.classList.toggle("vz-keyboard-open", keyboardOpen);
 
-  panel.style.display = "flex";
-  panel.style.position = "fixed";
-  panel.style.left = "0";
-  panel.style.right = "0";
-  panel.style.top = `${sheetTop}px`;
-  panel.style.bottom = "auto";
-  panel.style.height = `${sheetHeight}px`;
-  panel.style.zIndex = "99999";
-  panel.style.visibility = "visible";
-  panel.style.opacity = "1";
-  panel.style.pointerEvents = "auto";
+  panelEl.style.display = "flex";
+  panelEl.style.position = "fixed";
+  panelEl.style.left = "0";
+  panelEl.style.right = "0";
+  panelEl.style.top = `${sheetTop}px`;
+  panelEl.style.bottom = "auto";
+  panelEl.style.height = `${sheetHeight}px`;
+  panelEl.style.zIndex = "99999";
+  panelEl.style.visibility = "visible";
+  panelEl.style.opacity = "1";
+  panelEl.style.pointerEvents = "auto";
 
-  const list = panel.querySelector(".comments-list");
+  const list = panelEl.querySelector(".comments-list");
 
   if (scrollToBottom && list) {
     list.scrollTop = list.scrollHeight;
@@ -538,10 +581,11 @@ function attachViewportKeyboardSync(panel) {
       document.documentElement.style.removeProperty(property);
     });
 
-    panel.classList.remove("vz-keyboard-open");
-    panel.style.top = "";
-    panel.style.height = "";
-    panel.style.bottom = "";
+    const panelEl = /** @type {HTMLElement} */ (panel);
+    panelEl.classList.remove("vz-keyboard-open");
+    panelEl.style.top = "";
+    panelEl.style.height = "";
+    panelEl.style.bottom = "";
   };
 }
 
@@ -672,22 +716,23 @@ export function bindComments(
         if (other !== panel) {
           other.classList.remove("open");
           other.setAttribute("aria-hidden", "true");
-          other.style.display = "none";
+          /** @type {HTMLElement} */ (other).style.display = "none";
         }
       });
 
-    panel.classList.add("open");
-    panel.setAttribute("aria-hidden", "false");
+    const panelEl = /** @type {HTMLElement} */ (panel);
+    panelEl.classList.add("open");
+    panelEl.setAttribute("aria-hidden", "false");
 
-    panel.style.display = "flex";
-    panel.style.position = "fixed";
-    panel.style.inset = "0";
-    panel.style.zIndex = "99999";
-    panel.style.visibility = "visible";
-    panel.style.opacity = "1";
-    panel.style.pointerEvents = "auto";
+    panelEl.style.display = "flex";
+    panelEl.style.position = "fixed";
+    panelEl.style.inset = "0";
+    panelEl.style.zIndex = "99999";
+    panelEl.style.visibility = "visible";
+    panelEl.style.opacity = "1";
+    panelEl.style.pointerEvents = "auto";
 
-    const sheet = panel.querySelector(".vz-comments-sheet");
+    const sheet = /** @type {HTMLElement | null} */ (panelEl.querySelector(".vz-comments-sheet"));
 
     if (sheet) {
       sheet.style.visibility = "visible";
@@ -695,19 +740,19 @@ export function bindComments(
       sheet.style.pointerEvents = "auto";
     }
 
-    syncSendButtonState(panel);
-    setDockedReelClass(panel, true);
-    attachViewportKeyboardSync(panel);
+    syncSendButtonState(panelEl);
+    setDockedReelClass(panelEl, true);
+    attachViewportKeyboardSync(panelEl);
     syncBottomNavVisibility();
 
     requestAnimationFrame(() => {
-      applyDockMetricsImmediately(panel);
+      applyDockMetricsImmediately(panelEl);
     });
 
     void loadAndRenderComments(cleanKind, id);
 
     if (focusInput) {
-      const input = panel.querySelector(".comment-input");
+      const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
 
       if (input) {
         setTimeout(() => input.focus(), 100);
@@ -722,28 +767,29 @@ export function bindComments(
 
     if (!panel) return;
 
-    const panelId = panel.getAttribute("data-id");
-    const panelKind = panel.getAttribute("data-kind");
+    const panelEl = /** @type {HTMLElement} */ (panel);
+    const panelId = panelEl.getAttribute("data-id");
+    const panelKind = panelEl.getAttribute("data-kind");
 
     const anchorCard =
       panelKind === "video"
         ? findReelCardById(panelId)
         : null;
 
-    const input = panel.querySelector(".comment-input");
+    const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
 
     if (input && document.activeElement === input) {
       input.blur();
     }
 
-    panel.classList.remove("open");
-    panel.classList.remove("vz-keyboard-open");
-    panel.setAttribute("aria-hidden", "true");
+    panelEl.classList.remove("open");
+    panelEl.classList.remove("vz-keyboard-open");
+    panelEl.setAttribute("aria-hidden", "true");
 
-    panel.style.display = "none";
-    panel.style.visibility = "";
-    panel.style.opacity = "";
-    panel.style.pointerEvents = "";
+    panelEl.style.display = "none";
+    panelEl.style.visibility = "";
+    panelEl.style.opacity = "";
+    panelEl.style.pointerEvents = "";
 
     syncBottomNavVisibility(anchorCard);
 
@@ -768,7 +814,7 @@ export function bindComments(
 
     const panel = findCommentPanel(rootEl, kind, id);
 
-    const input = panel?.querySelector(".comment-input");
+    const input = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
     const text = input?.value.trim();
 
     if (!text || !id) return;
@@ -965,7 +1011,7 @@ export function bindComments(
 
       const emoji = emojiButton.getAttribute("data-emoji") || "";
       const panel = emojiButton.closest(".vz-comments-backdrop");
-      const input = panel?.querySelector(".comment-input");
+      const input = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
 
       if (input && emoji) {
         input.value += emoji;
