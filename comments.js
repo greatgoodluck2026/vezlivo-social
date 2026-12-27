@@ -75,6 +75,159 @@ function resolveCommentAvatarUrl(comment) {
   return "";
 }
 
+function withAvatarCacheBust(url, versionTag) {
+  if (!url || !versionTag || /^data:/i.test(url)) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}v=${encodeURIComponent(String(versionTag))}`;
+}
+
+function resolveActorProfile(fallbackUser) {
+  const session =
+    readStoredSession?.() ||
+    /** @type {any} */ (window).vezlivoSession ||
+    null;
+
+  const uid = String(
+    fallbackUser?.uid ||
+    fallbackUser?.id ||
+    session?.uid ||
+    session?.userId ||
+    session?.id ||
+    ""
+  ).trim();
+
+  const name = resolveActorName(fallbackUser);
+
+  const avatar = resolveCommentAvatarUrl({
+    authorAvatar:
+      fallbackUser?.avatar ||
+      fallbackUser?.photoURL ||
+      fallbackUser?.avatarUrl,
+    avatarUrl:
+      session?.avatar ||
+      session?.photoURL ||
+      session?.avatarUrl
+  });
+
+  return { uid, name, avatar };
+}
+
+function commentMatchesUser(comment, uid, previousName = "") {
+  if (!comment || typeof comment !== "object") return false;
+
+  const commentUid = String(
+    comment.authorUid ||
+    comment.userId ||
+    comment.uid ||
+    comment.ownerUid ||
+    ""
+  ).trim();
+
+  if (uid && commentUid) {
+    return commentUid === uid;
+  }
+
+  if (previousName) {
+    const currentAuthor = String(
+      comment.authorName || comment.author || ""
+    ).trim();
+    return currentAuthor === previousName;
+  }
+
+  return false;
+}
+
+function applyProfileUpdateToComments(detail = {}) {
+  const session =
+    readStoredSession?.() ||
+    /** @type {any} */ (window).vezlivoSession ||
+    null;
+
+  const profileObj = detail?.profile || detail?.user || null;
+
+  const uid = String(
+    detail.uid ||
+    detail.userId ||
+    profileObj?.uid ||
+    profileObj?.id ||
+    session?.uid ||
+    session?.userId ||
+    ""
+  ).trim();
+
+  const nextName = String(
+    detail.name ||
+    detail.displayName ||
+    profileObj?.name ||
+    profileObj?.displayName ||
+    session?.name ||
+    session?.displayName ||
+    ""
+  ).trim();
+
+  const previousName = String(detail.previousName || "").trim();
+  const versionTag =
+    detail.updatedAt ||
+    detail.v ||
+    profileObj?.avatarUpdatedAt ||
+    Date.now();
+
+  const rawAvatar =
+    detail.avatar ||
+    detail.avatarUrl ||
+    detail.photoURL ||
+    profileObj?.avatar ||
+    profileObj?.avatarUrl ||
+    profileObj?.photoURL ||
+    session?.avatar ||
+    session?.photoURL ||
+    session?.avatarUrl ||
+    "";
+
+  const resolvedAvatar = resolveCommentAvatarUrl({ avatarUrl: rawAvatar });
+  const nextAvatar = resolvedAvatar
+    ? withAvatarCacheBust(resolvedAvatar, versionTag)
+    : "";
+
+  if (!uid && !previousName) return;
+
+  for (const [key, entry] of commentCache.entries()) {
+    if (!entry || !Array.isArray(entry.comments)) continue;
+
+    let changed = false;
+    const updatedComments = entry.comments.map((comment) => {
+      if (!commentMatchesUser(comment, uid, previousName)) {
+        return comment;
+      }
+
+      changed = true;
+      return {
+        ...comment,
+        authorName: nextName || comment.authorName || comment.author,
+        author: nextName || comment.author || comment.authorName,
+        authorAvatar: nextAvatar || comment.authorAvatar,
+        avatarUrl: nextAvatar || comment.avatarUrl
+      };
+    });
+
+    if (!changed) continue;
+
+    commentCache.set(key, {
+      ...entry,
+      comments: updatedComments
+    });
+
+    const [kind, ...idParts] = key.split(":");
+    const id = idParts.join(":");
+    const panel = findCommentPanel(document.body, kind, id);
+    const list = panel?.querySelector(".comments-list");
+
+    if (list) {
+      list.innerHTML = renderCommentRowsHtml(updatedComments);
+    }
+  }
+}
+
 function resolveInitials(author) {
   const parts = String(author || "Member")
     .trim()
@@ -643,6 +796,24 @@ export function bindComments(
 
   rootEl.dataset.vzCommentsBound = "1";
 
+  if (!window.__vzCommentsProfileSyncBound) {
+    window.__vzCommentsProfileSyncBound = true;
+
+    const handleProfileEvent = (event) => {
+      applyProfileUpdateToComments(event?.detail || {});
+    };
+
+    window.addEventListener("vezlivo:profile-updated", handleProfileEvent);
+    window.addEventListener("vezlivo:session-updated", handleProfileEvent);
+
+    window.addEventListener("storage", (event) => {
+      if (!event.key) return;
+      if (/session|profile|user|auth/i.test(event.key)) {
+        applyProfileUpdateToComments({ v: Date.now() });
+      }
+    });
+  }
+
   function syncPanelAndBadge(kind, id, comments, count) {
     const key = `${kind}:${String(id)}`;
 
@@ -826,7 +997,8 @@ export function bindComments(
       return;
     }
 
-    const actorName = resolveActorName(options?.currentUser);
+    const actor = resolveActorProfile(options?.currentUser);
+    const actorName = actor.name;
 
     const ownerUid =
       panel?.getAttribute("data-owner-uid") ||
@@ -846,6 +1018,8 @@ export function bindComments(
           itemId: id,
           text,
           authorName: actorName,
+          authorAvatar: actor.avatar || "",
+          authorUid: actor.uid || "",
           ownerUid,
           platform: isNativeApp() ? "native" : "web"
         })
@@ -877,7 +1051,17 @@ export function bindComments(
         author:
           data.comment.author ||
           data.comment.authorName ||
-          actorName
+          actorName,
+        authorAvatar:
+          data.comment.authorAvatar ||
+          data.comment.avatarUrl ||
+          actor.avatar ||
+          "",
+        authorUid:
+          data.comment.authorUid ||
+          data.comment.uid ||
+          actor.uid ||
+          ""
       };
 
       const key = `${kind}:${id}`;
@@ -935,7 +1119,9 @@ export function bindComments(
             count: nextCount,
             actor: {
               ...(options?.currentUser || {}),
-              name: actorName
+              uid: actor.uid,
+              name: actorName,
+              avatar: actor.avatar
             }
           }
         })
