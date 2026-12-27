@@ -1,13 +1,16 @@
-/* VEZLIVO COMMENTS — MIDNIGHT PURPLE */
+
+/* VEZLIVO COMMENTS — GOLD PREMIUM 👑 */
 
 :root {
-  --vz-bg: #171421;
-  --vz-panel: #1d1929;
-  --vz-panel-light: #292438;
-  --vz-border: #393347;
-  --vz-text: #f5f3fa;
-  --vz-muted: #aaa4bb;
-  --vz-pink: #ff4778;
+  --vz-bg: #160d06;
+  --vz-panel: #241306;
+  --vz-panel-light: #38200b;
+  --vz-border: #75420c;
+  --vz-text: #fff8e9;
+  --vz-muted: #c4a77c;
+  --vz-pink: #ff9415;
+  --vz-gold: #ffb51b;
+  --vz-gold-light: #ffe08a;
 }
 
 html.vz-comments-open,
@@ -152,7 +155,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   display: flex !important;
 }
 
-/* MAIN SHEET */
+/* GOLD PREMIUM MAIN SHEET */
 
 .vz-comments-sheet,
 .vz-comments-sheet--reel {
@@ -165,12 +168,21 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   height: 100% !important;
   min-height: 0 !important;
   overflow: hidden !important;
-  background: var(--vz-bg) !important;
+
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 157, 20, .13), transparent 48%),
+    linear-gradient(160deg, #281507 0%, #160c05 48%, #100904 100%) !important;
+
   color: var(--vz-text) !important;
-  border: 1px solid #302a40 !important;
+  border: 1.5px solid #d58a16 !important;
   border-bottom: 0 !important;
   border-radius: 28px 28px 0 0 !important;
-  box-shadow: 0 -10px 35px rgba(0, 0, 0, .4) !important;
+
+  box-shadow:
+    0 -2px 9px rgba(255, 174, 28, .65),
+    0 -8px 28px rgba(255, 137, 0, .28),
+    inset 0 1px 12px rgba(255, 195, 70, .09) !important;
+
   pointer-events: auto;
   touch-action: pan-y;
 }
@@ -183,10 +195,11 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   height: 4px;
   margin: 9px auto 6px;
   border-radius: 999px;
-  background: #89819e;
+  background: linear-gradient(90deg, #a95b08, #ffe29a, #a95b08);
+  box-shadow: 0 0 9px rgba(255, 183, 44, .7);
 }
 
-/* HEADER */
+/* GOLD WAVED HEADER */
 
 .vz-comments-header {
   position: relative;
@@ -198,17 +211,49 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   gap: 10px;
   min-height: 58px;
   padding: 5px 18px 12px;
-  border-bottom: 1px solid var(--vz-border);
-  background: var(--vz-panel) !important;
+  overflow: hidden;
+
+  border-bottom: 1px solid rgba(255, 190, 66, .35);
+
+  background:
+    linear-gradient(115deg, #482400 0%, #a85b08 40%, #f4a51a 72%, #552600 100%) !important;
+
+  box-shadow: inset 0 -12px 24px rgba(0, 0, 0, .2);
+}
+
+.vz-comments-header::after {
+  content: "";
+  position: absolute;
+  width: 75%;
+  height: 85px;
+  right: -13%;
+  top: -47px;
+  border-radius: 0 0 50% 50%;
+  transform: rotate(-12deg);
+
+  background: linear-gradient(
+    120deg,
+    transparent 8%,
+    rgba(255, 230, 150, .35) 48%,
+    rgba(255, 174, 20, .08) 75%,
+    transparent
+  );
+
+  pointer-events: none;
 }
 
 .comments-sheet-title {
-  color: var(--vz-text) !important;
+  position: relative;
+  z-index: 2;
+  color: #fff9e9 !important;
   font-size: 19px;
   font-weight: 800;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, .5);
 }
 
 .vz-comments-header-actions {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -216,16 +261,18 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 
 .vz-comments-sort {
   padding: 7px 13px;
-  border: 1px solid var(--vz-border);
+  border: 1px solid rgba(255, 222, 155, .55);
   border-radius: 999px;
-  background: var(--vz-panel-light) !important;
-  color: var(--vz-text) !important;
+  background: rgba(35, 17, 3, .55) !important;
+  color: #fff4d9 !important;
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .comment-close-btn {
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   flex: 0 0 38px;
   align-items: center;
@@ -236,7 +283,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   border: 0;
   border-radius: 50%;
   background: transparent !important;
-  color: var(--vz-text) !important;
+  color: #fff !important;
   font-size: 27px;
   font-weight: 400;
   cursor: pointer;
@@ -252,7 +299,11 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   overflow-x: hidden !important;
   overflow-y: auto !important;
   padding: 10px 17px 14px;
-  background: var(--vz-bg) !important;
+
+  background:
+    radial-gradient(ellipse at 0% 20%, rgba(157, 82, 12, .10), transparent 45%),
+    linear-gradient(180deg, #1d1008, #130b06) !important;
+
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   touch-action: pan-y;
@@ -270,7 +321,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   align-items: flex-start;
   gap: 11px;
   padding: 14px 0;
-  border-bottom: 1px solid #2b2638;
+  border-bottom: 1px solid rgba(255, 186, 75, .20);
 }
 
 /* AVATARS ARE NOT MODIFIED */
@@ -285,7 +336,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 }
 
 .vz-comment-user {
-  color: #c6bfd5 !important;
+  color: #ff65a1 !important;
   font-size: 14px;
   font-weight: 750;
   line-height: 1.3;
@@ -293,7 +344,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 
 .vz-comment-text {
   margin-top: 4px;
-  color: #f5f3fa !important;
+  color: #fff8eb !important;
   font-size: 16px;
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -304,7 +355,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   align-items: center;
   gap: 14px;
   margin-top: 8px;
-  color: var(--vz-muted) !important;
+  color: #cbb99f !important;
   font-size: 13px;
 }
 
@@ -318,7 +369,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 }
 
 .vz-comment-reply-btn {
-  color: #b5aec7 !important;
+  color: #d7c4a6 !important;
   font-size: 13px;
   font-weight: 700;
 }
@@ -335,13 +386,13 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #b5aec7 !important;
+  color: #eadbc2 !important;
   font-size: 13px;
   font-weight: 700;
 }
 
 .vz-comment-more-btn {
-  color: #b5aec7 !important;
+  color: #d7c4a6 !important;
   font-size: 15px;
   font-weight: 800;
 }
@@ -353,8 +404,10 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   z-index: 5;
   flex: 0 0 auto !important;
   padding-bottom: max(7px, env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--vz-border) !important;
-  background: var(--vz-panel) !important;
+  border-top: 1px solid rgba(255, 186, 75, .3) !important;
+
+  background:
+    linear-gradient(180deg, #281607, #1b0e06) !important;
 }
 
 /* EMOJI STRIP */
@@ -365,18 +418,32 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   justify-content: space-between;
   gap: 2px;
   padding: 9px 14px;
-  border-bottom: 1px solid var(--vz-border);
-  background: var(--vz-panel) !important;
+
+  border-bottom: 1px solid rgba(255, 183, 54, .25);
+
+  background: linear-gradient(90deg, #301907, #422308, #301907) !important;
 }
 
 .vz-emoji-btn {
-  padding: 3px 5px;
-  border: 0;
-  background: transparent !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 43px;
+  height: 43px;
+  padding: 3px;
+  border: 1px solid rgba(255, 175, 38, .65);
+  border-radius: 50%;
+
+  background: radial-gradient(circle, #55300d, #241204) !important;
+
   font-size: 23px;
   line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
+
+  box-shadow:
+    0 0 7px rgba(255, 159, 18, .24),
+    inset 0 0 7px rgba(255, 203, 90, .12);
 }
 
 /* INPUT AND SEND BUTTON */
@@ -389,7 +456,8 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   gap: 9px !important;
   width: 100% !important;
   padding: 10px 13px 9px !important;
-  background: var(--vz-panel) !important;
+
+  background: transparent !important;
 }
 
 .vz-comments-sheet .comment-input {
@@ -401,23 +469,34 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   min-height: 45px !important;
   margin: 0 !important;
   padding: 0 17px !important;
-  border: 1px solid #393247 !important;
+
+  border: 1.5px solid #d88a16 !important;
   border-radius: 999px !important;
   outline: none !important;
-  background: #292438 !important;
+
+  background: linear-gradient(110deg, #301a0a, #40220c) !important;
   color: #fff !important;
-  box-shadow: none !important;
+
+  box-shadow:
+    0 0 8px rgba(255, 161, 24, .16),
+    inset 0 0 9px rgba(255, 183, 54, .06) !important;
+
   font-size: 15px !important;
   line-height: 1.25 !important;
   touch-action: manipulation;
 }
 
+.vz-comments-sheet .comment-input:focus {
+  border-color: #ffd16a !important;
+  box-shadow: 0 0 12px rgba(255, 174, 35, .4) !important;
+}
+
 .vz-comments-sheet .comment-input::placeholder {
-  color: #aaa3b8 !important;
+  color: #cbb28e !important;
   opacity: 1;
 }
 
-/* PINK SEND BUTTON */
+/* GOLD SEND BUTTON */
 
 .vz-comments-sheet .comment-send-btn,
 .vz-comments-send {
@@ -433,12 +512,20 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   height: 44px !important;
   margin: 0 !important;
   padding: 0 !important;
-  border: 0 !important;
+
+  border: 1px solid #ffd36a !important;
   border-radius: 14px !important;
-  background: var(--vz-pink) !important;
+
+  background: linear-gradient(145deg, #ffcf45, #ff8b00 75%) !important;
   color: #fff !important;
+
   font-size: 21px !important;
   font-weight: 800 !important;
+
+  box-shadow:
+    0 0 9px rgba(255, 166, 20, .65),
+    0 3px 10px rgba(0, 0, 0, .35) !important;
+
   visibility: visible !important;
   opacity: 1 !important;
   cursor: pointer !important;
@@ -447,7 +534,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 
 .vz-comments-sheet .comment-send-btn.is-ready,
 .vz-comments-send.is-ready {
-  background: #ff245e !important;
+  background: linear-gradient(145deg, #ffe17c, #ff9400) !important;
 }
 
 /* REMOVE OLD TOOLBAR */
@@ -469,7 +556,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   position: relative !important;
   z-index: 100 !important;
   padding-bottom: 5px !important;
-  background: var(--vz-panel) !important;
+  background: #241306 !important;
 }
 
 .vz-comments-backdrop.vz-keyboard-open .comment-form-row {
