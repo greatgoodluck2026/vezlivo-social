@@ -114,6 +114,7 @@ function renderCommentRowsHtml(comments = []) {
     return `<div class="vz-comments-empty post-meta">No comments yet.</div>`;
   }
   return comments
+    .filter((c) => c && typeof c === "object")
     .map((c) => {
       const author = String(c.authorName || c.author || "").trim() || "Member";
       const isReply = Boolean(c.parentId);
@@ -218,7 +219,6 @@ function lockFeedScroll() {
     const prev = {
       el: h,
       overflow: h.style.overflow,
-      scrollTop: h.scrollTop,
       scrollSnapType: h.style.scrollSnapType
     };
     h.style.overflow = "hidden";
@@ -227,13 +227,28 @@ function lockFeedScroll() {
   });
 }
 
-function unlockFeedScroll() {
+function unlockFeedScroll(anchorCard = null) {
+  const cardToKeep = anchorCard || document.querySelector(".vz-active-reel-docked");
   for (const entry of lockedScrollContainers) {
     entry.el.style.overflow = entry.overflow;
     entry.el.style.scrollSnapType = entry.scrollSnapType;
-    entry.el.scrollTop = entry.scrollTop;
   }
   lockedScrollContainers = [];
+
+  if (cardToKeep instanceof HTMLElement) {
+    cardToKeep.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  }
+}
+
+function findReelCardById(itemId) {
+  if (!itemId) return null;
+  const escapedId = escapeAttrSelector(itemId);
+  return (
+    document.querySelector(`.reel-card[data-id="${escapedId}"]`) ||
+    document.querySelector(`.vz-reel-item[data-id="${escapedId}"]`) ||
+    document.querySelector(`[data-id="${escapedId}"] video`)?.closest(".reel-item, .reel-card, article, .vz-reel") ||
+    null
+  );
 }
 
 function setDockedReelClass(panel, active) {
@@ -246,13 +261,7 @@ function setDockedReelClass(panel, active) {
   const kind = panel.getAttribute("data-kind");
   if (kind !== "video" || !itemId) return;
 
-  const escapedId = escapeAttrSelector(itemId);
-  const reelCard =
-    document.querySelector(`.reel-card[data-id="${escapedId}"]`) ||
-    document.querySelector(`.vz-reel-item[data-id="${escapedId}"]`) ||
-    document.querySelector(`[data-id="${escapedId}"] video`)?.closest(".reel-item, .reel-card, article, .vz-reel") ||
-    document.querySelector("video")?.closest(".reel-item, .reel-card, article, .vz-reel");
-
+  const reelCard = findReelCardById(itemId);
   if (reelCard instanceof HTMLElement) {
     reelCard.classList.add("vz-active-reel-docked");
   }
@@ -357,7 +366,7 @@ function attachViewportKeyboardSync(panel) {
   };
 }
 
-function syncBottomNavVisibility(rootEl) {
+function syncBottomNavVisibility(rootEl, anchorCard = null) {
   const anyOpen = Boolean(rootEl.querySelector(".vz-comments-backdrop.open"));
   const wasOpen = document.body?.classList.contains("vz-comments-open");
   document.documentElement?.classList.toggle("vz-comments-open", anyOpen);
@@ -371,8 +380,8 @@ function syncBottomNavVisibility(rootEl) {
   } else {
     activeViewportCleanup?.();
     activeViewportCleanup = null;
+    unlockFeedScroll(anchorCard);
     setDockedReelClass(null, false);
-    unlockFeedScroll();
   }
   if (wasOpen !== anyOpen) {
     try {
@@ -462,6 +471,11 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       ? findCommentPanel(rootEl, kind, id)
       : rootEl.querySelector(".vz-comments-backdrop.open");
     if (!panel) return;
+
+    const panelId = panel.getAttribute("data-id");
+    const panelKind = panel.getAttribute("data-kind");
+    const anchorCard = panelKind === "video" ? findReelCardById(panelId) : null;
+
     const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
     if (inputEl && document.activeElement === inputEl) {
       inputEl.blur();
@@ -469,7 +483,12 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     panel.classList.remove("open");
     panel.classList.remove("vz-keyboard-open");
     if (panel instanceof HTMLElement) panel.style.display = "";
-    syncBottomNavVisibility(rootEl);
+
+    syncBottomNavVisibility(rootEl, anchorCard);
+
+    if (anchorCard instanceof HTMLElement) {
+      anchorCard.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    }
   }
 
   async function submitComment(btn) {
