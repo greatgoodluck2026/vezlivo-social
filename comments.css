@@ -482,3 +482,34 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
     padding-bottom: 4px;
   }
 }
+
+/* KEEP SEND BUTTON VISIBLE ABOVE ANDROID KEYBOARD */
+
+.vz-comments-backdrop.vz-keyboard-open .vz-composer-tools {
+  position: relative !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  overflow: visible !important;
+  border: 0 !important;
+}
+
+.vz-comments-backdrop.vz-keyboard-open .vz-composer-tool-group {
+  display: none !important;
+}
+
+.vz-comments-backdrop.vz-keyboard-open .vz-comments-send,
+.vz-comments-backdrop.vz-keyboard-open .comment-send-btn {
+  position: absolute !important;
+  right: 18px !important;
+  top: -57px !important;
+  z-index: 20 !important;
+  width: 44px !important;
+  height: 42px !important;
+  display: flex !important;
+  visibility: visible !important;
+}
+
+.vz-comments-backdrop.vz-keyboard-open .comment-input {
+  padding-right: 60px !important;
+}
