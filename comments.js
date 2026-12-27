@@ -115,7 +115,7 @@ function renderCommentRowsHtml(comments = []) {
   }
   return comments
     .map((c) => {
-      const author = c.authorName || c.author || "Member";
+      const author = String(c.authorName || c.author || "").trim() || "Member";
       const isReply = Boolean(c.parentId);
       return `
         <div class="vz-comment-row comment-item${isReply ? " vz-comment-row--reply" : ""}" data-comment-id="${escapeHtml(c.id || "")}">
@@ -285,8 +285,8 @@ function attachViewportKeyboardSync(panel) {
     const dockHeight = keyboardOpen
       ? Math.max(84, Math.round(vvHeight * 0.18))
       : Math.max(180, Math.round(vvHeight * 0.34));
-    const sheetHeight = Math.max(190, vvHeight - dockHeight);
     const sheetTop = vvTop + dockHeight;
+    const sheetHeight = Math.max(200, vvTop + vvHeight - sheetTop);
 
     const sig = `${vvTop}|${dockHeight}|${sheetTop}|${sheetHeight}|${keyboardOpen ? 1 : 0}`;
     if (sig === lastVvSig) return;
@@ -498,14 +498,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     });
 
     const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.ok || !data.comment) {
-      window.dispatchEvent(
-        new CustomEvent("vezlivo:comments-error", {
-          detail: { kind, itemId: id, status: res.status, error: data?.error || "post_failed" }
-        })
-      );
-      return;
-    }
+    if (!res.ok || !data?.ok || !data.comment) return;
 
     const savedComment = {
       ...data.comment,
