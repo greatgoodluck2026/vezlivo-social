@@ -22,6 +22,16 @@ body.vz-comments-open .reel-right-rail {
   pointer-events: none !important;
 }
 
+/* Cover underlying feed so no author line bleeds below the sheet */
+body.vz-comments-open::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147482998;
+  background: #000000;
+  pointer-events: none;
+}
+
 /* Top-docked active video slot */
 body.vz-comments-open .vz-active-reel-docked {
   position: fixed !important;
@@ -48,6 +58,13 @@ body.vz-comments-open .vz-active-reel-docked video {
 }
 
 /* Split-screen bottom drawer container */
+.vz-comments-backdrop,
+.vz-comments-backdrop *,
+.vz-comments-backdrop *::before,
+.vz-comments-backdrop *::after {
+  box-sizing: border-box;
+}
+
 .vz-comments-backdrop {
   position: fixed !important;
   left: 0 !important;
@@ -58,7 +75,7 @@ body.vz-comments-open .vz-active-reel-docked video {
   z-index: 2147483000 !important;
   display: none;
   align-items: stretch;
-  background: transparent !important;
+  background: #ffffff !important;
   pointer-events: none;
   isolation: isolate;
 }
@@ -115,23 +132,6 @@ body.vz-comments-open .vz-active-reel-docked video {
   color: #111318;
 }
 
-.vz-comments-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.vz-comments-sort {
-  border: 1px solid #e2e5ec;
-  background: #f6f7f9;
-  color: #111318;
-  border-radius: 999px;
-  padding: 6px 12px;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
 .comment-close-btn {
   width: 36px;
   height: 36px;
@@ -167,7 +167,6 @@ body.vz-comments-open .vz-active-reel-docked video {
   margin-left: 24px;
 }
 
-/* Remove all profile pictures / avatars inside comments & composer */
 .vz-comments-sheet .vz-comment-avatar,
 .vz-comments-sheet .vz-comment-avatar img,
 .vz-comments-sheet .vz-composer-avatar,
@@ -195,62 +194,13 @@ body.vz-comments-open .vz-active-reel-docked video {
   word-break: break-word;
 }
 
-.vz-comment-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 4px;
-  font-size: 12px;
-  color: #6b7280;
-}
-
-.vz-comment-reply-btn {
-  border: none;
-  background: transparent;
-  color: #6b7280;
-  font-size: 12px;
-  font-weight: 700;
-  padding: 0;
-  cursor: pointer;
-}
-
-.vz-comment-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.vz-comment-like-btn {
-  border: none;
-  background: transparent;
-  color: #ff1e42;
-  font-size: 12px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-}
-
-.vz-comment-more-btn {
-  border: none;
-  background: transparent;
-  color: #111318;
-  font-size: 14px;
-  font-weight: 800;
-  cursor: pointer;
-}
-
-/* Composer dock (emoji strip + rounded input + action row) */
 .vz-comments-composer {
   flex-shrink: 0 !important;
   position: relative;
   z-index: 5;
   background: #ffffff !important;
   border-top: 1px solid #eceef2 !important;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: max(6px, env(safe-area-inset-bottom, 0px));
 }
 
 .vz-emoji-strip {
