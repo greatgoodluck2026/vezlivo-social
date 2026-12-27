@@ -755,17 +755,43 @@ export async function uploadVideoFile(
   return data;
 }
 
-export async function fetchVideosBackend({ uid, token, allUsers = false, timeoutMs = 25000 } = {}) {
+const VIDEOS_CACHE_TTL_MS = 30000;
+const videosCache = new Map();
+
+export async function fetchVideosBackend({
+  uid,
+  token,
+  allUsers = false,
+  limit = 20,
+  cursor = "",
+  force = false,
+  timeoutMs = 25000
+} = {}) {
   const stored = readStoredSession();
   const cleanUid = allUsers ? "" : String(uid || stored?.uid || "").trim();
   const effectiveToken = String(token || stored?.token || "").trim();
-  const query = cleanUid ? `?uid=${encodeURIComponent(cleanUid)}` : "";
-  return backendRequest(`/videos${query}`, {
+  const params = new URLSearchParams();
+  if (cleanUid) params.set("uid", cleanUid);
+  if (limit) params.set("limit", String(limit));
+  if (cursor) params.set("cursor", String(cursor));
+  const query = params.toString() ? `?${params.toString()}` : "";
+  const cacheKey = `${cleanUid || "all"}:${limit}:${cursor}`;
+
+  if (!force) {
+    const cached = videosCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < VIDEOS_CACHE_TTL_MS) {
+      return cached.data;
+    }
+  }
+
+  const data = await backendRequest(`/videos${query}`, {
     method: "GET",
     uid: cleanUid,
     token: effectiveToken,
     timeoutMs
   });
+  videosCache.set(cacheKey, { at: Date.now(), data });
+  return data;
 }
 
 export async function updateProfileBackend(patch, { uid, token, timeoutMs = 25000 } = {}) {
