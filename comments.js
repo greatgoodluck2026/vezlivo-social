@@ -13,6 +13,13 @@ let lockedScrollContainers = [];
 let vvRafId = 0;
 let lastVvSig = "";
 
+let latestCommentBinding = {
+  rootEl: null,
+  mutateItem: null,
+  onAfterComment: null,
+  options: {}
+};
+
 function escapeHtml(val) {
   return String(val ?? "")
     .replace(/&/g, "&amp;")
@@ -89,11 +96,11 @@ function resolveActorProfile(fallbackUser) {
 
   const uid = String(
     fallbackUser?.uid ||
-    fallbackUser?.id ||
-    session?.uid ||
-    session?.userId ||
-    session?.id ||
-    ""
+      fallbackUser?.id ||
+      session?.uid ||
+      session?.userId ||
+      session?.id ||
+      ""
   ).trim();
 
   const name = resolveActorName(fallbackUser);
@@ -117,10 +124,10 @@ function commentMatchesUser(comment, uid, previousName = "") {
 
   const commentUid = String(
     comment.authorUid ||
-    comment.userId ||
-    comment.uid ||
-    comment.ownerUid ||
-    ""
+      comment.userId ||
+      comment.uid ||
+      comment.ownerUid ||
+      ""
   ).trim();
 
   if (uid && commentUid) {
@@ -147,22 +154,22 @@ function applyProfileUpdateToComments(detail = {}) {
 
   const uid = String(
     detail.uid ||
-    detail.userId ||
-    profileObj?.uid ||
-    profileObj?.id ||
-    session?.uid ||
-    session?.userId ||
-    ""
+      detail.userId ||
+      profileObj?.uid ||
+      profileObj?.id ||
+      session?.uid ||
+      session?.userId ||
+      ""
   ).trim();
 
   const nextName = String(
     detail.name ||
-    detail.displayName ||
-    profileObj?.name ||
-    profileObj?.displayName ||
-    session?.name ||
-    session?.displayName ||
-    ""
+      detail.displayName ||
+      profileObj?.name ||
+      profileObj?.displayName ||
+      session?.name ||
+      session?.displayName ||
+      ""
   ).trim();
 
   const previousName = String(detail.previousName || "").trim();
@@ -258,7 +265,7 @@ function findCommentPanel(rootEl, kind, id) {
     `[data-id="${escapeAttrSelector(cleanId)}"]`;
 
   return (
-    rootEl?.querySelector(selector) ||
+    rootEl?.querySelector?.(selector) ||
     document.querySelector(selector) ||
     null
   );
@@ -271,8 +278,8 @@ function apiBase() {
 function authHeaders() {
   const token = String(
     getStoredAuthToken?.() ||
-    readStoredSession?.()?.token ||
-    ""
+      readStoredSession?.()?.token ||
+      ""
   ).trim();
 
   const headers = {
@@ -784,17 +791,451 @@ function syncBottomNavVisibility(anchorCard = null) {
   }
 }
 
+function getActiveRootEl() {
+  const boundRoot = latestCommentBinding.rootEl;
+  if (boundRoot && boundRoot.isConnected) return boundRoot;
+  return document.getElementById("home-feed-list") || document.body;
+}
+
+function syncPanelAndBadge(kind, id, comments, count) {
+  const key = `${kind}:${String(id)}`;
+  commentCache.set(key, { comments, count });
+
+  const rootEl = getActiveRootEl();
+  const panel = findCommentPanel(rootEl, kind, id);
+
+  if (panel) {
+    const title = panel.querySelector(".comments-sheet-title");
+    const list = panel.querySelector(".comments-list");
+
+    if (title) {
+      title.textContent = `Comments ${formatCommentCount(count)}`;
+    }
+
+    if (list) {
+      list.innerHTML = renderCommentRowsHtml(comments);
+    }
+
+    syncSendButtonState(panel);
+  }
+
+  document
+    .querySelectorAll(
+      `.comment-toggle-btn[data-kind="${escapeAttrSelector(kind)}"]` +
+        `[data-id="${escapeAttrSelector(id)}"] .reel-rail-count`
+    )
+    .forEach((element) => {
+      element.textContent = formatCommentCount(count);
+    });
+}
+
+async function loadAndRenderComments(kind, id) {
+  const remote = await fetchCommentsFromBackend(kind, id);
+  if (!remote) return;
+
+  syncPanelAndBadge(kind, id, remote.comments, remote.count);
+
+  const mutateItem = latestCommentBinding.mutateItem;
+  if (typeof mutateItem === "function") {
+    mutateItem(kind, id, (item) => ({
+      ...item,
+      commentsCount: remote.count,
+      commentsList: remote.comments
+    }));
+  }
+}
+
+function openPanel(kind, id, { focusInput = false } = {}) {
+  if (!id) return;
+
+  const cleanKind = kind === "post" ? "post" : "video";
+  const rootEl = getActiveRootEl();
+  const panel = findCommentPanel(rootEl, cleanKind, id);
+
+  if (!panel) {
+    console.error("Vezlivo: comments panel not found:", cleanKind, id);
+    return;
+  }
+
+  document
+    .querySelectorAll(".vz-comments-backdrop.open")
+    .forEach((other) => {
+      if (other !== panel) {
+        other.classList.remove("open");
+        other.setAttribute("aria-hidden", "true");
+        /** @type {HTMLElement} */ (other).style.display = "none";
+      }
+    });
+
+  const panelEl = /** @type {HTMLElement} */ (panel);
+  panelEl.classList.add("open");
+  panelEl.setAttribute("aria-hidden", "false");
+
+  panelEl.style.display = "flex";
+  panelEl.style.position = "fixed";
+  panelEl.style.inset = "0";
+  panelEl.style.zIndex = "99999";
+  panelEl.style.visibility = "visible";
+  panelEl.style.opacity = "1";
+  panelEl.style.pointerEvents = "auto";
+
+  const sheet = /** @type {HTMLElement | null} */ (
+    panelEl.querySelector(".vz-comments-sheet")
+  );
+
+  if (sheet) {
+    sheet.style.visibility = "visible";
+    sheet.style.opacity = "1";
+    sheet.style.pointerEvents = "auto";
+  }
+
+  syncSendButtonState(panelEl);
+  setDockedReelClass(panelEl, true);
+  attachViewportKeyboardSync(panelEl);
+  syncBottomNavVisibility();
+
+  requestAnimationFrame(() => {
+    applyDockMetricsImmediately(panelEl);
+  });
+
+  void loadAndRenderComments(cleanKind, id);
+
+  if (focusInput) {
+    const input = /** @type {HTMLInputElement | null} */ (
+      panelEl.querySelector(".comment-input")
+    );
+
+    if (input) {
+      setTimeout(() => input.focus(), 100);
+    }
+  }
+}
+
+function closePanel(kind, id) {
+  const rootEl = getActiveRootEl();
+  const panel = id
+    ? findCommentPanel(rootEl, kind, id)
+    : document.querySelector(".vz-comments-backdrop.open");
+
+  if (!panel) return;
+
+  const panelEl = /** @type {HTMLElement} */ (panel);
+  const panelId = panelEl.getAttribute("data-id");
+  const panelKind = panelEl.getAttribute("data-kind");
+
+  const anchorCard = panelKind === "video" ? findReelCardById(panelId) : null;
+
+  const input = /** @type {HTMLInputElement | null} */ (
+    panelEl.querySelector(".comment-input")
+  );
+
+  if (input && document.activeElement === input) {
+    input.blur();
+  }
+
+  panelEl.classList.remove("open");
+  panelEl.classList.remove("vz-keyboard-open");
+  panelEl.setAttribute("aria-hidden", "true");
+
+  panelEl.style.display = "none";
+  panelEl.style.visibility = "";
+  panelEl.style.opacity = "";
+  panelEl.style.pointerEvents = "";
+
+  syncBottomNavVisibility(anchorCard);
+
+  if (anchorCard instanceof HTMLElement) {
+    anchorCard.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+      behavior: "instant"
+    });
+  }
+}
+
+async function submitComment(button) {
+  const id = String(button.getAttribute("data-id") || "").trim();
+  const kind = button.getAttribute("data-kind") === "video" ? "video" : "post";
+
+  const rootEl = getActiveRootEl();
+  const panel = findCommentPanel(rootEl, kind, id);
+
+  const input = /** @type {HTMLInputElement | null} */ (
+    panel?.querySelector(".comment-input")
+  );
+  const text = input?.value.trim();
+
+  if (!text || !id) return;
+
+  const base = apiBase();
+  if (!base) {
+    console.error("Vezlivo comments: backend URL is missing.");
+    return;
+  }
+
+  const { mutateItem, onAfterComment, options } = latestCommentBinding;
+  const actor = resolveActorProfile(options?.currentUser);
+  const actorName = actor.name;
+
+  const ownerUid =
+    panel?.getAttribute("data-owner-uid") ||
+    document
+      .querySelector(`[data-id="${escapeAttrSelector(id)}"]`)
+      ?.getAttribute("data-owner-uid") ||
+    "";
+
+  try {
+    const response = await fetch(`${base}/comments`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        kind,
+        itemId: id,
+        text,
+        authorName: actorName,
+        authorAvatar: actor.avatar || "",
+        authorUid: actor.uid || "",
+        ownerUid,
+        platform: isNativeApp() ? "native" : "web"
+      })
+    });
+
+    const data = await response.json().catch(() => null);
+
+    if (!response.ok || !data?.ok || !data.comment) {
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:comments-error", {
+          detail: {
+            kind,
+            itemId: id,
+            status: response.status,
+            error: data?.error || "post_failed"
+          }
+        })
+      );
+      return;
+    }
+
+    const savedComment = {
+      ...data.comment,
+      authorName: data.comment.authorName || data.comment.author || actorName,
+      author: data.comment.author || data.comment.authorName || actorName,
+      authorAvatar:
+        data.comment.authorAvatar || data.comment.avatarUrl || actor.avatar || "",
+      authorUid: data.comment.authorUid || data.comment.uid || actor.uid || ""
+    };
+
+    const key = `${kind}:${id}`;
+    const previous = commentCache.get(key)?.comments || [];
+
+    const nextComments = [
+      savedComment,
+      ...previous.filter((comment) => comment.id !== savedComment.id)
+    ];
+
+    const nextCount = Number(data.count ?? nextComments.length);
+
+    syncPanelAndBadge(kind, id, nextComments, nextCount);
+
+    if (typeof mutateItem === "function") {
+      mutateItem(kind, id, (item) => ({
+        ...item,
+        commentsCount: nextCount,
+        commentsList: nextComments
+      }));
+    }
+
+    if (input) {
+      input.value = "";
+    }
+
+    syncSendButtonState(panel);
+
+    const list = panel?.querySelector(".comments-list");
+    if (list) {
+      list.scrollTop = list.scrollHeight;
+    }
+
+    if (typeof onAfterComment === "function") {
+      onAfterComment(kind, id);
+    }
+
+    window.dispatchEvent(
+      new CustomEvent("vezlivo:comments-changed", {
+        detail: {
+          kind,
+          itemId: id,
+          comment: savedComment,
+          count: nextCount,
+          actor: {
+            ...(options?.currentUser || {}),
+            uid: actor.uid,
+            name: actorName,
+            avatar: actor.avatar
+          }
+        }
+      })
+    );
+  } catch (error) {
+    console.error("Vezlivo comment submission error:", error);
+
+    window.dispatchEvent(
+      new CustomEvent("vezlivo:comments-error", {
+        detail: {
+          kind,
+          itemId: id,
+          error: "network_error"
+        }
+      })
+    );
+  }
+}
+
+function handleGlobalCommentClick(event) {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+
+  const closeButton = target.closest(".comment-close-btn");
+  if (closeButton) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+
+    closePanel(
+      closeButton.getAttribute("data-kind"),
+      closeButton.getAttribute("data-id")
+    );
+    return;
+  }
+
+  const toggleButton = target.closest(".comment-toggle-btn");
+  if (toggleButton) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+
+    const id = toggleButton.getAttribute("data-id");
+    const kind = toggleButton.getAttribute("data-kind") === "post" ? "post" : "video";
+    const panel = findCommentPanel(getActiveRootEl(), kind, id);
+
+    if (panel?.classList.contains("open")) {
+      closePanel(kind, id);
+    } else {
+      openPanel(kind, id);
+    }
+    return;
+  }
+
+  const emojiButton = target.closest("[data-emoji]");
+  if (emojiButton) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+
+    const emoji = emojiButton.getAttribute("data-emoji") || "";
+    const panel = emojiButton.closest(".vz-comments-backdrop");
+    const input = /** @type {HTMLInputElement | null} */ (
+      panel?.querySelector(".comment-input")
+    );
+
+    if (input && emoji) {
+      input.value += emoji;
+      input.focus();
+      syncSendButtonState(panel);
+    }
+    return;
+  }
+
+  const sendButton = target.closest(".comment-send-btn");
+  if (sendButton) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+
+    void submitComment(sendButton);
+    return;
+  }
+
+  const backdrop = target.closest(".vz-comments-backdrop");
+  if (backdrop && target === backdrop) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+
+    closePanel(
+      backdrop.getAttribute("data-kind"),
+      backdrop.getAttribute("data-id")
+    );
+  }
+}
+
 export function bindComments(
   rootEl,
   mutateItem,
   onAfterComment,
   options = {}
 ) {
-  if (!rootEl || rootEl.dataset.vzCommentsBound === "1") {
-    return;
-  }
+  if (!rootEl) return;
 
-  rootEl.dataset.vzCommentsBound = "1";
+  latestCommentBinding = {
+    rootEl,
+    mutateItem,
+    onAfterComment,
+    options
+  };
+
+  if (!window.__vzCommentsGlobalBound) {
+    window.__vzCommentsGlobalBound = true;
+
+    document.addEventListener("click", handleGlobalCommentClick, true);
+
+    document.addEventListener(
+      "input",
+      (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target?.matches(".comment-input")) return;
+        syncSendButtonState(target.closest(".vz-comments-backdrop"));
+      },
+      true
+    );
+
+    document.addEventListener(
+      "focusin",
+      (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target?.matches(".comment-input")) return;
+
+        const panel = target.closest(".vz-comments-backdrop");
+        if (panel) {
+          applyDockMetricsImmediately(panel);
+        }
+
+        setTimeout(() => {
+          try {
+            target.scrollIntoView({ block: "nearest" });
+          } catch (_) {}
+        }, 100);
+      }
+    );
+
+    document.addEventListener("keydown", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (event.key !== "Enter" || !target?.matches(".comment-input")) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const button = target
+        .closest(".vz-comments-sheet")
+        ?.querySelector(".comment-send-btn");
+
+      if (button) {
+        void submitComment(button);
+      }
+    });
+  }
 
   if (!window.__vzCommentsProfileSyncBound) {
     window.__vzCommentsProfileSyncBound = true;
@@ -813,501 +1254,6 @@ export function bindComments(
       }
     });
   }
-
-  function syncPanelAndBadge(kind, id, comments, count) {
-    const key = `${kind}:${String(id)}`;
-
-    commentCache.set(key, { comments, count });
-
-    const panel = findCommentPanel(rootEl, kind, id);
-
-    if (panel) {
-      const title = panel.querySelector(".comments-sheet-title");
-      const list = panel.querySelector(".comments-list");
-
-      if (title) {
-        title.textContent =
-          `Comments ${formatCommentCount(count)}`;
-      }
-
-      if (list) {
-        list.innerHTML = renderCommentRowsHtml(comments);
-      }
-
-      syncSendButtonState(panel);
-    }
-
-    rootEl.querySelectorAll(
-      `.comment-toggle-btn[data-kind="${escapeAttrSelector(kind)}"]` +
-      `[data-id="${escapeAttrSelector(id)}"] .reel-rail-count`
-    ).forEach((element) => {
-      element.textContent = formatCommentCount(count);
-    });
-  }
-
-  async function loadAndRenderComments(kind, id) {
-    const remote = await fetchCommentsFromBackend(kind, id);
-
-    if (!remote) return;
-
-    syncPanelAndBadge(
-      kind,
-      id,
-      remote.comments,
-      remote.count
-    );
-
-    if (typeof mutateItem === "function") {
-      mutateItem(kind, id, (item) => ({
-        ...item,
-        commentsCount: remote.count,
-        commentsList: remote.comments
-      }));
-    }
-  }
-
-  function openPanel(kind, id, { focusInput = false } = {}) {
-    if (!id) return;
-
-    const cleanKind = kind === "post" ? "post" : "video";
-    const panel = findCommentPanel(rootEl, cleanKind, id);
-
-    if (!panel) {
-      console.error(
-        "Vezlivo: comments panel not found:",
-        cleanKind,
-        id
-      );
-      return;
-    }
-
-    document
-      .querySelectorAll(".vz-comments-backdrop.open")
-      .forEach((other) => {
-        if (other !== panel) {
-          other.classList.remove("open");
-          other.setAttribute("aria-hidden", "true");
-          /** @type {HTMLElement} */ (other).style.display = "none";
-        }
-      });
-
-    const panelEl = /** @type {HTMLElement} */ (panel);
-    panelEl.classList.add("open");
-    panelEl.setAttribute("aria-hidden", "false");
-
-    panelEl.style.display = "flex";
-    panelEl.style.position = "fixed";
-    panelEl.style.inset = "0";
-    panelEl.style.zIndex = "99999";
-    panelEl.style.visibility = "visible";
-    panelEl.style.opacity = "1";
-    panelEl.style.pointerEvents = "auto";
-
-    const sheet = /** @type {HTMLElement | null} */ (panelEl.querySelector(".vz-comments-sheet"));
-
-    if (sheet) {
-      sheet.style.visibility = "visible";
-      sheet.style.opacity = "1";
-      sheet.style.pointerEvents = "auto";
-    }
-
-    syncSendButtonState(panelEl);
-    setDockedReelClass(panelEl, true);
-    attachViewportKeyboardSync(panelEl);
-    syncBottomNavVisibility();
-
-    requestAnimationFrame(() => {
-      applyDockMetricsImmediately(panelEl);
-    });
-
-    void loadAndRenderComments(cleanKind, id);
-
-    if (focusInput) {
-      const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
-
-      if (input) {
-        setTimeout(() => input.focus(), 100);
-      }
-    }
-  }
-
-  function closePanel(kind, id) {
-    const panel = id
-      ? findCommentPanel(rootEl, kind, id)
-      : document.querySelector(".vz-comments-backdrop.open");
-
-    if (!panel) return;
-
-    const panelEl = /** @type {HTMLElement} */ (panel);
-    const panelId = panelEl.getAttribute("data-id");
-    const panelKind = panelEl.getAttribute("data-kind");
-
-    const anchorCard =
-      panelKind === "video"
-        ? findReelCardById(panelId)
-        : null;
-
-    const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
-
-    if (input && document.activeElement === input) {
-      input.blur();
-    }
-
-    panelEl.classList.remove("open");
-    panelEl.classList.remove("vz-keyboard-open");
-    panelEl.setAttribute("aria-hidden", "true");
-
-    panelEl.style.display = "none";
-    panelEl.style.visibility = "";
-    panelEl.style.opacity = "";
-    panelEl.style.pointerEvents = "";
-
-    syncBottomNavVisibility(anchorCard);
-
-    if (anchorCard instanceof HTMLElement) {
-      anchorCard.scrollIntoView({
-        block: "nearest",
-        inline: "nearest",
-        behavior: "instant"
-      });
-    }
-  }
-
-  async function submitComment(button) {
-    const id = String(
-      button.getAttribute("data-id") || ""
-    ).trim();
-
-    const kind =
-      button.getAttribute("data-kind") === "video"
-        ? "video"
-        : "post";
-
-    const panel = findCommentPanel(rootEl, kind, id);
-
-    const input = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
-    const text = input?.value.trim();
-
-    if (!text || !id) return;
-
-    const base = apiBase();
-
-    if (!base) {
-      console.error("Vezlivo comments: backend URL is missing.");
-      return;
-    }
-
-    const actor = resolveActorProfile(options?.currentUser);
-    const actorName = actor.name;
-
-    const ownerUid =
-      panel?.getAttribute("data-owner-uid") ||
-      rootEl
-        .querySelector(
-          `[data-id="${escapeAttrSelector(id)}"]`
-        )
-        ?.getAttribute("data-owner-uid") ||
-      "";
-
-    try {
-      const response = await fetch(`${base}/comments`, {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({
-          kind,
-          itemId: id,
-          text,
-          authorName: actorName,
-          authorAvatar: actor.avatar || "",
-          authorUid: actor.uid || "",
-          ownerUid,
-          platform: isNativeApp() ? "native" : "web"
-        })
-      });
-
-      const data = await response.json().catch(() => null);
-
-      if (!response.ok || !data?.ok || !data.comment) {
-        window.dispatchEvent(
-          new CustomEvent("vezlivo:comments-error", {
-            detail: {
-              kind,
-              itemId: id,
-              status: response.status,
-              error: data?.error || "post_failed"
-            }
-          })
-        );
-
-        return;
-      }
-
-      const savedComment = {
-        ...data.comment,
-        authorName:
-          data.comment.authorName ||
-          data.comment.author ||
-          actorName,
-        author:
-          data.comment.author ||
-          data.comment.authorName ||
-          actorName,
-        authorAvatar:
-          data.comment.authorAvatar ||
-          data.comment.avatarUrl ||
-          actor.avatar ||
-          "",
-        authorUid:
-          data.comment.authorUid ||
-          data.comment.uid ||
-          actor.uid ||
-          ""
-      };
-
-      const key = `${kind}:${id}`;
-      const previous =
-        commentCache.get(key)?.comments || [];
-
-      const nextComments = [
-        savedComment,
-        ...previous.filter(
-          (comment) => comment.id !== savedComment.id
-        )
-      ];
-
-      const nextCount = Number(
-        data.count ?? nextComments.length
-      );
-
-      syncPanelAndBadge(
-        kind,
-        id,
-        nextComments,
-        nextCount
-      );
-
-      if (typeof mutateItem === "function") {
-        mutateItem(kind, id, (item) => ({
-          ...item,
-          commentsCount: nextCount,
-          commentsList: nextComments
-        }));
-      }
-
-      if (input) {
-        input.value = "";
-      }
-
-      syncSendButtonState(panel);
-
-      const list = panel?.querySelector(".comments-list");
-
-      if (list) {
-        list.scrollTop = list.scrollHeight;
-      }
-
-      if (typeof onAfterComment === "function") {
-        onAfterComment(kind, id);
-      }
-
-      window.dispatchEvent(
-        new CustomEvent("vezlivo:comments-changed", {
-          detail: {
-            kind,
-            itemId: id,
-            comment: savedComment,
-            count: nextCount,
-            actor: {
-              ...(options?.currentUser || {}),
-              uid: actor.uid,
-              name: actorName,
-              avatar: actor.avatar
-            }
-          }
-        })
-      );
-    } catch (error) {
-      console.error(
-        "Vezlivo comment submission error:",
-        error
-      );
-
-      window.dispatchEvent(
-        new CustomEvent("vezlivo:comments-error", {
-          detail: {
-            kind,
-            itemId: id,
-            error: "network_error"
-          }
-        })
-      );
-    }
-  }
-
-  function handleClick(event) {
-    const target =
-      event.target instanceof Element
-        ? event.target
-        : null;
-
-    if (!target) return;
-
-    const closeButton = target.closest(".comment-close-btn");
-
-    if (closeButton) {
-      event.preventDefault();
-      event.stopPropagation();
-
-      closePanel(
-        closeButton.getAttribute("data-kind"),
-        closeButton.getAttribute("data-id")
-      );
-
-      return;
-    }
-
-    const toggleButton = target.closest(".comment-toggle-btn");
-
-    if (toggleButton) {
-      event.preventDefault();
-      event.stopPropagation();
-
-      const id = toggleButton.getAttribute("data-id");
-      const kind =
-        toggleButton.getAttribute("data-kind") === "post"
-          ? "post"
-          : "video";
-
-      const panel = findCommentPanel(rootEl, kind, id);
-
-      if (panel?.classList.contains("open")) {
-        closePanel(kind, id);
-      } else {
-        openPanel(kind, id);
-      }
-
-      return;
-    }
-
-    const emojiButton = target.closest("[data-emoji]");
-
-    if (emojiButton) {
-      event.preventDefault();
-      event.stopPropagation();
-
-      const emoji = emojiButton.getAttribute("data-emoji") || "";
-      const panel = emojiButton.closest(".vz-comments-backdrop");
-      const input = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
-
-      if (input && emoji) {
-        input.value += emoji;
-        input.focus();
-        syncSendButtonState(panel);
-      }
-
-      return;
-    }
-
-    const sendButton = target.closest(".comment-send-btn");
-
-    if (sendButton) {
-      event.preventDefault();
-      event.stopPropagation();
-
-      void submitComment(sendButton);
-      return;
-    }
-
-    const backdrop = target.closest(".vz-comments-backdrop");
-
-    if (backdrop && target === backdrop) {
-      event.preventDefault();
-      event.stopPropagation();
-
-      closePanel(
-        backdrop.getAttribute("data-kind"),
-        backdrop.getAttribute("data-id")
-      );
-    }
-  }
-
-  rootEl.addEventListener("click", handleClick, true);
-
-  document.addEventListener("click", (event) => {
-    const target =
-      event.target instanceof Element
-        ? event.target
-        : null;
-
-    if (!target) return;
-
-    const button = target.closest(
-      ".comment-toggle-btn, .comment-close-btn, .comment-send-btn, [data-emoji]"
-    );
-
-    if (!button || rootEl.contains(button)) return;
-
-    handleClick(event);
-  }, true);
-
-  rootEl.addEventListener("input", (event) => {
-    const target =
-      event.target instanceof Element
-        ? event.target
-        : null;
-
-    if (!target?.matches(".comment-input")) return;
-
-    syncSendButtonState(
-      target.closest(".vz-comments-backdrop")
-    );
-  }, true);
-
-  rootEl.addEventListener("focusin", (event) => {
-    const target =
-      event.target instanceof Element
-        ? event.target
-        : null;
-
-    if (!target?.matches(".comment-input")) return;
-
-    const panel = target.closest(".vz-comments-backdrop");
-
-    if (panel) {
-      applyDockMetricsImmediately(panel);
-    }
-
-    setTimeout(() => {
-      try {
-        target.scrollIntoView({ block: "nearest" });
-      } catch (_) {}
-    }, 100);
-  });
-
-  rootEl.addEventListener("keydown", (event) => {
-    const target =
-      event.target instanceof Element
-        ? event.target
-        : null;
-
-    if (
-      event.key !== "Enter" ||
-      !target?.matches(".comment-input")
-    ) {
-      return;
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-
-    const button = target
-      .closest(".vz-comments-sheet")
-      ?.querySelector(".comment-send-btn");
-
-    if (button) {
-      void submitComment(button);
-    }
-  });
 }
 
 const DEFAULT_BLOCKED_WORDS = [];
