@@ -12,6 +12,9 @@ const activeReplyTarget = new Map(); // `${kind}:${id}` -> { id, authorName }
 
 const QUICK_EMOJIS = ["🥰", "😂", "😄", "😳", "😏", "😅"];
 
+const THUMB_UP_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3zm3 11h7.28a2 2 0 0 0 1.97-1.66l1.2-7A2 2 0 0 0 18.48 10H14V6.5A2.5 2.5 0 0 0 11.5 4L8.6 10.3A2 2 0 0 0 10 13v8z"/></svg>`;
+const THUMB_DOWN_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 14V3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-3zm-3-11H6.72a2 2 0 0 0-1.97 1.66l-1.2 7A2 2 0 0 0 5.52 14H10v3.5A2.5 2.5 0 0 0 12.5 20l2.9-6.3A2 2 0 0 0 14 11V3z"/></svg>`;
+
 const inflightCommentSubmits = new Set();
 const recentCommentSubmits = new Map();
 
@@ -336,14 +339,14 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
               data-vote="up"
               data-comment-id="${escapeHtml(commentId)}"
               aria-label="Like comment"
-            >👍</button>
+            >${THUMB_UP_SVG}</button>
             <button
               type="button"
               class="vz-vote-btn${reaction === "down" ? " is-active" : ""}"
               data-vote="down"
               data-comment-id="${escapeHtml(commentId)}"
               aria-label="Dislike comment"
-            >👎</button>
+            >${THUMB_DOWN_SVG}</button>
           </div>
         </div>
       </div>
