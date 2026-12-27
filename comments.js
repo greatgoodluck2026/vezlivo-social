@@ -284,12 +284,13 @@ function applyDockMetricsImmediately(panel) {
   const vvHeight = vv ? Math.round(vv.height) : layoutH;
   const keyboardOpen = layoutH - vvHeight > 120;
 
-  // Dock the video immediately on open; tighten slightly when keyboard opens.
-  const dockHeight = keyboardOpen
-    ? Math.max(88, Math.round(vvHeight * 0.16))
-    : Math.max(120, Math.round(vvHeight * 0.22));
+  // Compact sheet (< half screen) on open; taller only while keyboard is up.
+  const sheetHeight = keyboardOpen
+    ? Math.min(Math.round(vvHeight * 0.65), Math.max(260, Math.round(vvHeight * 0.58)))
+    : Math.min(Math.round(vvHeight * 0.44), Math.max(240, Math.round(vvHeight * 0.42)));
+
+  const dockHeight = Math.max(96, vvHeight - sheetHeight);
   const sheetTop = vvTop + dockHeight;
-  const sheetHeight = Math.max(220, vvTop + vvHeight - sheetTop);
 
   const sig = `${vvTop}|${dockHeight}|${sheetTop}|${sheetHeight}|${keyboardOpen ? 1 : 0}`;
   if (sig === lastVvSig) return;
@@ -303,9 +304,9 @@ function applyDockMetricsImmediately(panel) {
   if (panel instanceof HTMLElement) {
     panel.classList.toggle("vz-keyboard-open", keyboardOpen);
     panel.style.display = "flex";
-    panel.style.top = `${sheetTop}px`;
+    panel.style.top = "auto";
+    panel.style.bottom = "0px";
     panel.style.height = `${sheetHeight}px`;
-    panel.style.bottom = "auto";
   }
 
   const listEl = panel?.querySelector(".comments-list");
