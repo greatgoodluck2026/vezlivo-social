@@ -873,6 +873,7 @@ function renderNotificationMediaTileHtml(item) {
         <img
           src="${escapeHtml(item.posterUrl)}"
           alt="${label}"
+          decoding="async"
           style="width:100%;height:100%;object-fit:cover;display:block;"
           onerror="const btn=this.closest('button');this.remove();if(btn&&!btn.querySelector('[data-tile-fallback]')){btn.insertAdjacentHTML('afterbegin',\`${fallbackHtml}\`);}"
         />
@@ -936,7 +937,7 @@ function renderGroupedNotificationsHtml(items) {
                     .toUpperCase() || "M"
                 );
                 const avatarHtml = item.avatar
-                  ? `<img src="${escapeHtml(item.avatar)}" alt="${escapeHtml(item.actor)}" style="width:100%;height:100%;object-fit:cover;border-radius:999px;display:block;" onerror="this.remove();this.parentElement.textContent='${initials}';" />`
+                  ? `<img src="${escapeHtml(item.avatar)}" alt="${escapeHtml(item.actor)}" decoding="async" style="width:100%;height:100%;object-fit:cover;border-radius:999px;display:block;" onerror="this.remove();this.parentElement.textContent='${initials}';" />`
                   : initials;
                 return `
                   <article
@@ -1011,7 +1012,7 @@ export function renderActivityList(
   }
 
   container.innerHTML = `
-    <section style="padding:12px 0 96px;width:100%;color:#fff;">
+    <section style="padding:12px 0 96px;width:100%;color:#fff;transform:translateZ(0);backface-visibility:hidden;">
       <button
         type="button"
         id="vz-messages-card-btn"
@@ -1237,6 +1238,23 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
 
   renderActivityList(container, currentCtx);
 
+  const repaintOnReturn = () => {
+    if (!container.isConnected) return;
+    requestAnimationFrame(() => {
+      if (!container.isConnected) return;
+      renderActivityList(container, {
+        preserveDraft: true,
+        ...(lastRenderArgs || currentCtx)
+      });
+    });
+  };
+
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "visible") repaintOnReturn();
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("pageshow", repaintOnReturn);
+
   const onHydrated = (event) => {
     if (!container.isConnected) return;
     const detail = event?.detail || {};
@@ -1351,6 +1369,8 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
 
   cleanupActivityListeners = () => {
     activityOpenSeq += 1;
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    window.removeEventListener("pageshow", repaintOnReturn);
     window.removeEventListener("vezlivo:account-hydrated", onHydrated);
     window.removeEventListener("vezlivo:like-toggled", onLikeToggled);
     window.removeEventListener("vezlivo:comments-changed", onCommentsChanged);
@@ -1374,3 +1394,4 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     }
   }
 }
+
