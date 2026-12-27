@@ -517,9 +517,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if (activePage === "home" && (hydratingAccount || isCommentsSheetOpen())) {
         return;
       }
-      // On Home, let home.js's own vezlivo:account-hydrated listener update in-place
-      // unless the signed-in account actually changed or the feed hasn't mounted yet.
-      if (activePage === "home" && !uidChanged && viewContainer.querySelector("#home-feed-list")) {
+      const hasRenderedFeedItems = Boolean(
+        viewContainer.querySelector("#home-feed-list .reel-card, #home-feed-list .post-card")
+      );
+      if (activePage === "home" && !uidChanged && hasRenderedFeedItems) {
         return;
       }
 
