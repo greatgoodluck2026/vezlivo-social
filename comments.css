@@ -1,6 +1,6 @@
-/* Vezlivo comments layout — TikTok-style video dock + full-width comments sheet */
+/* VEZLIVO COMMENTS — TikTok-style video dock */
 
-/* Lock the page/feed behind the comments, but keep the comments list touch-scrollable. */
+/* Lock background scrolling */
 html.vz-comments-open,
 body.vz-comments-open {
   overflow: hidden !important;
@@ -13,11 +13,10 @@ body.vz-comments-open .reels-feed,
 body.vz-comments-open .reels-container,
 body.vz-comments-open .reels-viewport {
   overflow: hidden !important;
-  overscroll-behavior: none !important;
   scroll-snap-type: none !important;
 }
 
-/* Hide navigation and reel action rails while comments are open. */
+/* Hide navigation and video action buttons */
 body.vz-comments-open #main-nav,
 body.vz-comments-open .bottom-nav,
 body.vz-comments-open .reel-rail,
@@ -28,7 +27,7 @@ body.vz-comments-open .reel-right-rail {
   pointer-events: none !important;
 }
 
-/* Cover the feed behind the active video. */
+/* Black background behind the docked video */
 body.vz-comments-open::after {
   content: "";
   position: fixed;
@@ -38,7 +37,7 @@ body.vz-comments-open::after {
   pointer-events: none;
 }
 
-/* Active video: fixed at the top, centered, and reduced like TikTok. */
+/* DOCK VIDEO IMMEDIATELY WHEN COMMENTS OPEN */
 body.vz-comments-open .vz-active-reel-docked {
   position: fixed !important;
   top: var(--vz-vv-top, 0px) !important;
@@ -46,10 +45,13 @@ body.vz-comments-open .vz-active-reel-docked {
   right: 0 !important;
   width: 100vw !important;
   max-width: 100vw !important;
-  height: var(--vz-video-dock-h, 28dvh) !important;
+  height: var(--vz-video-dock-h, 36vh) !important;
+  min-height: 0 !important;
+  max-height: none !important;
   margin: 0 !important;
   padding: 0 !important;
   transform: none !important;
+  border: 0 !important;
   border-radius: 0 !important;
   z-index: 2147482999 !important;
   display: flex !important;
@@ -61,24 +63,35 @@ body.vz-comments-open .vz-active-reel-docked {
   transition: none !important;
 }
 
-/* Neutralize reel positioning while it is docked. */
-body.vz-comments-open .vz-active-reel-docked > * {
-  max-width: 100% !important;
-  max-height: 100% !important;
-}
-
+/* Keep the video centered and reduced from the beginning */
 body.vz-comments-open .vz-active-reel-docked video {
   display: block !important;
+  position: relative !important;
+  width: auto !important;
+  height: 100% !important;
+  max-width: 100vw !important;
+  max-height: 100% !important;
+  aspect-ratio: 9 / 16 !important;
+  object-fit: contain !important;
+  margin: 0 auto !important;
+  background: #000 !important;
+}
+
+/* Keep video wrappers inside the dock */
+body.vz-comments-open .vz-active-reel-docked > *,
+body.vz-comments-open .vz-active-reel-docked .reel-video-wrap,
+body.vz-comments-open .vz-active-reel-docked .video-wrapper,
+body.vz-comments-open .vz-active-reel-docked .reel-media {
   width: 100% !important;
   height: 100% !important;
   max-width: 100% !important;
   max-height: 100% !important;
-  margin: 0 auto !important;
-  object-fit: contain !important;
-  background: #000 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
 }
 
-/* Full-width comments panel below the reduced video. */
+/* Comments panel positioning */
 .vz-comments-backdrop,
 .vz-comments-backdrop *,
 .vz-comments-backdrop *::before,
@@ -88,13 +101,13 @@ body.vz-comments-open .vz-active-reel-docked video {
 
 .vz-comments-backdrop {
   position: fixed !important;
-  top: var(--vz-sheet-top, 28dvh) !important;
+  top: var(--vz-sheet-top, 36vh) !important;
   left: 0 !important;
   right: 0 !important;
   bottom: auto !important;
   width: 100vw !important;
   max-width: 100vw !important;
-  height: var(--vz-sheet-h, 72dvh) !important;
+  height: var(--vz-sheet-h, 64vh) !important;
   max-height: none !important;
   z-index: 2147483000 !important;
   display: none;
@@ -109,6 +122,7 @@ body.vz-comments-open .vz-active-reel-docked video {
   display: flex !important;
 }
 
+/* White comments sheet */
 .vz-comments-sheet,
 .vz-comments-sheet--reel {
   position: relative;
@@ -128,6 +142,7 @@ body.vz-comments-open .vz-active-reel-docked video {
   touch-action: pan-y;
 }
 
+/* Small handle */
 .vz-comments-sheet::before {
   content: "";
   display: block;
@@ -195,7 +210,7 @@ body.vz-comments-open .vz-active-reel-docked video {
   touch-action: manipulation;
 }
 
-/* Scrollable comments area. */
+/* Scrollable comments */
 .vz-comments-list,
 .vz-comments-sheet .comments-list {
   flex: 1 1 auto !important;
@@ -294,7 +309,7 @@ body.vz-comments-open .vz-active-reel-docked video {
   font-weight: 800;
 }
 
-/* Composer remains attached to the bottom of the comments sheet. */
+/* Bottom comment composer */
 .vz-comments-composer {
   position: relative;
   z-index: 5;
@@ -399,7 +414,7 @@ body.vz-comments-open .vz-active-reel-docked video {
   background: #ff1e42 !important;
 }
 
-/* Do not let the keyboard resize or push the page/feed itself. */
+/* Keyboard-open layout */
 .vz-comments-backdrop.vz-keyboard-open {
   max-height: none !important;
 }
