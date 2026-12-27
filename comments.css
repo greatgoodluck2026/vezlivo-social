@@ -1,6 +1,12 @@
-/* Lock feed swiping/shifting while comments are open */
+/* Vezlivo comments layout — TikTok-style video dock + full-width comments sheet */
+
+/* Lock the page/feed behind the comments, but keep the comments list touch-scrollable. */
 html.vz-comments-open,
-body.vz-comments-open,
+body.vz-comments-open {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
 body.vz-comments-open #app-view,
 body.vz-comments-open .home-feed,
 body.vz-comments-open .reels-feed,
@@ -9,9 +15,9 @@ body.vz-comments-open .reels-viewport {
   overflow: hidden !important;
   overscroll-behavior: none !important;
   scroll-snap-type: none !important;
-  touch-action: none !important;
 }
 
+/* Hide navigation and reel action rails while comments are open. */
 body.vz-comments-open #main-nav,
 body.vz-comments-open .bottom-nav,
 body.vz-comments-open .reel-rail,
@@ -22,17 +28,17 @@ body.vz-comments-open .reel-right-rail {
   pointer-events: none !important;
 }
 
-/* Cover underlying feed so no author line bleeds below the sheet */
+/* Cover the feed behind the active video. */
 body.vz-comments-open::after {
   content: "";
   position: fixed;
   inset: 0;
   z-index: 2147482998;
-  background: #000000;
+  background: #000;
   pointer-events: none;
 }
 
-/* Top-docked active video slot — centered full-width bar (~36dvh) */
+/* Active video: fixed at the top, centered, and reduced like TikTok. */
 body.vz-comments-open .vz-active-reel-docked {
   position: fixed !important;
   top: var(--vz-vv-top, 0px) !important;
@@ -40,42 +46,39 @@ body.vz-comments-open .vz-active-reel-docked {
   right: 0 !important;
   width: 100vw !important;
   max-width: 100vw !important;
-  height: var(--vz-video-dock-h, 36dvh) !important;
+  height: var(--vz-video-dock-h, 28dvh) !important;
+  margin: 0 !important;
+  padding: 0 !important;
   transform: none !important;
+  border-radius: 0 !important;
   z-index: 2147482999 !important;
-  background: #000000 !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
   overflow: hidden !important;
-  margin: 0 !important;
-  padding: 0 !important;
+  background: #000 !important;
   pointer-events: none !important;
   transition: none !important;
 }
 
-/* Neutralize any wrapper/video offsets so the reel sits centered */
-body.vz-comments-open .vz-active-reel-docked > *,
-body.vz-comments-open .vz-active-reel-docked video {
-  position: relative !important;
-  inset: auto !important;
-  left: auto !important;
-  right: auto !important;
-  margin-left: auto !important;
-  margin-right: auto !important;
-  transform: none !important;
+/* Neutralize reel positioning while it is docked. */
+body.vz-comments-open .vz-active-reel-docked > * {
   max-width: 100% !important;
   max-height: 100% !important;
 }
 
 body.vz-comments-open .vz-active-reel-docked video {
-  width: auto !important;
+  display: block !important;
+  width: 100% !important;
   height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  margin: 0 auto !important;
   object-fit: contain !important;
-  background: #000000 !important;
+  background: #000 !important;
 }
 
-/* Split-screen bottom drawer container — taller (~64dvh) on open */
+/* Full-width comments panel below the reduced video. */
 .vz-comments-backdrop,
 .vz-comments-backdrop *,
 .vz-comments-backdrop *::before,
@@ -85,12 +88,14 @@ body.vz-comments-open .vz-active-reel-docked video {
 
 .vz-comments-backdrop {
   position: fixed !important;
+  top: var(--vz-sheet-top, 28dvh) !important;
   left: 0 !important;
   right: 0 !important;
-  top: var(--vz-sheet-top, 36dvh) !important;
   bottom: auto !important;
-  height: var(--vz-sheet-h, 64dvh) !important;
-  max-height: 82dvh !important;
+  width: 100vw !important;
+  max-width: 100vw !important;
+  height: var(--vz-sheet-h, 72dvh) !important;
+  max-height: none !important;
   z-index: 2147483000 !important;
   display: none;
   align-items: stretch;
@@ -104,25 +109,21 @@ body.vz-comments-open .vz-active-reel-docked video {
   display: flex !important;
 }
 
-.vz-comments-backdrop.vz-keyboard-open {
-  height: var(--vz-sheet-h, 58dvh) !important;
-}
-
 .vz-comments-sheet,
 .vz-comments-sheet--reel {
-  width: 100% !important;
-  height: 100% !important;
-  min-height: 0 !important;
-  display: flex !important;
-  flex-direction: column !important;
-  background: #ffffff !important;
-  color: #111318 !important;
-  border-top-left-radius: 20px !important;
-  border-top-right-radius: 20px !important;
-  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.35) !important;
-  overflow: hidden !important;
   position: relative;
   z-index: 2;
+  display: flex !important;
+  flex-direction: column !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  background: #fff !important;
+  color: #111318 !important;
+  border-radius: 22px 22px 0 0 !important;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, .18) !important;
   pointer-events: auto;
   touch-action: pan-y;
 }
@@ -130,30 +131,33 @@ body.vz-comments-open .vz-active-reel-docked video {
 .vz-comments-sheet::before {
   content: "";
   display: block;
+  flex: 0 0 auto;
   width: 44px;
   height: 4px;
-  margin: 8px auto 2px;
+  margin: 8px auto 5px;
   border-radius: 999px;
-  background: #ef233c;
-  flex-shrink: 0;
+  background: #d9d9d9;
 }
 
+/* Header */
 .vz-comments-header {
+  position: relative;
+  z-index: 5;
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 14px 8px;
-  border-bottom: 1px solid #eceef2;
-  flex-shrink: 0;
-  position: relative;
-  z-index: 5;
+  min-height: 48px;
+  padding: 4px 16px 10px;
+  border-bottom: 1px solid #eee;
+  background: #fff;
 }
 
 .comments-sheet-title {
+  color: #111318;
   font-size: 16px;
   font-weight: 800;
-  color: #111318;
 }
 
 .vz-comments-header-actions {
@@ -163,44 +167,59 @@ body.vz-comments-open .vz-active-reel-docked video {
 }
 
 .vz-comments-sort {
+  padding: 6px 12px;
   border: 1px solid #e2e5ec;
+  border-radius: 999px;
   background: #f6f7f9;
   color: #111318;
-  border-radius: 999px;
-  padding: 6px 12px;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .comment-close-btn {
+  display: inline-flex;
+  flex: 0 0 36px;
+  align-items: center;
+  justify-content: center;
   width: 36px;
   height: 36px;
-  border: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
   background: transparent;
   color: #111318;
-  font-size: 20px;
-  font-weight: 700;
+  font-size: 24px;
+  font-weight: 500;
   cursor: pointer;
   touch-action: manipulation;
 }
 
+/* Scrollable comments area. */
 .vz-comments-list,
 .vz-comments-sheet .comments-list {
   flex: 1 1 auto !important;
   min-height: 0 !important;
+  overflow-x: hidden !important;
   overflow-y: auto !important;
-  padding: 6px 14px 10px;
-  background: #ffffff !important;
+  padding: 8px 16px 12px;
+  background: #fff !important;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.vz-comments-empty {
+  padding: 22px 4px;
+  color: #777;
+  font-size: 14px;
 }
 
 .vz-comment-row {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 10px 0;
+  padding: 12px 0;
   border-bottom: 1px solid #f2f3f7;
 }
 
@@ -208,90 +227,81 @@ body.vz-comments-open .vz-active-reel-docked video {
   margin-left: 24px;
 }
 
-/* Remove all profile pictures / avatars inside comments & composer */
-.vz-comments-sheet .vz-comment-avatar,
-.vz-comments-sheet .vz-comment-avatar img,
-.vz-comments-sheet .vz-composer-avatar,
-.vz-comments-sheet .vz-composer-avatar img {
-  display: none !important;
-}
-
 .vz-comment-body {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
 .vz-comment-user {
+  color: #777;
   font-size: 13px;
-  font-weight: 800;
-  color: #111318;
+  font-weight: 700;
   line-height: 1.25;
 }
 
 .vz-comment-text {
-  font-size: 14px;
-  color: #1f2430;
-  line-height: 1.35;
   margin-top: 2px;
-  word-break: break-word;
+  color: #17191f;
+  font-size: 15px;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
 }
 
 .vz-comment-meta {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 4px;
+  gap: 12px;
+  margin-top: 7px;
+  color: #888;
   font-size: 12px;
-  color: #6b7280;
+}
+
+.vz-comment-reply-btn,
+.vz-comment-like-btn,
+.vz-comment-more-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
 }
 
 .vz-comment-reply-btn {
-  border: none;
-  background: transparent;
-  color: #6b7280;
+  color: #777;
   font-size: 12px;
   font-weight: 700;
-  padding: 0;
-  cursor: pointer;
 }
 
 .vz-comment-actions {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
 }
 
 .vz-comment-like-btn {
-  border: none;
-  background: transparent;
-  color: #ff1e42;
-  font-size: 12px;
-  font-weight: 700;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  cursor: pointer;
+  color: #777;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .vz-comment-more-btn {
-  border: none;
-  background: transparent;
   color: #111318;
   font-size: 14px;
   font-weight: 800;
-  cursor: pointer;
 }
 
-/* Composer dock (emoji strip + rounded input + action row) */
+/* Composer remains attached to the bottom of the comments sheet. */
 .vz-comments-composer {
-  flex-shrink: 0 !important;
   position: relative;
   z-index: 5;
-  background: #ffffff !important;
-  border-top: 1px solid #eceef2 !important;
+  flex: 0 0 auto !important;
   padding-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid #eee !important;
+  background: #fff !important;
 }
 
 .vz-emoji-strip {
@@ -299,16 +309,16 @@ body.vz-comments-open .vz-active-reel-docked video {
   align-items: center;
   justify-content: space-between;
   gap: 2px;
-  padding: 4px 10px;
+  padding: 7px 12px;
   border-bottom: 1px solid #f2f3f7;
 }
 
 .vz-emoji-btn {
-  border: none;
-  background: transparent;
-  font-size: 18px;
-  line-height: 1;
   padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
 }
@@ -318,24 +328,24 @@ body.vz-comments-open .vz-active-reel-docked video {
   display: flex !important;
   align-items: center !important;
   gap: 8px !important;
-  padding: 6px 10px 4px !important;
-  background: #ffffff !important;
+  padding: 8px 12px 5px !important;
+  background: #fff !important;
 }
 
 .vz-comments-sheet .comment-input {
   flex: 1 1 auto !important;
   min-width: 0 !important;
-  height: 36px !important;
-  min-height: 36px !important;
-  border: none !important;
+  height: 42px !important;
+  min-height: 42px !important;
+  padding: 0 16px !important;
+  border: 0 !important;
   border-radius: 999px !important;
+  outline: none !important;
   background: #f1f2f5 !important;
   color: #111318 !important;
-  padding: 0 12px !important;
-  font-size: 14px !important;
-  line-height: 1.25 !important;
   box-shadow: none !important;
-  outline: none !important;
+  font-size: 15px !important;
+  line-height: 1.25 !important;
   touch-action: manipulation;
 }
 
@@ -343,44 +353,44 @@ body.vz-comments-open .vz-active-reel-docked video {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 10px 6px;
+  padding: 2px 12px 6px;
 }
 
 .vz-composer-tool-group {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 }
 
 .vz-composer-icon-btn {
-  border: none;
-  background: transparent;
-  color: #1f2430;
-  font-size: 16px;
-  font-weight: 700;
-  padding: 2px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: #1f2430;
+  font-size: 18px;
+  font-weight: 700;
   cursor: pointer;
   touch-action: manipulation;
 }
 
 .vz-comments-sheet .comment-send-btn,
 .vz-comments-send {
-  width: 38px !important;
-  height: 32px !important;
-  padding: 0 !important;
-  border: none !important;
-  border-radius: 12px !important;
-  background: #ff6b81 !important;
-  color: #ffffff !important;
-  font-size: 16px !important;
-  font-weight: 800 !important;
   display: inline-flex !important;
+  flex: 0 0 38px !important;
   align-items: center !important;
   justify-content: center !important;
-  flex-shrink: 0 !important;
+  width: 38px !important;
+  height: 34px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 12px !important;
+  background: #ff6b81 !important;
+  color: #fff !important;
+  font-size: 17px !important;
+  font-weight: 800 !important;
   touch-action: manipulation;
 }
 
@@ -389,47 +399,19 @@ body.vz-comments-open .vz-active-reel-docked video {
   background: #ff1e42 !important;
 }
 
-
-/* FIX: VIDEO TOP + FULL-WIDTH COMMENTS BELOW */
-body.vz-comments-open .vz-active-reel-docked {
-  position: fixed !important;
-  top: var(--vz-vv-top, 0px) !important;
-  left: 0 !important;
-  right: 0 !important;
-  width: 100vw !important;
-  max-width: 100vw !important;
-  height: var(--vz-video-dock-h, 36dvh) !important;
-  margin: 0 !important;
-  transform: none !important;
-  border-radius: 0 !important;
-  z-index: 2147482999 !important;
-}
-
-body.vz-comments-open .vz-active-reel-docked video {
-  width: 100% !important;
-  height: 100% !important;
-  max-width: 100% !important;
-  object-fit: contain !important;
-}
-
-body.vz-comments-open .vz-comments-backdrop.open {
-  position: fixed !important;
-  top: var(--vz-sheet-top, 36dvh) !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: auto !important;
-  width: 100vw !important;
-  max-width: 100vw !important;
-  height: var(--vz-sheet-h, 64dvh) !important;
+/* Do not let the keyboard resize or push the page/feed itself. */
+.vz-comments-backdrop.vz-keyboard-open {
   max-height: none !important;
-  display: flex !important;
-  z-index: 2147483000 !important;
 }
 
-body.vz-comments-open .vz-comments-sheet {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 100% !important;
-  border-radius: 22px 22px 0 0 !important;
-}
+@media (max-height: 500px) {
+  .vz-comments-sheet::before {
+    margin-top: 4px;
+    margin-bottom: 2px;
+  }
 
+  .vz-comments-header {
+    min-height: 40px;
+    padding-bottom: 4px;
+  }
+}
