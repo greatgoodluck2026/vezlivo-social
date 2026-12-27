@@ -253,32 +253,30 @@ export function renderCommentsPanel(
           </div>
 
           <div class="vz-comments-bar comment-form-row">
+
             <input
               type="text"
               class="comment-input"
               placeholder="Add comment..."
               enterkeyhint="send"
               autocomplete="off"
+              autocorrect="off"
+              autocapitalize="sentences"
+              spellcheck="false"
+              inputmode="text"
+              aria-label="Write a comment"
             />
-          </div>
-
-          <div class="vz-composer-tools">
-            <div class="vz-composer-tool-group">
-              <button type="button" class="vz-composer-icon-btn" data-tool="media" aria-label="Media">🖼️</button>
-              <button type="button" class="vz-composer-icon-btn" data-tool="sticker" aria-label="Sticker">☺</button>
-              <button type="button" class="vz-composer-icon-btn" data-tool="mention" aria-label="Mention">@</button>
-              <button type="button" class="vz-composer-icon-btn" data-tool="voice" aria-label="Voice">🎤</button>
-            </div>
 
             <button
               type="button"
               class="vz-comments-send comment-send-btn"
               data-id="${escapeHtml(itemId)}"
               data-kind="${escapeHtml(kind)}"
-              aria-label="Send"
+              aria-label="Send comment"
             >
               ↑
             </button>
+
           </div>
 
         </div>
@@ -1003,7 +1001,6 @@ export function bindComments(
 
   rootEl.addEventListener("click", handleClick, true);
 
-  // Also catches taps if the comment button is outside rootEl.
   document.addEventListener("click", (event) => {
     const target =
       event.target instanceof Element
