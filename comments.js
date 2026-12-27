@@ -8,6 +8,9 @@ import {
 const commentCache = new Map();
 const QUICK_EMOJIS = ["🥰", "😂", "😄", "😳", "😏", "😅"];
 
+const inflightCommentSubmits = new Set();
+const recentCommentSubmits = new Map();
+
 let activeViewportCleanup = null;
 let lockedScrollContainers = [];
 let vvRafId = 0;
@@ -607,13 +610,20 @@ function syncSendButtonState(panel) {
   if (!panel) return;
 
   const input = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
-  const button = panel.querySelector(".comment-send-btn");
+  const button = /** @type {HTMLButtonElement | null} */ (panel.querySelector(".comment-send-btn"));
 
   if (!input || !button) return;
 
+  const itemId = String(panel.getAttribute("data-id") || "").trim();
+  const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
+  const submitKey = `${kind}:${itemId}`;
+  const isSending = inflightCommentSubmits.has(submitKey);
+
+  button.disabled = isSending;
+  button.setAttribute("aria-busy", isSending ? "true" : "false");
   button.classList.toggle(
     "is-ready",
-    input.value.trim().length > 0
+    !isSending && input.value.trim().length > 0
   );
 }
 
@@ -963,15 +973,30 @@ async function submitComment(button) {
   const input = /** @type {HTMLInputElement | null} */ (
     panel?.querySelector(".comment-input")
   );
-  const text = input?.value.trim();
+  const text = input?.value.trim() || "";
 
   if (!text || !id) return;
+
+  const submitKey = `${kind}:${id}`;
+  if (inflightCommentSubmits.has(submitKey)) return;
+
+  const dedupeKey = `${submitKey}:${text}`;
+  const now = Date.now();
+  const lastSentAt = recentCommentSubmits.get(dedupeKey) || 0;
+  if (now - lastSentAt < 2000) return;
 
   const base = apiBase();
   if (!base) {
     console.error("Vezlivo comments: backend URL is missing.");
     return;
   }
+
+  inflightCommentSubmits.add(submitKey);
+  recentCommentSubmits.set(dedupeKey, now);
+  if (input) {
+    input.value = "";
+  }
+  syncSendButtonState(panel);
 
   const { mutateItem, onAfterComment, options } = latestCommentBinding;
   const actor = resolveActorProfile(options?.currentUser);
@@ -1003,6 +1028,10 @@ async function submitComment(button) {
     const data = await response.json().catch(() => null);
 
     if (!response.ok || !data?.ok || !data.comment) {
+      recentCommentSubmits.delete(dedupeKey);
+      if (input && !input.value) {
+        input.value = text;
+      }
       window.dispatchEvent(
         new CustomEvent("vezlivo:comments-error", {
           detail: {
@@ -1045,12 +1074,6 @@ async function submitComment(button) {
       }));
     }
 
-    if (input) {
-      input.value = "";
-    }
-
-    syncSendButtonState(panel);
-
     const list = panel?.querySelector(".comments-list");
     if (list) {
       list.scrollTop = list.scrollHeight;
@@ -1077,6 +1100,10 @@ async function submitComment(button) {
       })
     );
   } catch (error) {
+    recentCommentSubmits.delete(dedupeKey);
+    if (input && !input.value) {
+      input.value = text;
+    }
     console.error("Vezlivo comment submission error:", error);
 
     window.dispatchEvent(
@@ -1088,6 +1115,9 @@ async function submitComment(button) {
         }
       })
     );
+  } finally {
+    inflightCommentSubmits.delete(submitKey);
+    syncSendButtonState(panel);
   }
 }
 
@@ -1226,15 +1256,20 @@ export function bindComments(
 
       event.preventDefault();
       event.stopPropagation();
+      event.stopImmediatePropagation();
 
-      const button = target
-        .closest(".vz-comments-sheet")
-        ?.querySelector(".comment-send-btn");
+      if (event.repeat) return;
 
-      if (button) {
+      const button = /** @type {HTMLButtonElement | null} */ (
+        target
+          .closest(".vz-comments-sheet")
+          ?.querySelector(".comment-send-btn")
+      );
+
+      if (button && !button.disabled) {
         void submitComment(button);
       }
-    });
+    }, true);
   }
 
   if (!window.__vzCommentsProfileSyncBound) {
