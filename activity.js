@@ -505,20 +505,36 @@ function collectActivityNotifications(
     const defaultSummary =
       kind === "like"
         ? `${actor} liked your ${isVideo ? "video" : "post"}`
-        : kind === "comment"
-          ? commentPreview
-            ? `${actor} commented: "${commentPreview}"`
-            : `${actor} commented on your ${isVideo ? "video" : "post"}`
-          : kind === "follow"
-            ? `${actor} started following you`
-            : `${actor} interacted with your ${isVideo ? "video" : "post"}`;
+        : kind === "comment_like"
+          ? `${actor} liked your comment`
+          : kind === "reply"
+            ? n?.text
+              ? `${actor} ${String(n.text).trim()}`
+              : commentPreview
+                ? `${actor} replied to your comment: "${commentPreview}"`
+                : `${actor} replied to your comment`
+            : kind === "comment"
+              ? commentPreview
+                ? `${actor} commented: "${commentPreview}"`
+                : `${actor} commented on your ${isVideo ? "video" : "post"}`
+              : kind === "follow"
+                ? `${actor} started following you`
+                : `${actor} interacted with your ${isVideo ? "video" : "post"}`;
+
+    const badge =
+      kind === "comment_like"
+        ? "Comment like"
+        : kind === "reply"
+          ? "Reply"
+          : kind.charAt(0).toUpperCase() + kind.slice(1);
 
     pushUnique({
       id: n?.id || `srv-${kind}-${itemId || idx}-${actor}`,
       kind,
       itemKind,
       itemId,
-      badge: kind.charAt(0).toUpperCase() + kind.slice(1),
+      commentId: String(n?.commentId || "").trim(),
+      badge,
       actor,
       avatar: String(n?.actorAvatar || n?.avatar || "").trim(),
       summary: n?.summary || defaultSummary,
@@ -772,6 +788,7 @@ function renderFilterPillsHtml() {
     { id: "all", label: "All" },
     { id: "like", label: "Likes" },
     { id: "comment", label: "Comments" },
+    { id: "reply", label: "Replies" },
     { id: "follow", label: "Follows" },
     { id: "mention", label: "Mentions" }
   ];
@@ -797,7 +814,11 @@ function renderFilterPillsHtml() {
 }
 
 function renderNotificationMediaTileHtml(item) {
-  const isMediaNotif = item.kind === "like" || item.kind === "comment";
+  const isMediaNotif =
+    item.kind === "like" ||
+    item.kind === "comment" ||
+    item.kind === "reply" ||
+    item.kind === "comment_like";
   const hasTarget = Boolean(item.itemId || item.videoUrl || item.posterUrl);
   if (!hasTarget && !item.thumbText && !isMediaNotif) return "";
 
@@ -1034,6 +1055,7 @@ export function renderActivityList(
       id: mergedItem.itemId,
       kind: mergedItem.itemKind || "video",
       videoUrl: mergedItem.videoUrl,
+      commentId: mergedItem.commentId || "",
       sourcePage: "activity",
       item: mergedItem
     };
@@ -1225,6 +1247,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     const detail = event?.detail || {};
     const comment = detail.comment;
     if (!comment?.id) return;
+    if (comment.parentId) return; // Replies are routed to the parent commenter, not the video owner
 
     const activeUser = currentCtx.currentUser || readStoredSession?.() || null;
     const myUid = String(activeUser?.uid || "").trim().toLowerCase();
