@@ -24,7 +24,7 @@ function escapeAttrSelector(val) {
 }
 
 function resolveActorName(fallbackUser) {
-  const session = readStoredSession?.() || window.vezlivoSession || null;
+  const session = readStoredSession?.() || /** @type {any} */ (window).vezlivoSession || null;
   const candidates = [
     fallbackUser?.name,
     fallbackUser?.displayName,
@@ -43,17 +43,19 @@ function resolveActorName(fallbackUser) {
 }
 
 function findCommentPanel(rootEl, kind, id) {
-  if (!id) return null;
+  if (!rootEl || !id) return null;
 
   const cleanKind = kind === "post" ? "post" : "video";
   const cleanId = String(id);
   const direct = document.getElementById(`home-comments-${cleanKind}-${cleanId}`);
 
-  if (direct) return direct;
+  if (direct && (rootEl.contains(direct) || direct.closest(".vz-comments-backdrop"))) {
+    return direct;
+  }
 
-  return rootEl?.querySelector(
+  return rootEl.querySelector(
     `.vz-comments-backdrop[data-kind="${escapeAttrSelector(cleanKind)}"][data-id="${escapeAttrSelector(cleanId)}"]`
-  ) || null;
+  );
 }
 
 function apiBase() {
@@ -154,12 +156,7 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
     : "vz-comments-sheet";
 
   return `
-    <div
-      class="vz-comments-backdrop"
-      id="home-comments-${escapeHtml(kind)}-${escapeHtml(item.id)}"
-      data-kind="${escapeHtml(kind)}"
-      data-id="${escapeHtml(item.id)}"
-    >
+    <div class="vz-comments-backdrop" id="home-comments-${escapeHtml(kind)}-${escapeHtml(item.id)}" data-kind="${escapeHtml(kind)}" data-id="${escapeHtml(item.id)}">
       <div class="${sheetClasses}" role="dialog" aria-label="Comments">
         <div class="vz-comments-header">
           <strong class="comments-sheet-title">Comments ${formatCommentCount(count)}</strong>
@@ -169,7 +166,9 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
             data-id="${escapeHtml(item.id)}"
             data-kind="${escapeHtml(kind)}"
             aria-label="Close comments"
-          >✕</button>
+          >
+            ✕
+          </button>
         </div>
 
         <div class="vz-comments-list comments-list">
@@ -179,7 +178,8 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
         <div class="vz-comments-composer">
           <div class="vz-emoji-strip" aria-label="Quick emojis">
             ${QUICK_EMOJIS.map(
-              emoji => `<button type="button" class="vz-emoji-btn" data-emoji="${emoji}">${emoji}</button>`
+              (emoji) =>
+                `<button type="button" class="vz-emoji-btn" data-emoji="${emoji}">${emoji}</button>`
             ).join("")}
           </div>
 
@@ -207,7 +207,9 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
               data-id="${escapeHtml(item.id)}"
               data-kind="${escapeHtml(kind)}"
               aria-label="Send"
-            >↑</button>
+            >
+              ↑
+            </button>
           </div>
         </div>
       </div>
@@ -319,7 +321,7 @@ function setDockedReelClass(panel, active) {
 function syncSendButtonState(panel) {
   if (!panel) return;
 
-  const inputEl = panel.querySelector(".comment-input");
+  const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
   const sendBtn = panel.querySelector(".comment-send-btn");
 
   if (!inputEl || !sendBtn) return;
@@ -336,9 +338,8 @@ function applyDockMetricsImmediately(panel, { scrollToBottom = false } = {}) {
   const vvHeight = vv ? Math.round(vv.height) : layoutH;
   const keyboardOpen = layoutH - vvHeight > 120;
 
-  const dockHeight = keyboardOpen
-    ? Math.max(130, Math.round(vvHeight * 0.28))
-    : Math.max(180, Math.round(vvHeight * 0.36));
+  // Keep the video at 28% of the available screen immediately.
+  const dockHeight = Math.max(130, Math.round(vvHeight * 0.28));
 
   const sheetTop = vvTop + dockHeight;
   const sheetHeight = Math.max(180, vvHeight - dockHeight);
@@ -354,20 +355,26 @@ function applyDockMetricsImmediately(panel, { scrollToBottom = false } = {}) {
     document.documentElement.style.setProperty("--vz-sheet-h", `${sheetHeight}px`);
   }
 
-  panel.classList.toggle("vz-keyboard-open", keyboardOpen);
-  panel.style.display = "flex";
-  panel.style.position = "fixed";
-  panel.style.left = "0";
-  panel.style.right = "0";
-  panel.style.top = `${sheetTop}px`;
-  panel.style.bottom = "auto";
-  panel.style.height = `${sheetHeight}px`;
-  panel.style.zIndex = "99999";
+  if (panel instanceof HTMLElement) {
+    panel.classList.toggle("vz-keyboard-open", keyboardOpen);
+    panel.style.display = "flex";
+    panel.style.top = `${sheetTop}px`;
+    panel.style.bottom = "auto";
+    panel.style.height = `${sheetHeight}px`;
+  }
 
   const listEl = panel.querySelector(".comments-list");
 
   if (scrollToBottom && listEl instanceof HTMLElement) {
     listEl.scrollTop = listEl.scrollHeight;
+  }
+
+  const composerEl = panel.querySelector(".vz-comments-composer, .vz-comments-bar, .comment-form-row");
+
+  if (keyboardOpen && composerEl instanceof HTMLElement) {
+    try {
+      composerEl.scrollIntoView({ block: "nearest" });
+    } catch (_) {}
   }
 }
 
@@ -377,7 +384,7 @@ function attachViewportKeyboardSync(panel) {
 
   const vv = window.visualViewport;
 
-  applyDockMetricsImmediately(panel);
+  applyDockMetricsImmediately(panel, { scrollToBottom: false });
 
   if (!vv) {
     activeViewportCleanup = null;
@@ -388,7 +395,7 @@ function attachViewportKeyboardSync(panel) {
     if (!vvRafId) {
       vvRafId = window.requestAnimationFrame(() => {
         vvRafId = 0;
-        applyDockMetricsImmediately(panel);
+        applyDockMetricsImmediately(panel, { scrollToBottom: false });
       });
     }
   };
@@ -412,14 +419,12 @@ function attachViewportKeyboardSync(panel) {
     document.documentElement.style.removeProperty("--vz-sheet-top");
     document.documentElement.style.removeProperty("--vz-sheet-h");
 
-    panel.classList.remove("vz-keyboard-open");
-    panel.style.top = "";
-    panel.style.height = "";
-    panel.style.bottom = "";
-    panel.style.position = "";
-    panel.style.left = "";
-    panel.style.right = "";
-    panel.style.zIndex = "";
+    if (panel instanceof HTMLElement) {
+      panel.classList.remove("vz-keyboard-open");
+      panel.style.top = "";
+      panel.style.height = "";
+      panel.style.bottom = "";
+    }
   };
 }
 
@@ -427,8 +432,8 @@ function syncBottomNavVisibility(rootEl, anchorCard = null) {
   const anyOpen = Boolean(document.querySelector(".vz-comments-backdrop.open"));
   const wasOpen = document.body?.classList.contains("vz-comments-open");
 
-  document.documentElement.classList.toggle("vz-comments-open", anyOpen);
-  document.body.classList.toggle("vz-comments-open", anyOpen);
+  document.documentElement?.classList.toggle("vz-comments-open", anyOpen);
+  document.body?.classList.toggle("vz-comments-open", anyOpen);
 
   const nav = document.getElementById("main-nav");
 
@@ -446,45 +451,20 @@ function syncBottomNavVisibility(rootEl, anchorCard = null) {
   }
 
   if (wasOpen !== anyOpen) {
-    window.dispatchEvent(
-      new CustomEvent("vezlivo:comments-open-change", {
-        detail: { open: anyOpen }
-      })
-    );
+    try {
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:comments-open-change", {
+          detail: { open: anyOpen }
+        })
+      );
+    } catch (_) {}
   }
 }
 
 export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
-  if (!rootEl) return;
+  if (!rootEl || rootEl.dataset.vzCommentsBound === "1") return;
 
-  if (rootEl.dataset.vzCommentsBound === "1") return;
   rootEl.dataset.vzCommentsBound = "1";
-
-  function ensurePanel(kind, id) {
-    let panel = findCommentPanel(rootEl, kind, id);
-    if (panel) return panel;
-
-    const cleanKind = kind === "post" ? "post" : "video";
-
-    const item = {
-      id: String(id),
-      commentsList: [],
-      commentsCount: 0
-    };
-
-    const wrapper = document.createElement("div");
-    wrapper.innerHTML = renderCommentsPanel(item, cleanKind, {
-      isReel: cleanKind === "video"
-    }).trim();
-
-    panel = wrapper.firstElementChild;
-
-    if (!panel) return null;
-
-    rootEl.appendChild(panel);
-
-    return panel;
-  }
 
   function syncPanelAndBadge(kind, id, comments, count) {
     const key = `${kind}:${String(id)}`;
@@ -495,11 +475,13 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
     if (panel) {
       const titleEl = panel.querySelector(".comments-sheet-title");
+
       if (titleEl) {
         titleEl.textContent = `Comments ${formatCommentCount(count)}`;
       }
 
       const listEl = panel.querySelector(".comments-list");
+
       if (listEl) {
         listEl.innerHTML = renderCommentRowsHtml(comments);
       }
@@ -532,22 +514,25 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
   function openPanel(kind, id, { focusInput = false } = {}) {
     const cleanKind = kind === "post" ? "post" : "video";
-    const panel = ensurePanel(cleanKind, id);
+    const panel = findCommentPanel(rootEl, cleanKind, id);
 
-    if (!panel) {
-      console.error("Vezlivo: Could not create comments panel.");
-      return;
-    }
+    if (!panel) return;
 
-    document.querySelectorAll(".vz-comments-backdrop.open").forEach((other) => {
+    rootEl.querySelectorAll(".vz-comments-backdrop.open").forEach((other) => {
       if (other !== panel) {
         other.classList.remove("open");
-        other.style.display = "none";
+
+        if (other instanceof HTMLElement) {
+          other.style.display = "";
+        }
       }
     });
 
     panel.classList.add("open");
-    panel.style.display = "flex";
+
+    if (panel instanceof HTMLElement) {
+      panel.style.display = "flex";
+    }
 
     syncSendButtonState(panel);
     setDockedReelClass(panel, true);
@@ -557,15 +542,18 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     void loadAndRenderComments(cleanKind, id);
 
     if (focusInput) {
-      const inputEl = panel.querySelector(".comment-input");
+      const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
 
       if (inputEl) {
         setTimeout(() => {
           inputEl.focus();
 
           const listEl = panel.querySelector(".comments-list");
-          if (listEl) listEl.scrollTop = listEl.scrollHeight;
-        }, 100);
+
+          if (listEl) {
+            listEl.scrollTop = listEl.scrollHeight;
+          }
+        }, 60);
       }
     }
   }
@@ -573,7 +561,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
   function closePanel(kind, id) {
     const panel = id
       ? findCommentPanel(rootEl, kind, id)
-      : document.querySelector(".vz-comments-backdrop.open");
+      : rootEl.querySelector(".vz-comments-backdrop.open");
 
     if (!panel) return;
 
@@ -581,7 +569,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     const panelKind = panel.getAttribute("data-kind");
     const anchorCard = panelKind === "video" ? findReelCardById(panelId) : null;
 
-    const inputEl = panel.querySelector(".comment-input");
+    const inputEl = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
 
     if (inputEl && document.activeElement === inputEl) {
       inputEl.blur();
@@ -589,9 +577,20 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
     panel.classList.remove("open");
     panel.classList.remove("vz-keyboard-open");
-    panel.style.display = "none";
+
+    if (panel instanceof HTMLElement) {
+      panel.style.display = "";
+    }
 
     syncBottomNavVisibility(rootEl, anchorCard);
+
+    if (anchorCard instanceof HTMLElement) {
+      anchorCard.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: "instant"
+      });
+    }
   }
 
   async function submitComment(btn) {
@@ -601,25 +600,20 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       name: actorName
     };
 
-    const id = String(btn.getAttribute("data-id") || "").trim();
+    const rawId = btn.getAttribute("data-id");
+    const id = String(rawId || "").trim();
     const kind = btn.getAttribute("data-kind") === "video" ? "video" : "post";
 
     const panel = findCommentPanel(rootEl, kind, id);
-    const inputEl = panel?.querySelector(".comment-input");
+    const inputEl = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
     const text = inputEl?.value.trim();
 
     if (!text || !id) return;
 
     const base = apiBase();
+    const headers = authHeaders();
 
-    if (!base) {
-      window.dispatchEvent(
-        new CustomEvent("vezlivo:comments-error", {
-          detail: { kind, itemId: id, error: "backend_url_missing" }
-        })
-      );
-      return;
-    }
+    if (!base) return;
 
     const ownerUid =
       panel?.getAttribute("data-owner-uid") ||
@@ -629,7 +623,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     try {
       const res = await fetch(`${base}/comments`, {
         method: "POST",
-        headers: authHeaders(),
+        headers,
         body: JSON.stringify({
           kind,
           itemId: id,
@@ -653,6 +647,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
             }
           })
         );
+
         return;
       }
 
@@ -664,6 +659,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
       const key = `${kind}:${id}`;
       const prev = commentCache.get(key)?.comments || [];
+
       const nextComments = [
         savedComment,
         ...prev.filter((c) => c.id !== savedComment.id)
@@ -681,7 +677,9 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
         }));
       }
 
-      if (inputEl) inputEl.value = "";
+      if (inputEl) {
+        inputEl.value = "";
+      }
 
       syncSendButtonState(panel);
 
@@ -723,6 +721,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
   rootEl.addEventListener("click", (e) => {
     const target = e.target instanceof Element ? e.target : null;
+
     if (!target) return;
 
     const closeBtn = target.closest(".comment-close-btn");
@@ -747,15 +746,14 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
       const id = toggleBtn.getAttribute("data-id");
       const kind = toggleBtn.getAttribute("data-kind") === "post" ? "post" : "video";
+      const panel = findCommentPanel(rootEl, kind, id);
 
-      if (!id) return;
+      if (!panel) return;
 
-      const panel = ensurePanel(kind, id);
-
-      if (panel?.classList.contains("open")) {
+      if (panel.classList.contains("open")) {
         closePanel(kind, id);
       } else {
-        openPanel(kind, id);
+        openPanel(kind, id, { focusInput: false });
       }
 
       return;
@@ -769,7 +767,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
       const emoji = emojiBtn.getAttribute("data-emoji") || "";
       const panel = emojiBtn.closest(".vz-comments-backdrop");
-      const inputEl = panel?.querySelector(".comment-input");
+      const inputEl = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
 
       if (inputEl && emoji) {
         inputEl.value = `${inputEl.value}${emoji}`;
@@ -783,7 +781,6 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     const sendBtn = target.closest(".comment-send-btn");
 
     if (sendBtn) {
-      e.preventDefault();
       e.stopPropagation();
       void submitComment(sendBtn);
       return;
@@ -818,7 +815,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     const panel = target.closest(".vz-comments-backdrop");
 
     if (panel) {
-      applyDockMetricsImmediately(panel);
+      applyDockMetricsImmediately(panel, { scrollToBottom: false });
     }
 
     setTimeout(() => {
