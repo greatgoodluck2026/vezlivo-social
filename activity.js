@@ -10,7 +10,7 @@ let activeNotificationOwnerKey = "";
 let activeFilter = "all";
 let inboxExpanded = false;
 let lastRenderArgs = null;
-let catalogCache = { fetchedAt: 0, byId: new Map() };
+let catalogCache = { ownerKey: "", fetchedAt: 0, byId: new Map() };
 let cleanupActivityListeners = null;
 let activityOpenSeq = 0;
 
@@ -25,9 +25,18 @@ function getOwnerScopeKey(user) {
   return handle ? `handle:${handle}` : "";
 }
 
+function syncCatalogCacheScope(ownerKey) {
+  if (catalogCache.ownerKey !== ownerKey) {
+    catalogCache = { ownerKey, fetchedAt: 0, byId: new Map() };
+  }
+}
+
 export function setActivityNotifications(notifications = [], user = null) {
   const scope = getOwnerScopeKey(user);
-  if (scope) activeNotificationOwnerKey = scope;
+  if (scope) {
+    activeNotificationOwnerKey = scope;
+    syncCatalogCacheScope(scope);
+  }
   sessionBackendNotifications = Array.isArray(notifications) ? [...notifications] : [];
 }
 
@@ -367,7 +376,7 @@ function buildMediaLookup(posts = [], clips = []) {
       title
     };
     map.set(`video:${String(clip.id)}`, entry);
-    if (videoUrl) catalogCache.byId.set(`video:${String(clip.id)}`, entry);
+    if (videoUrl || posterUrl) catalogCache.byId.set(`video:${String(clip.id)}`, entry);
   }
   for (const post of Array.isArray(posts) ? posts : []) {
     if (!post?.id) continue;
@@ -396,11 +405,13 @@ function normalizePlayableVideoUrl(rawUrl) {
   return "";
 }
 
-async function resolveFreshVideoMeta(item, signal = null) {
+async function resolveFreshVideoMeta(item, signal = null, ownerKey = "") {
   const kind = String(item?.itemKind || item?.kind || "video").toLowerCase();
   const id = String(item?.itemId || "").trim();
   const cacheKey = `${kind}:${id}`;
   const existingUrl = normalizePlayableVideoUrl(item?.videoUrl);
+
+  if (ownerKey) syncCatalogCacheScope(ownerKey);
 
   if (id && catalogCache.byId.has(cacheKey)) {
     const cached = catalogCache.byId.get(cacheKey);
@@ -498,6 +509,9 @@ function collectActivityNotifications(
   currentUser = null,
   backendNotifications = sessionBackendNotifications
 ) {
+  const scope = getOwnerScopeKey(currentUser);
+  if (scope) syncCatalogCacheScope(scope);
+
   const items = [];
   const seenIds = new Set();
   const readNotifIds = getReadNotifIds();
@@ -525,7 +539,9 @@ function collectActivityNotifications(
     const rawTime = n?.createdAt || n?.time || n?.timestamp;
     const itemKind = String(n?.itemKind || n?.kind || "video").toLowerCase();
     const itemId = String(n?.itemId || "").trim();
-    const matched = itemId ? mediaLookup.get(`${itemKind}:${itemId}`) : null;
+    const matched = itemId
+      ? mediaLookup.get(`${itemKind}:${itemId}`) || catalogCache.byId.get(`${itemKind}:${itemId}`)
+      : null;
     const isVideo = itemKind === "video";
 
     const videoTitle = String(
@@ -778,6 +794,19 @@ function emitBadgeCounts(unreadMessages, unreadActivity) {
   );
 }
 
+function recoverEvictedImages(container) {
+  if (!container) return;
+  const imgs = container.querySelectorAll("img[data-notif-img]");
+  imgs.forEach((img) => {
+    const baseSrc = img.getAttribute("data-base-src") || img.getAttribute("src");
+    if (!baseSrc) return;
+    if (img.complete && img.naturalWidth === 0) {
+      const bust = baseSrc.includes("?") ? "&" : "?";
+      img.setAttribute("src", `${baseSrc}${bust}_r=${Date.now()}`);
+    }
+  });
+}
+
 function groupByDateBucket(items) {
   const buckets = new Map();
   for (const item of items) {
@@ -868,35 +897,18 @@ function renderNotificationMediaTileHtml(item) {
   const badgeHtml = `<span style="position:absolute;top:4px;left:4px;width:18px;height:18px;border-radius:999px;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;font-size:10px;pointer-events:none;">${actionIcon}</span>`;
 
   if (item.posterUrl) {
+    const safePoster = escapeHtml(item.posterUrl);
     return `
       <button ${baseBtn}>
         <img
-          src="${escapeHtml(item.posterUrl)}"
+          data-notif-img="1"
+          data-base-src="${safePoster}"
+          src="${safePoster}"
           alt="${label}"
           decoding="async"
           style="width:100%;height:100%;object-fit:cover;display:block;"
           onerror="const btn=this.closest('button');this.remove();if(btn&&!btn.querySelector('[data-tile-fallback]')){btn.insertAdjacentHTML('afterbegin',\`${fallbackHtml}\`);}"
         />
-        ${badgeHtml}
-        <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(0,0,0,0.72));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
-      </button>
-    `;
-  }
-
-  if (item.videoUrl && item.itemKind !== "post") {
-    const srcWithSeek = item.videoUrl.includes("#")
-      ? item.videoUrl
-      : `${item.videoUrl}#t=0.1`;
-    return `
-      <button ${baseBtn}>
-        <video
-          src="${escapeHtml(srcWithSeek)}"
-          preload="metadata"
-          muted
-          playsinline
-          style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;"
-          onerror="const btn=this.closest('button');this.remove();if(btn&&!btn.querySelector('[data-tile-fallback]')){btn.insertAdjacentHTML('afterbegin',\`${fallbackHtml}\`);}"
-        ></video>
         ${badgeHtml}
         <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(0,0,0,0.72));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
       </button>
@@ -1090,40 +1102,58 @@ export function renderActivityList(
   const notifById = new Map(notifications.map((n) => [String(n.id), n]));
   let openController = null;
 
-  const openNotificationItem = async (item) => {
+  const openNotificationItem = (item) => {
     if (!item || !container.isConnected) return;
     markNotificationAsRead(item.id);
     renderActivityList(container, lastRenderArgs);
 
     if (!item.itemId && !item.videoUrl) return;
 
+    const initialDetail = {
+      id: item.itemId,
+      kind: item.itemKind || "video",
+      videoUrl: item.videoUrl || "",
+      commentId: item.commentId || "",
+      sourcePage: "activity",
+      item
+    };
+
+    window.dispatchEvent(new CustomEvent("vezlivo:open-item", { detail: initialDetail }));
+
     openController?.abort();
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     openController = controller;
     const seqAtStart = ++activityOpenSeq;
+    const ownerKey = getOwnerScopeKey(activeUser);
 
-    const resolved = await resolveFreshVideoMeta(item, controller?.signal || null);
-    if (seqAtStart !== activityOpenSeq || !container.isConnected) {
-      return;
-    }
+    void resolveFreshVideoMeta(item, controller?.signal || null, ownerKey).then((resolved) => {
+      if (seqAtStart !== activityOpenSeq || !container.isConnected) return;
+      const freshUrl = resolved.videoUrl || item.videoUrl || "";
+      const freshPoster = resolved.posterUrl || item.posterUrl || "";
+      const freshTitle = resolved.title || item.videoTitle || "";
+      if (!freshUrl && !freshPoster && !freshTitle) return;
 
-    const mergedItem = {
-      ...item,
-      videoUrl: resolved.videoUrl || item.videoUrl || "",
-      posterUrl: resolved.posterUrl || item.posterUrl || "",
-      videoTitle: resolved.title || item.videoTitle || ""
-    };
+      const mergedItem = {
+        ...item,
+        videoUrl: freshUrl,
+        posterUrl: freshPoster,
+        videoTitle: freshTitle
+      };
 
-    const detail = {
-      id: mergedItem.itemId,
-      kind: mergedItem.itemKind || "video",
-      videoUrl: mergedItem.videoUrl,
-      commentId: mergedItem.commentId || "",
-      sourcePage: "activity",
-      item: mergedItem
-    };
-
-    window.dispatchEvent(new CustomEvent("vezlivo:open-item", { detail }));
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:open-item-meta", {
+          detail: {
+            id: mergedItem.itemId,
+            kind: mergedItem.itemKind || "video",
+            videoUrl: mergedItem.videoUrl,
+            posterUrl: mergedItem.posterUrl,
+            commentId: mergedItem.commentId || "",
+            sourcePage: "activity",
+            item: mergedItem
+          }
+        })
+      );
+    });
   };
 
   container.querySelector("#vz-messages-card-btn")?.addEventListener("click", () => {
@@ -1158,7 +1188,7 @@ export function renderActivityList(
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const id = btn.getAttribute("data-open-notif-media");
-      void openNotificationItem(notifById.get(String(id)));
+      openNotificationItem(notifById.get(String(id)));
     });
   });
 
@@ -1168,7 +1198,7 @@ export function renderActivityList(
       const item = notifById.get(String(id));
       if (!item) return;
       if (item.itemId || item.videoUrl) {
-        void openNotificationItem(item);
+        openNotificationItem(item);
         return;
       }
       markNotificationAsRead(id);
@@ -1225,8 +1255,12 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
   const nextScope = getOwnerScopeKey(initialUser);
   if (nextScope && activeNotificationOwnerKey && nextScope !== activeNotificationOwnerKey) {
     sessionBackendNotifications = [];
+    sessionInboxMessages = [];
   }
-  if (nextScope) activeNotificationOwnerKey = nextScope;
+  if (nextScope) {
+    activeNotificationOwnerKey = nextScope;
+    syncCatalogCacheScope(nextScope);
+  }
 
   const currentCtx = {
     posts: ctx.posts || [],
@@ -1242,6 +1276,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     if (!container.isConnected) return;
     requestAnimationFrame(() => {
       if (!container.isConnected) return;
+      recoverEvictedImages(container);
       renderActivityList(container, {
         preserveDraft: true,
         ...(lastRenderArgs || currentCtx)
@@ -1254,6 +1289,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
   };
   document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("pageshow", repaintOnReturn);
+  window.addEventListener("vezlivo:modal-closed", repaintOnReturn);
 
   const onHydrated = (event) => {
     if (!container.isConnected) return;
@@ -1268,7 +1304,10 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
       sessionBackendNotifications = [];
       sessionInboxMessages = [];
     }
-    if (hydratedScope) activeNotificationOwnerKey = hydratedScope;
+    if (hydratedScope) {
+      activeNotificationOwnerKey = hydratedScope;
+      syncCatalogCacheScope(hydratedScope);
+    }
 
     if (Array.isArray(detail.messages) && detail.messages.length) {
       saveInboxMessages(mergeInboxMessages(getInboxMessages(), detail.messages));
@@ -1371,6 +1410,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     activityOpenSeq += 1;
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("pageshow", repaintOnReturn);
+    window.removeEventListener("vezlivo:modal-closed", repaintOnReturn);
     window.removeEventListener("vezlivo:account-hydrated", onHydrated);
     window.removeEventListener("vezlivo:like-toggled", onLikeToggled);
     window.removeEventListener("vezlivo:comments-changed", onCommentsChanged);
@@ -1394,4 +1434,3 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     }
   }
 }
-
