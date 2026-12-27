@@ -74,6 +74,26 @@ function isCommentsSheetOpen() {
   return Boolean(document.body?.classList.contains("vz-comments-open"));
 }
 
+function clearStaleCommentsOverlayState() {
+  document.documentElement?.classList.remove("vz-comments-open");
+  document.body?.classList.remove("vz-comments-open");
+
+  const nav = document.getElementById("main-nav");
+  if (nav instanceof HTMLElement) {
+    nav.style.display = "";
+  }
+
+  document.querySelectorAll(".vz-comments-backdrop.open").forEach((panel) => {
+    panel.classList.remove("open", "vz-keyboard-open");
+    panel.setAttribute("aria-hidden", "true");
+    const el = /** @type {HTMLElement} */ (panel);
+    el.style.display = "none";
+    el.style.visibility = "";
+    el.style.opacity = "";
+    el.style.pointerEvents = "";
+  });
+}
+
 function clipDedupeKey(item) {
   if (!item || typeof item !== "object") return "";
   const key = String(item.videoKey || item.key || "").trim();
@@ -760,7 +780,6 @@ function updateCardDomInPlace(listEl, kind, id, item) {
     commentCountEl.textContent = formatCommentCount(effectiveCommentCount);
   }
 
-  // Only sync the comments panel when closed and not clobbering already-fetched rows
   const panel = card.querySelector(`#home-comments-${kind}-${id}`);
   const isPanelOpen = panel?.classList.contains("open");
   if (panel && !isPanelOpen) {
@@ -773,16 +792,29 @@ function updateCardDomInPlace(listEl, kind, id, item) {
     if (listContainer && !(cleanComments.length === 0 && existingRows > 0)) {
       listContainer.innerHTML = cleanComments.length
         ? cleanComments
-            .map(
-              (c) => `
-            <div class="vz-comment-row comment-item">
-              <div class="vz-comment-body">
-                <div class="vz-comment-user">${escapeHtml(c.author || "Member")}</div>
-                <div class="vz-comment-text">${escapeHtml(c.text || "")}</div>
-              </div>
-            </div>
-          `
-            )
+            .map((c) => {
+              const author = String(c.authorName || c.author || "Member").trim() || "Member";
+              const avatarSrc = resolveAvatarSrc({
+                uid: c.authorUid || c.uid,
+                handle: c.authorHandle || c.handle,
+                email: c.authorEmail || c.email,
+                author,
+                avatarUrl: c.authorAvatar || c.avatarUrl || c.avatar
+              });
+              const initials = getInitials(author);
+              const avatarHtml = avatarSrc
+                ? `<img class="vz-comment-avatar-img" src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(author)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span class="vz-comment-avatar-fallback" style="display:none;" aria-hidden="true">${escapeHtml(initials)}</span>`
+                : `<span class="vz-comment-avatar-fallback" aria-hidden="true">${escapeHtml(initials)}</span>`;
+              return `
+                <div class="vz-comment-row comment-item">
+                  <div class="vz-comment-avatar">${avatarHtml}</div>
+                  <div class="vz-comment-body">
+                    <div class="vz-comment-user">${escapeHtml(author)}</div>
+                    <div class="vz-comment-text">${escapeHtml(c.text || "")}</div>
+                  </div>
+                </div>
+              `;
+            })
             .join("")
         : `<div class="vz-comments-empty post-meta">No comments yet.</div>`;
     }
@@ -859,6 +891,7 @@ export function mountHome(container, ctx = {}) {
   const isObserverActive = () => isHomeStillActive() && !isCommentsSheetOpen();
 
   stopAllHomeVideos();
+  clearStaleCommentsOverlayState();
   rebuildAvatarMap();
 
   container.innerHTML = `
@@ -1525,7 +1558,8 @@ function renderHomeExperience(
     }
   };
 
-  const currentUserObj = activeUser || savedProfile || { name: "Member", email: "", handle: "" };
+  const storedSession = readStoredSession?.() || null;
+  const currentUserObj = activeUser || savedProfile || storedSession || { name: "Member", email: "", handle: "" };
   const commentOpts = {
     currentUser: currentUserObj
   };
@@ -1560,6 +1594,7 @@ function renderHomeExperience(
     commentOpts
   );
 
+  listEl.dataset.vzCommentsBound = "";
   bindComments(
     listEl,
     mutateItem,
