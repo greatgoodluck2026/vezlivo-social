@@ -275,7 +275,7 @@ function syncSendButtonState(panel) {
   sendBtn.classList.toggle("is-ready", inputEl.value.trim().length > 0);
 }
 
-function applyDockMetricsImmediately(panel) {
+function applyDockMetricsImmediately(panel, { scrollToBottom = false } = {}) {
   if (!panel?.classList.contains("open")) return;
 
   const vv = window.visualViewport;
@@ -284,22 +284,23 @@ function applyDockMetricsImmediately(panel) {
   const vvHeight = vv ? Math.round(vv.height) : layoutH;
   const keyboardOpen = layoutH - vvHeight > 120;
 
-  // Compact sheet (< half screen) on open; taller only while keyboard is up.
+  // TikTok-style split: ~64% sheet when closed, ~58% when keyboard is open.
   const sheetHeight = keyboardOpen
-    ? Math.min(Math.round(vvHeight * 0.65), Math.max(260, Math.round(vvHeight * 0.58)))
-    : Math.min(Math.round(vvHeight * 0.44), Math.max(240, Math.round(vvHeight * 0.42)));
+    ? Math.min(Math.round(vvHeight * 0.72), Math.max(260, Math.round(vvHeight * 0.58)))
+    : Math.min(Math.round(vvHeight * 0.78), Math.max(320, Math.round(vvHeight * 0.64)));
 
-  const dockHeight = Math.max(96, vvHeight - sheetHeight);
+  const dockHeight = Math.max(110, vvHeight - sheetHeight);
   const sheetTop = vvTop + dockHeight;
 
   const sig = `${vvTop}|${dockHeight}|${sheetTop}|${sheetHeight}|${keyboardOpen ? 1 : 0}`;
-  if (sig === lastVvSig) return;
-  lastVvSig = sig;
+  if (sig !== lastVvSig) {
+    lastVvSig = sig;
 
-  document.documentElement.style.setProperty("--vz-vv-top", `${vvTop}px`);
-  document.documentElement.style.setProperty("--vz-video-dock-h", `${dockHeight}px`);
-  document.documentElement.style.setProperty("--vz-sheet-top", `${sheetTop}px`);
-  document.documentElement.style.setProperty("--vz-sheet-h", `${sheetHeight}px`);
+    document.documentElement.style.setProperty("--vz-vv-top", `${vvTop}px`);
+    document.documentElement.style.setProperty("--vz-video-dock-h", `${dockHeight}px`);
+    document.documentElement.style.setProperty("--vz-sheet-top", `${sheetTop}px`);
+    document.documentElement.style.setProperty("--vz-sheet-h", `${sheetHeight}px`);
+  }
 
   if (panel instanceof HTMLElement) {
     panel.classList.toggle("vz-keyboard-open", keyboardOpen);
@@ -310,7 +311,7 @@ function applyDockMetricsImmediately(panel) {
   }
 
   const listEl = panel?.querySelector(".comments-list");
-  if (listEl instanceof HTMLElement) {
+  if (scrollToBottom && listEl instanceof HTMLElement) {
     listEl.scrollTop = listEl.scrollHeight;
   }
 
@@ -327,7 +328,7 @@ function attachViewportKeyboardSync(panel) {
   lastVvSig = "";
 
   const vv = window.visualViewport;
-  applyDockMetricsImmediately(panel);
+  applyDockMetricsImmediately(panel, { scrollToBottom: false });
 
   if (!vv) {
     activeViewportCleanup = null;
@@ -338,7 +339,7 @@ function attachViewportKeyboardSync(panel) {
     if (!vvRafId) {
       vvRafId = window.requestAnimationFrame(() => {
         vvRafId = 0;
-        applyDockMetricsImmediately(panel);
+        applyDockMetricsImmediately(panel, { scrollToBottom: false });
       });
     }
   };
@@ -647,10 +648,8 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     const target = e.target instanceof Element ? e.target : null;
     if (!target?.matches(".comment-input")) return;
     const panel = target.closest(".vz-comments-backdrop");
-    if (panel) applyDockMetricsImmediately(panel);
+    if (panel) applyDockMetricsImmediately(panel, { scrollToBottom: false });
     setTimeout(() => {
-      const listEl = panel?.querySelector(".comments-list");
-      if (listEl) listEl.scrollTop = listEl.scrollHeight;
       try {
         target.scrollIntoView({ block: "nearest" });
       } catch (_) {}
