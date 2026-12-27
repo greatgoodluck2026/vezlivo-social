@@ -430,3 +430,14 @@ body.vz-comments-open .vz-active-reel-docked .reel-media {
     padding-bottom: 4px;
   }
 }
+
+/* Hide creator name and verification badge on docked video */
+body.vz-comments-open .vz-active-reel-docked .reel-user-info,
+body.vz-comments-open .vz-active-reel-docked .reel-author,
+body.vz-comments-open .vz-active-reel-docked .reel-user,
+body.vz-comments-open .vz-active-reel-docked .reel-header,
+body.vz-comments-open .vz-active-reel-docked .creator-info,
+body.vz-comments-open .vz-active-reel-docked .verified-badge,
+body.vz-comments-open .vz-active-reel-docked .verification-badge {
+  display: none !important;
+}
