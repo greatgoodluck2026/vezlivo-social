@@ -3,6 +3,7 @@ import { mountHome, stopAllHomeVideos } from "./home.js";
 import { killAllAudioAndVideo, stopAllReelPlayback } from "./playback.js";
 import { mountDiscover } from "./discover.js";
 import { mountProfile } from "./profile.js";
+import { mountPublicProfile } from "./public-profile.js";
 import {
   mountActivity,
   getInboxMessages,
@@ -24,6 +25,7 @@ let lastHydratedUid = "";
 let pendingOpenItem = null;
 let stealthReturnPage = null;
 let stealthOverlayEl = null;
+let publicProfileTarget = null;
 let lastOpenedItemKey = "";
 let lastOpenedAt = 0;
 
@@ -156,12 +158,19 @@ const PAGES = {
       currentUser: readStoredSession() || window.vezlivoSession,
       ...ctx
     }),
-  profile: mountProfile
+  profile: mountProfile,
+  "public-profile": (container, ctx) =>
+    mountPublicProfile(container, {
+      uid: ctx?.uid || publicProfileTarget?.uid || "",
+      fallbackUser: ctx?.fallbackUser || publicProfileTarget?.fallbackUser || null,
+      onBack: ctx?.onBack
+    })
 };
 
 function setActiveNav(pageName, navButtons, visualPageName = pageName) {
+  const navTarget = visualPageName === "public-profile" ? "discover" : visualPageName;
   navButtons.forEach((b) => {
-    const isMatch = b.getAttribute("data-page") === visualPageName;
+    const isMatch = b.getAttribute("data-page") === navTarget;
     b.classList.toggle("active", isMatch);
     if (isMatch) {
       b.setAttribute("aria-current", "page");
@@ -468,7 +477,7 @@ document.addEventListener("DOMContentLoaded", () => {
       renderPageNow(activePage, seq);
     };
 
-    const navigateTo = async (page, { pushHistory = false, stealth = false } = {}) => {
+    const navigateTo = async (page, { pushHistory = false, stealth = false, extraCtx = {} } = {}) => {
       if (!PAGES[page] || !viewContainer) return;
 
       if (GATED_PAGES.has(page) && !requireAuth("login")) {
@@ -482,6 +491,9 @@ document.addEventListener("DOMContentLoaded", () => {
         pendingOpenItem = null;
         stealthReturnPage = null;
       }
+      if (page !== "public-profile") {
+        publicProfileTarget = null;
+      }
 
       if (pushHistory) {
         try {
@@ -493,7 +505,35 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       const seq = ++navigationSeq;
-      renderPageNow(page, seq, { stealth });
+      renderPageNow(page, seq, { stealth, ...extraCtx });
+    };
+
+    const openPublicProfileFor = ({ uid = "", fallbackUser = null } = {}) => {
+      const targetUid = String(uid || fallbackUser?.uid || "").trim();
+      if (!targetUid) return;
+
+      const session = readStoredSession() || window.vezlivoSession;
+      const myUid = String(session?.uid || "").trim();
+      if (myUid && myUid === targetUid) {
+        void navigateTo("profile", { pushHistory: true });
+        return;
+      }
+
+      const returnPage = activePage === "public-profile" ? publicProfileTarget?.returnPage || "home" : activePage;
+      publicProfileTarget = { uid: targetUid, fallbackUser, returnPage };
+
+      void navigateTo("public-profile", {
+        pushHistory: true,
+        extraCtx: {
+          uid: targetUid,
+          fallbackUser,
+          onBack: () => {
+            const backTo = publicProfileTarget?.returnPage || "home";
+            publicProfileTarget = null;
+            void navigateTo(backTo, { pushHistory: false });
+          }
+        }
+      });
     };
 
     window.addEventListener("popstate", (event) => {
@@ -509,6 +549,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const statePage = event?.state?.vzPage;
       if (statePage && PAGES[statePage]) {
         stealthReturnPage = null;
+        if (statePage !== "public-profile") publicProfileTarget = null;
         const seq = ++navigationSeq;
         renderPageNow(statePage, seq, { stealth: false });
         return;
@@ -525,11 +566,34 @@ document.addEventListener("DOMContentLoaded", () => {
       void navigateTo(page);
     };
 
+    window.vezlivoOpenPublicProfile = (uid, fallbackUser = null) => {
+      openPublicProfileFor({ uid, fallbackUser });
+    };
+
     window.addEventListener("vezlivo:navigate", (e) => {
       const targetPage = e?.detail?.page;
       if (targetPage) {
         void navigateTo(targetPage);
       }
+    });
+
+    window.addEventListener("vezlivo:open-public-profile", (e) => {
+      const detail = e?.detail || {};
+      openPublicProfileFor({
+        uid: detail.uid || detail.actorUid || detail.user?.uid || "",
+        fallbackUser: detail.fallbackUser || detail.user || null
+      });
+    });
+
+    window.addEventListener("vezlivo:open-own-profile", () => {
+      publicProfileTarget = null;
+      void navigateTo("profile", { pushHistory: false });
+    });
+
+    window.addEventListener("vezlivo:close-public-profile", () => {
+      const backTo = publicProfileTarget?.returnPage || "home";
+      publicProfileTarget = null;
+      void navigateTo(backTo, { pushHistory: false });
     });
 
     window.addEventListener("vezlivo:open-item", (e) => {
@@ -613,6 +677,10 @@ document.addEventListener("DOMContentLoaded", () => {
       const uidChanged = Boolean(nextUid && nextUid !== lastHydratedUid);
       if (nextUid) lastHydratedUid = nextUid;
 
+      if (activePage === "public-profile") {
+        return;
+      }
+
       if (activePage === "home" && (hydratingAccount || isCommentsSheetOpen())) {
         return;
       }
@@ -641,6 +709,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     window.addEventListener("vezlivo:account-logged-out", () => {
       lastHydratedUid = "";
+      publicProfileTarget = null;
       window.vezlivoAuth?.close?.();
       closeStealthOverlay();
       removeMediaModalById("vz-profile-video-modal");
@@ -682,6 +751,30 @@ document.addEventListener("DOMContentLoaded", () => {
           e.preventDefault();
           e.stopImmediatePropagation();
           requireAuth("register");
+          return;
+        }
+        const publicProfileEl = target.closest(
+          "[data-open-public-profile], [data-author-uid]"
+        );
+        if (publicProfileEl && !publicProfileEl.closest("[data-open-notif-media]")) {
+          const uid = String(
+            publicProfileEl.getAttribute("data-open-public-profile") ||
+              publicProfileEl.getAttribute("data-author-uid") ||
+              ""
+          ).trim();
+          if (uid) {
+            e.preventDefault();
+            e.stopPropagation();
+            openPublicProfileFor({
+              uid,
+              fallbackUser: {
+                uid,
+                name: publicProfileEl.getAttribute("data-author-name") || "",
+                handle: publicProfileEl.getAttribute("data-author-handle") || "",
+                avatarUrl: publicProfileEl.getAttribute("data-author-avatar") || ""
+              }
+            });
+          }
         }
       },
       true
@@ -719,6 +812,7 @@ document.addEventListener("DOMContentLoaded", () => {
         closeStealthOverlay();
         removeMediaModalById("vz-profile-video-modal");
         document.body.classList.remove("vz-comments-open");
+        publicProfileTarget = null;
         stealthReturnPage = null;
         activePage = "create";
         homeSessionActive = false;
