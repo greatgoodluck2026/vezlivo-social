@@ -8,6 +8,12 @@ const VERIFIED_BADGE_SVG = `
   </svg>
 `;
 
+const PLAY_ICON_SVG = `
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M8 5.5v13l11-6.5-11-6.5z"></path>
+  </svg>
+`;
+
 function escapeHtml(val) {
   return String(val ?? "")
     .replace(/&/g, "&amp;")
@@ -157,15 +163,13 @@ function renderGridHtml(items, profile, emptyText) {
       const label = caption || `${profile.name} video ${idx + 1}`;
       const videoUrl = resolveVideoUrl(vid);
       const posterUrl = resolvePosterUrl(vid);
-      const views = Number(vid?.views ?? vid?.plays ?? vid?.likes ?? 0) || 0;
+      const likes = Number(vid?.likes ?? vid?.views ?? vid?.plays ?? 0) || 0;
 
-      const mediaPreview = posterUrl
-        ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(label)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`
+      const mediaInner = posterUrl
+        ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(label)}" loading="lazy" onerror="this.remove();" />`
         : videoUrl
-          ? `<video src="${escapeHtml(videoUrl)}#t=0.1" preload="metadata" muted playsinline style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;"></video>`
-          : `<div style="width:100%;height:100%;background:linear-gradient(160deg,#ede9fe 0%,#f3f4f6 100%);display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;color:#4b5563;font-size:12px;font-weight:700;">${escapeHtml(
-              caption || "REEL"
-            )}</div>`;
+          ? `<video src="${escapeHtml(videoUrl)}#t=0.05" preload="metadata" muted playsinline></video>`
+          : "";
 
       return `
         <button
@@ -175,13 +179,13 @@ function renderGridHtml(items, profile, emptyText) {
           data-public-video-id="${escapeHtml(id)}"
           data-public-video-url="${escapeHtml(videoUrl)}"
           aria-label="${escapeHtml(label)}"
-          style="position:relative;aspect-ratio:3/4;"
         >
-          ${mediaPreview}
-          <span style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0) 55%,rgba(0,0,0,0.62) 100%);pointer-events:none;"></span>
-          <span style="position:absolute;top:8px;right:8px;background:rgba(17,24,39,0.72);color:#fff;font-size:11px;font-weight:700;padding:2px 6px;border-radius:999px;pointer-events:none;">▶</span>
-          <span style="position:absolute;left:8px;right:8px;bottom:7px;color:#fff;font-size:11px;font-weight:700;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;">
-            ${views > 0 ? `♥ ${escapeHtml(formatCompact(views))}` : escapeHtml(caption || "Watch")}
+          <span class="vz-pp-media-layer">${mediaInner}</span>
+          <span class="vz-pp-scrim"></span>
+          <span class="vz-pp-play-icon">${PLAY_ICON_SVG}</span>
+          <span class="vz-pp-tile-meta">
+            <span class="vz-pp-tile-caption">${escapeHtml(caption || "Video")}</span>
+            <span>♥ ${escapeHtml(formatCompact(likes))}</span>
           </span>
         </button>
       `;
