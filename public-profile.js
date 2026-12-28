@@ -10,12 +10,6 @@ const VERIFIED_BADGE_SVG = `
   </svg>
 `;
 
-const PLAY_ICON_SVG = `
-  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M8 5.5v13l11-6.5-11-6.5z"></path>
-  </svg>
-`;
-
 function escapeHtml(val) {
   return String(val ?? "")
     .replace(/&/g, "&amp;")
@@ -59,6 +53,10 @@ function resolvePosterUrl(vid) {
   ).trim();
   if (!raw || raw.startsWith("blob:")) return "";
   return raw;
+}
+
+function resolveViewsCount(vid) {
+  return Number(vid?.views ?? vid?.plays ?? vid?.viewCount ?? vid?.playCount ?? 0) || 0;
 }
 
 function captureVideoPoster(videoUrl, onFrame, isCancelled) {
@@ -233,7 +231,7 @@ function renderGridHtml(items, profile, emptyText) {
       const label = caption || `${profile.name} video ${idx + 1}`;
       const videoUrl = resolveVideoUrl(vid);
       const posterUrl = resolvePosterUrl(vid) || (videoUrl ? posterFrameCache.get(videoUrl) || "" : "");
-      const likes = Number(vid?.likes ?? vid?.views ?? vid?.plays ?? 0) || 0;
+      const views = resolveViewsCount(vid);
 
       const mediaInner = posterUrl
         ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(label)}" loading="lazy" onerror="this.remove();" />`
@@ -250,11 +248,7 @@ function renderGridHtml(items, profile, emptyText) {
         >
           <span class="vz-pp-media-layer" data-poster-for="${escapeHtml(videoUrl)}">${mediaInner}</span>
           <span class="vz-pp-scrim"></span>
-          <span class="vz-pp-play-icon">${PLAY_ICON_SVG}</span>
-          <span class="vz-pp-tile-meta">
-            <span class="vz-pp-tile-caption">${escapeHtml(caption || "Video")}</span>
-            <span>♥ ${escapeHtml(formatCompact(likes))}</span>
-          </span>
+          <span class="vz-pp-tile-views">▶ ${escapeHtml(formatCompact(views))}</span>
         </button>
       `;
     })
@@ -368,15 +362,38 @@ function openVideoPlayerModal(vid, profile) {
   });
 }
 
-function renderLoadingHtml(handle = "@profile") {
+function renderLoadingHtml(profile) {
+  const initials = escapeHtml(getInitials(profile.name));
+  const safeAvatar = escapeHtml(profile.avatarUrl);
+
   return `
-    <div class="vz-pp-shell">
+    <div class="vz-pp-shell" style="min-height:100vh;background:#ffffff;">
       <header class="vz-pp-topbar">
         <button type="button" class="vz-pp-icon-btn" data-public-back aria-label="Back">←</button>
-        <div class="vz-pp-topbar-handle">${escapeHtml(handle)}</div>
+        <div class="vz-pp-topbar-handle">${escapeHtml(profile.handle)}</div>
         <button type="button" class="vz-pp-icon-btn" data-public-more aria-label="More options">•••</button>
       </header>
-      <div class="vz-pp-empty">Loading profile…</div>
+
+      <section class="vz-pp-hero">
+        <div class="vz-pp-avatar-ring">
+          <div class="vz-pp-avatar-inner">
+            ${
+              safeAvatar
+                ? `<img src="${safeAvatar}" alt="${escapeHtml(profile.name)}" decoding="async" onerror="this.remove();this.parentElement.innerHTML='<span class=\\'vz-pp-avatar-initials\\'>${initials}</span>';" />`
+                : `<span class="vz-pp-avatar-initials">${initials}</span>`
+            }
+          </div>
+        </div>
+        <h1 class="vz-pp-name-row"><span>${escapeHtml(profile.name)}</span></h1>
+        <div class="vz-pp-handle">${escapeHtml(profile.handle)}</div>
+        <div class="vz-pp-empty">Loading profile…</div>
+      </section>
+
+      <section class="vz-pp-grid">
+        <div class="vz-pp-tile" style="background:#f3f4f6;"></div>
+        <div class="vz-pp-tile" style="background:#f3f4f6;"></div>
+        <div class="vz-pp-tile" style="background:#f3f4f6;"></div>
+      </section>
     </div>
   `;
 }
@@ -395,7 +412,7 @@ function renderPublicProfileHtml(
       : renderGridHtml(videos, profile, "No public videos yet.");
 
   return `
-    <div class="vz-pp-shell" data-profile-uid="${escapeHtml(profile.uid)}">
+    <div class="vz-pp-shell" style="min-height:100vh;background:#ffffff;" data-profile-uid="${escapeHtml(profile.uid)}">
       <header class="vz-pp-topbar">
         <button type="button" class="vz-pp-icon-btn" data-public-back aria-label="Back">←</button>
         <div class="vz-pp-topbar-handle">${escapeHtml(profile.handle)}</div>
@@ -509,7 +526,7 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
 
   const targetUid = String(uid || fallbackUser?.uid || "").trim();
   if (!targetUid) {
-    container.innerHTML = `<div class="vz-pp-shell"><div class="vz-pp-empty">Creator profile not found.</div></div>`;
+    container.innerHTML = `<div class="vz-pp-shell" style="min-height:100vh;background:#ffffff;"><div class="vz-pp-empty">Creator profile not found.</div></div>`;
     return;
   }
 
@@ -617,7 +634,7 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
     document.getElementById("vz-public-player-backdrop")?.remove();
   };
 
-  container.innerHTML = renderLoadingHtml(currentProfile.handle);
+  container.innerHTML = renderLoadingHtml(currentProfile);
   container.querySelector("[data-public-back]")?.addEventListener("click", () => {
     if (typeof onBack === "function") {
       onBack();
