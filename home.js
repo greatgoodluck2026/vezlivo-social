@@ -314,7 +314,7 @@ function rebuildAvatarMap() {
 }
 
 function resolveIdentityProfile(item) {
-  const uidKey = normalizeUid(item?.uid || item?.authorUid);
+  const uidKey = normalizeUid(item?.uid || item?.authorUid || item?.userId);
   if (uidKey && identityMap.has(`uid:${uidKey}`)) {
     return identityMap.get(`uid:${uidKey}`) || null;
   }
@@ -339,7 +339,7 @@ function resolveIdentityProfile(item) {
 
 function resolveDisplayAuthor(item, fallback = "Creator") {
   const profile = resolveIdentityProfile(item);
-  const itemUid = normalizeUid(item?.uid || item?.authorUid);
+  const itemUid = normalizeUid(item?.uid || item?.authorUid || item?.userId);
   const itemEmail = normalizeEmail(item?.email);
   const itemHandle = normalizeHandle(item?.handle);
   const itemAuthor = String(item?.author || item?.name || "").trim().toLowerCase();
@@ -377,7 +377,7 @@ function resolveDisplayHandle(item, fallback = "@member") {
 
 function resolveAvatarSrc(item) {
   const profile = resolveIdentityProfile(item);
-  const uidKey = normalizeUid(profile?.uid || item?.uid || item?.authorUid);
+  const uidKey = normalizeUid(profile?.uid || item?.uid || item?.authorUid || item?.userId);
   const handleKey = normalizeHandle(profile?.handle || item?.handle);
   const emailKey = normalizeEmail(profile?.email || item?.email);
   const authorKey = String(profile?.name || item?.author || item?.name || "")
@@ -406,7 +406,7 @@ function resolveAvatarSrc(item) {
   if (
     (uidKey && currentUid && uidKey === currentUid) ||
     (emailKey && currentEmail && emailKey === currentEmail) ||
-    (handleKey && currentHandle && handleKey === currentHandle) ||
+    (handleKey && currentHandle && currentHandle === currentHandle) ||
     (!emailKey && !handleKey && authorKey && currentName && authorKey === currentName)
   ) {
     return getAnyAvatar(activeUser) || getAnyAvatar(savedProfile) || getAnyAvatar(stored) || "";
@@ -420,6 +420,26 @@ function resolveAvatarSrc(item) {
   }
 
   return getAnyAvatar(item);
+}
+
+function getPublicProfileAttrs(item) {
+  const profile = resolveIdentityProfile(item);
+  const uid = normalizeUid(profile?.uid || item?.uid || item?.authorUid || item?.userId);
+  const handle = normalizeHandle(profile?.handle || item?.handle);
+  const targetId = uid || handle;
+  if (!targetId) return "";
+
+  const name = resolveDisplayAuthor(item, "Member");
+  const avatar = resolveAvatarSrc(item);
+  return [
+    `data-open-public-profile="${escapeHtml(targetId)}"`,
+    uid ? `data-author-uid="${escapeHtml(uid)}"` : "",
+    `data-author-name="${escapeHtml(name)}"`,
+    handle ? `data-author-handle="${escapeHtml(handle)}"` : "",
+    avatar ? `data-author-avatar="${escapeHtml(avatar)}"` : ""
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function renderAvatarContent(item, fallbackName) {
@@ -794,22 +814,24 @@ function updateCardDomInPlace(listEl, kind, id, item) {
         ? cleanComments
             .map((c) => {
               const author = String(c.authorName || c.author || "Member").trim() || "Member";
-              const avatarSrc = resolveAvatarSrc({
+              const commentIdentity = {
                 uid: c.authorUid || c.uid,
                 handle: c.authorHandle || c.handle,
                 email: c.authorEmail || c.email,
                 author,
                 avatarUrl: c.authorAvatar || c.avatarUrl || c.avatar
-              });
+              };
+              const avatarSrc = resolveAvatarSrc(commentIdentity);
+              const commentProfileAttrs = getPublicProfileAttrs(commentIdentity);
               const initials = getInitials(author);
               const avatarHtml = avatarSrc
                 ? `<img class="vz-comment-avatar-img" src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(author)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span class="vz-comment-avatar-fallback" style="display:none;" aria-hidden="true">${escapeHtml(initials)}</span>`
                 : `<span class="vz-comment-avatar-fallback" aria-hidden="true">${escapeHtml(initials)}</span>`;
               return `
                 <div class="vz-comment-row comment-item">
-                  <div class="vz-comment-avatar">${avatarHtml}</div>
+                  <div class="vz-comment-avatar" ${commentProfileAttrs} style="cursor:pointer;">${avatarHtml}</div>
                   <div class="vz-comment-body">
-                    <div class="vz-comment-user">${escapeHtml(author)}</div>
+                    <div class="vz-comment-user" ${commentProfileAttrs} style="cursor:pointer;">${escapeHtml(author)}</div>
                     <div class="vz-comment-text">${escapeHtml(c.text || "")}</div>
                   </div>
                 </div>
@@ -1317,6 +1339,7 @@ function renderHomeExperience(
       const isTextReel = clip.mediaType === "text-reel";
       const bgStyle = clip.bgStyle || DEFAULT_TEXT_REEL_BG;
       const displayAuthor = resolveDisplayAuthor(clip, "Creator");
+      const clipProfileAttrs = getPublicProfileAttrs(clip);
       const clipWithCleanComments = { ...clip, commentsList: comments };
       const shouldAttachInitial =
         idx === 0 || (!q && lastWatchedClipId && String(clip.id) === String(lastWatchedClipId));
@@ -1360,7 +1383,7 @@ function renderHomeExperience(
           </div>
 
           <div class="reel-right-rail">
-            <div class="reel-avatar-wrap">
+            <div class="reel-avatar-wrap" ${clipProfileAttrs} style="cursor:pointer;">
               <div class="reel-avatar" style="overflow:hidden;">${renderAvatarContent(clip, displayAuthor)}</div>
               <span class="reel-follow-plus">+</span>
             </div>
@@ -1381,7 +1404,7 @@ function renderHomeExperience(
 
           <div class="reel-bottom-overlay">
             <div class="reel-author-row">
-              <span class="reel-author">${escapeHtml(displayAuthor)}</span>
+              <span class="reel-author" ${clipProfileAttrs} style="cursor:pointer;">${escapeHtml(displayAuthor)}</span>
               <span class="verified-badge">✓</span>
             </div>
             ${captionText ? `<p class="reel-caption">${escapeHtml(captionText)}</p>` : ""}
@@ -1403,13 +1426,14 @@ function renderHomeExperience(
       const comments = filterComments(item.commentsList);
       const shareCount = Number(item.shares || 0);
       const displayAuthor = resolveDisplayAuthor(item, "Member");
+      const postProfileAttrs = getPublicProfileAttrs(item);
       const postBodyText = cleanFeedCaption(item.text);
       const postWithCleanComments = { ...item, commentsList: comments };
 
       return `
         <article class="post-card" data-id="${escapeHtml(item.id)}" data-kind="post">
           <div class="post-header">
-            <div class="post-user">
+            <div class="post-user" ${postProfileAttrs} style="cursor:pointer;">
               <div class="avatar-circle" style="overflow:hidden;">${renderAvatarContent(item, displayAuthor)}</div>
               <div>
                 <div class="post-author">${escapeHtml(displayAuthor)} <span class="verified-badge">✓</span></div>
@@ -1443,7 +1467,9 @@ function renderHomeExperience(
   listEl.innerHTML = `${videoCardsHtml}${postCardsHtml}`;
 
   listEl
-    .querySelectorAll(".reel-right-rail, .reel-right-rail button, .like-btn, .favorite-btn, .comment-toggle-btn, .share-btn")
+    .querySelectorAll(
+      ".reel-right-rail, .reel-right-rail button, .like-btn, .favorite-btn, .comment-toggle-btn, .share-btn, .reel-avatar-wrap, .reel-author, .post-user, .vz-comment-avatar, .vz-comment-user"
+    )
     .forEach((el) => {
       ["pointerdown", "pointerup", "touchstart", "click"].forEach((evt) => {
         el.addEventListener(evt, (e) => {
