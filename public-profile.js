@@ -1,6 +1,8 @@
 import { getBackendUrl, getStoredAuthToken, readStoredSession } from "./platform.js";
 
 let activeCleanup = null;
+const posterFrameCache = new Map();
+const posterPending = new Set();
 
 const VERIFIED_BADGE_SVG = `
   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -57,6 +59,74 @@ function resolvePosterUrl(vid) {
   ).trim();
   if (!raw || raw.startsWith("blob:")) return "";
   return raw;
+}
+
+function captureVideoPoster(videoUrl, onFrame, isCancelled) {
+  if (!videoUrl || typeof document === "undefined") return;
+  if (posterFrameCache.has(videoUrl)) {
+    onFrame?.(posterFrameCache.get(videoUrl));
+    return;
+  }
+  if (posterPending.has(videoUrl)) return;
+  posterPending.add(videoUrl);
+
+  const vid = document.createElement("video");
+  vid.muted = true;
+  vid.playsInline = true;
+  vid.preload = "metadata";
+  vid.crossOrigin = "anonymous";
+
+  let done = false;
+  const finish = (dataUrl = "") => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    posterPending.delete(videoUrl);
+    try {
+      vid.pause();
+      vid.removeAttribute("src");
+      vid.load();
+    } catch (_) {}
+    if (dataUrl) {
+      posterFrameCache.set(videoUrl, dataUrl);
+      if (!isCancelled?.()) onFrame?.(dataUrl);
+    }
+  };
+
+  const timer = setTimeout(() => finish(""), 4500);
+
+  const snap = () => {
+    try {
+      if (!vid.videoWidth || !vid.videoHeight) return finish("");
+      const canvas = document.createElement("canvas");
+      const maxW = 360;
+      const scale = Math.min(1, maxW / vid.videoWidth);
+      canvas.width = Math.max(1, Math.round(vid.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(vid.videoHeight * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return finish("");
+      ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+      finish(canvas.toDataURL("image/jpeg", 0.72));
+    } catch (_) {
+      finish("");
+    }
+  };
+
+  vid.addEventListener(
+    "loadeddata",
+    () => {
+      try {
+        vid.currentTime = Math.min(0.25, (vid.duration || 1) * 0.1);
+      } catch (_) {
+        snap();
+      }
+    },
+    { once: true }
+  );
+  vid.addEventListener("seeked", snap, { once: true });
+  vid.addEventListener("error", () => finish(""), { once: true });
+
+  vid.src = videoUrl;
 }
 
 function pickPublicProfile(raw = {}, fallbackUid = "") {
@@ -162,14 +232,12 @@ function renderGridHtml(items, profile, emptyText) {
       const caption = String(vid?.caption || vid?.title || vid?.text || "").trim();
       const label = caption || `${profile.name} video ${idx + 1}`;
       const videoUrl = resolveVideoUrl(vid);
-      const posterUrl = resolvePosterUrl(vid);
+      const posterUrl = resolvePosterUrl(vid) || (videoUrl ? posterFrameCache.get(videoUrl) || "" : "");
       const likes = Number(vid?.likes ?? vid?.views ?? vid?.plays ?? 0) || 0;
 
       const mediaInner = posterUrl
         ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(label)}" loading="lazy" onerror="this.remove();" />`
-        : videoUrl
-          ? `<video src="${escapeHtml(videoUrl)}#t=0.05" preload="metadata" muted playsinline></video>`
-          : "";
+        : "";
 
       return `
         <button
@@ -180,7 +248,7 @@ function renderGridHtml(items, profile, emptyText) {
           data-public-video-url="${escapeHtml(videoUrl)}"
           aria-label="${escapeHtml(label)}"
         >
-          <span class="vz-pp-media-layer">${mediaInner}</span>
+          <span class="vz-pp-media-layer" data-poster-for="${escapeHtml(videoUrl)}">${mediaInner}</span>
           <span class="vz-pp-scrim"></span>
           <span class="vz-pp-play-icon">${PLAY_ICON_SVG}</span>
           <span class="vz-pp-tile-meta">
@@ -193,11 +261,37 @@ function renderGridHtml(items, profile, emptyText) {
     .join("");
 }
 
+function hydrateGridPosters(container, items, labelForItem, isCancelled) {
+  items.forEach((vid, idx) => {
+    const videoUrl = resolveVideoUrl(vid);
+    if (!videoUrl || resolvePosterUrl(vid) || posterFrameCache.has(videoUrl)) return;
+    const label = labelForItem(vid, idx);
+    captureVideoPoster(
+      videoUrl,
+      (dataUrl) => {
+        if (!container.isConnected || isCancelled()) return;
+        container
+          .querySelectorAll(`.vz-pp-media-layer[data-poster-for="${CSS.escape(videoUrl)}"]`)
+          .forEach((layer) => {
+            if (!layer.querySelector("img")) {
+              const img = document.createElement("img");
+              img.src = dataUrl;
+              img.alt = label;
+              img.loading = "lazy";
+              layer.appendChild(img);
+            }
+          });
+      },
+      isCancelled
+    );
+  });
+}
+
 function openVideoPlayerModal(vid, profile) {
   document.getElementById("vz-public-player-backdrop")?.remove();
 
   const videoUrl = resolveVideoUrl(vid);
-  const posterUrl = resolvePosterUrl(vid);
+  const posterUrl = resolvePosterUrl(vid) || (videoUrl ? posterFrameCache.get(videoUrl) || "" : "");
   const caption = String(vid?.caption || vid?.title || vid?.text || "").trim();
 
   const backdrop = document.createElement("div");
@@ -427,6 +521,7 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
   }
 
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  let cancelled = false;
   let isFollowing = false;
   let activeTab = "grid";
   let currentProfile = pickPublicProfile(fallbackUser || {}, targetUid);
@@ -438,6 +533,16 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
       isFollowing,
       activeTab
     });
+
+    const activeItems = activeTab === "tagged" ? taggedVideos : currentVideos;
+    hydrateGridPosters(
+      container,
+      activeItems,
+      (vid, idx) =>
+        String(vid?.caption || vid?.title || vid?.text || "").trim() ||
+        `${currentProfile.name} video ${idx + 1}`,
+      () => cancelled
+    );
 
     container.querySelector("[data-public-back]")?.addEventListener("click", () => {
       if (typeof onBack === "function") {
@@ -507,6 +612,7 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
   };
 
   activeCleanup = () => {
+    cancelled = true;
     controller?.abort();
     document.getElementById("vz-public-player-backdrop")?.remove();
   };
@@ -529,12 +635,12 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
 
   try {
     const loaded = await fetchPublicProfileData(apiBase, targetUid, token, controller?.signal);
-    if (!container.isConnected) return;
+    if (cancelled || !container.isConnected) return;
     currentProfile = loaded.profile;
     currentVideos = loaded.videos;
     renderAndBind();
   } catch (err) {
-    if (err?.name === "AbortError" || !container.isConnected) return;
+    if (err?.name === "AbortError" || cancelled || !container.isConnected) return;
     renderAndBind();
   }
 }
