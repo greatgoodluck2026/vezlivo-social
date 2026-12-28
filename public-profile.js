@@ -23,6 +23,10 @@ function normalizeHandle(raw) {
   return clean ? `@${clean}` : "@member";
 }
 
+function normalizeUid(raw) {
+  return String(raw || "").trim();
+}
+
 function formatCompact(num) {
   const n = Number(num || 0);
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
@@ -33,6 +37,18 @@ function formatCompact(num) {
 function getInitials(name) {
   const parts = String(name || "M").trim().split(/\s+/).filter(Boolean);
   return parts.map((p) => p[0]).join("").slice(0, 2).toUpperCase() || "M";
+}
+
+function pauseBackgroundMedia(exceptVideo = null) {
+  if (typeof document === "undefined") return;
+  document.querySelectorAll("video, audio").forEach((el) => {
+    if (exceptVideo && el === exceptVideo) return;
+    if (el.closest("#vz-public-player-backdrop")) return;
+    try {
+      el.muted = true;
+      if (!el.paused) el.pause();
+    } catch (_) {}
+  });
 }
 
 function resolveVideoUrl(vid) {
@@ -129,7 +145,7 @@ function captureVideoPoster(videoUrl, onFrame, isCancelled) {
 
 function pickPublicProfile(raw = {}, fallbackUid = "") {
   const src = raw?.user && typeof raw.user === "object" ? raw.user : raw;
-  const uid = String(src?.uid || src?.id || fallbackUid || "").trim();
+  const uid = normalizeUid(src?.uid || src?.id || fallbackUid);
   const name = String(src?.name || src?.displayName || "Member").trim() || "Member";
   const handle = normalizeHandle(src?.handle || src?.username || "");
   const bio = String(src?.bio || "").trim();
@@ -285,6 +301,8 @@ function openProfileVideoScroller(videos, startIndex, profile) {
   document.getElementById("vz-public-player-backdrop")?.remove();
   if (!Array.isArray(videos) || !videos.length) return;
 
+  pauseBackgroundMedia();
+
   let currentIndex = Math.max(0, Math.min(startIndex, videos.length - 1));
   let touchStartY = 0;
   let touchDeltaY = 0;
@@ -293,10 +311,10 @@ function openProfileVideoScroller(videos, startIndex, profile) {
   const backdrop = document.createElement("div");
   backdrop.id = "vz-public-player-backdrop";
   backdrop.style.cssText =
-    "position:fixed;inset:0;z-index:10000;background:#09090b;display:flex;flex-direction:column;justify-content:space-between;touch-action:none;user-select:none;";
+    "position:fixed;inset:0;z-index:10000;background:#09090b;display:grid;grid-template-rows:auto minmax(0,1fr) auto;width:100vw;height:100dvh;overflow:hidden;user-select:none;";
 
   backdrop.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;color:#fff;background:linear-gradient(180deg,rgba(0,0,0,0.75),rgba(0,0,0,0));z-index:2;">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;color:#fff;background:rgba(9,9,11,0.9);z-index:2;">
       <div style="display:flex;flex-direction:column;min-width:0;">
         <strong style="font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(profile.name)}</strong>
         <span style="font-size:12px;color:#d1d5db;">${escapeHtml(profile.handle)}</span>
@@ -307,13 +325,13 @@ function openProfileVideoScroller(videos, startIndex, profile) {
       </div>
     </div>
 
-    <div id="vz-player-stage" style="position:relative;flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:0 10px;">
-      <div id="vz-player-slide" style="width:100%;max-width:460px;height:100%;max-height:76vh;display:flex;flex-direction:column;justify-content:center;transition:transform 200ms ease,opacity 200ms ease;"></div>
+    <div id="vz-player-stage" style="position:relative;width:100%;height:100%;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:8px 12px;box-sizing:border-box;">
+      <div id="vz-player-slide" style="width:100%;max-width:460px;height:100%;display:flex;align-items:center;justify-content:center;transition:transform 200ms ease,opacity 200ms ease;"></div>
       <button type="button" id="vz-player-prev" aria-label="Previous video" style="position:absolute;right:14px;top:44%;transform:translateY(-50%);background:rgba(0,0,0,0.55);color:#fff;border:1px solid rgba(255,255,255,0.2);border-radius:999px;width:36px;height:36px;font-size:15px;cursor:pointer;">↑</button>
       <button type="button" id="vz-player-next" aria-label="Next video" style="position:absolute;right:14px;top:56%;transform:translateY(-50%);background:rgba(0,0,0,0.55);color:#fff;border:1px solid rgba(255,255,255,0.2);border-radius:999px;width:36px;height:36px;font-size:15px;cursor:pointer;">↓</button>
     </div>
 
-    <div id="vz-player-footer" style="padding:12px 16px 22px;color:#f3f4f6;background:linear-gradient(0deg,rgba(0,0,0,0.82),rgba(0,0,0,0));font-size:13px;line-height:1.45;"></div>
+    <div id="vz-player-footer" style="padding:10px 16px 20px;color:#f3f4f6;background:rgba(9,9,11,0.92);font-size:13px;line-height:1.45;z-index:2;"></div>
   `;
 
   document.body.appendChild(backdrop);
@@ -334,10 +352,14 @@ function openProfileVideoScroller(videos, startIndex, profile) {
     const views = resolveViewsCount(vid);
 
     if (counter) counter.textContent = `${currentIndex + 1} / ${videos.length}`;
-    if (prevBtn) prevBtn.disabled = currentIndex === 0;
-    if (nextBtn) nextBtn.disabled = currentIndex === videos.length - 1;
-    if (prevBtn) prevBtn.style.opacity = currentIndex === 0 ? "0.3" : "1";
-    if (nextBtn) nextBtn.style.opacity = currentIndex === videos.length - 1 ? "0.3" : "1";
+    if (prevBtn) {
+      prevBtn.disabled = currentIndex === 0;
+      prevBtn.style.opacity = currentIndex === 0 ? "0.3" : "1";
+    }
+    if (nextBtn) {
+      nextBtn.disabled = currentIndex === videos.length - 1;
+      nextBtn.style.opacity = currentIndex === videos.length - 1 ? "0.3" : "1";
+    }
 
     if (footer) {
       footer.innerHTML = `
@@ -351,7 +373,7 @@ function openProfileVideoScroller(videos, startIndex, profile) {
     if (!slide) return;
     slide.style.transition = "none";
     slide.style.opacity = "0";
-    slide.style.transform = `translateY(${direction ? direction * 36 : 0}px)`;
+    slide.style.transform = `translateY(${direction ? direction * 28 : 0}px)`;
 
     slide.innerHTML = videoUrl
       ? `<video
@@ -361,9 +383,14 @@ function openProfileVideoScroller(videos, startIndex, profile) {
            controls
            autoplay
            playsinline
-           style="width:100%;height:100%;max-height:76vh;object-fit:contain;border-radius:14px;background:#000;display:block;"
+           style="width:100%;height:100%;max-height:100%;object-fit:contain;border-radius:14px;background:#000;display:block;"
          ></video>`
       : `<div style="padding:36px 20px;text-align:center;color:#e5e7eb;font-size:14px;">Video stream is not available for this item.</div>`;
+
+    const activeVid = /** @type {HTMLVideoElement | null} */ (slide.querySelector("#vz-public-player-video"));
+    if (activeVid) {
+      activeVid.play().catch(() => {});
+    }
 
     requestAnimationFrame(() => {
       slide.style.transition = "transform 200ms ease,opacity 200ms ease";
@@ -618,14 +645,16 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
   if (!container) return;
   activeCleanup?.();
 
-  const targetUid = String(uid || fallbackUser?.uid || "").trim();
+  pauseBackgroundMedia();
+
+  const targetUid = normalizeUid(uid || fallbackUser?.uid);
   if (!targetUid) {
     container.innerHTML = `<div class="vz-pp-shell"><div class="vz-pp-empty">Creator profile not found.</div></div>`;
     return;
   }
 
   const session = readStoredSession?.() || null;
-  const myUid = String(session?.uid || "").trim();
+  const myUid = normalizeUid(session?.uid);
   if (myUid && myUid === targetUid) {
     window.dispatchEvent(new CustomEvent("vezlivo:open-own-profile", { detail: { uid: myUid } }));
     return;
