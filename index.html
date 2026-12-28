@@ -11,84 +11,18 @@
   <link rel="stylesheet" href="./styles.css?v=14" />
   <link rel="stylesheet" href="./comments.css?v=5" />
   <script>
-    window.__vzFatalError = null;
-
-    function vzShowRecovery(message, detail) {
-      window.__vzFatalError = { message, detail };
-      const splash = document.getElementById("splash-screen");
-      if (splash) splash.style.display = "none";
-
-      const box = document.getElementById("vz-recovery-overlay");
-      const msgEl = document.getElementById("vz-recovery-msg");
-      const detailEl = document.getElementById("vz-recovery-detail");
-      if (msgEl) msgEl.textContent = message || "The app could not finish starting.";
-      if (detailEl) detailEl.textContent = detail || "";
-      if (box) box.style.display = "flex";
-    }
-
     window.addEventListener("error", (e) => {
-      const target = e?.target;
-      const isAssetTag = target && (target.tagName === "SCRIPT" || target.tagName === "LINK" || target.tagName === "IMG");
-      const assetSrc = isAssetTag ? (target.src || target.href || "") : "";
-      const msg = e?.error?.message || e?.message || (assetSrc ? `Failed to load: ${assetSrc}` : "Unknown error");
-      const loc = assetSrc || `${e?.filename || ""}:${e?.lineno || ""}`;
+      const msg = e?.error?.message || e?.message || String(e || "Unknown error");
+      const loc = `${e?.filename || ""}:${e?.lineno || ""}`;
       console.error("Vezlivo window error:", msg, loc, e?.error || e);
-
-      if (isAssetTag && (assetSrc.includes("app.js") || assetSrc.includes("styles.css"))) {
-        vzShowRecovery("Failed to load app files.", `${msg} (${loc})`);
-      } else if (!window.__vzAppBooted && e?.error) {
-        vzShowRecovery("Startup error detected.", `${msg} (${loc})`);
-      }
-    }, true);
-
+    });
     window.addEventListener("unhandledrejection", (e) => {
       const reason = e?.reason?.message || e?.reason || "Unhandled rejection";
       console.error("Vezlivo unhandled rejection:", reason, e?.reason || e);
-      if (!window.__vzAppBooted) {
-        vzShowRecovery("Startup promise failed.", String(reason));
-      }
     });
-
-    // Watchdog: if app.js never finishes booting, don't trap user on splash forever
-    setTimeout(() => {
-      if (!window.__vzAppBooted) {
-        vzShowRecovery(
-          "App is taking too long to open.",
-          "A script may have failed to load or cached files may be out of date."
-        );
-      }
-    }, 6000);
   </script>
 </head>
 <body class="vz-purple-theme">
-  <!-- Recovery Overlay (hidden unless boot fails or stalls) -->
-  <div
-    id="vz-recovery-overlay"
-    style="display:none;position:fixed;inset:0;z-index:99999;background:#09090b;color:#fff;padding:24px;align-items:center;justify-content:center;text-align:center;font-family:system-ui,-apple-system,sans-serif;"
-  >
-    <div style="max-width:420px;width:100%;background:#141418;border:1px solid rgba(255,255,255,0.14);border-radius:18px;padding:22px;">
-      <h2 style="margin:0 0 8px;font-size:20px;">Vezlivo couldn't open</h2>
-      <p id="vz-recovery-msg" style="margin:0 0 8px;font-size:14px;color:#e4e4e7;"></p>
-      <pre id="vz-recovery-detail" style="margin:0 0 16px;padding:10px;border-radius:10px;background:#09090b;color:#fca5a5;font-size:12px;white-space:pre-wrap;word-break:break-word;text-align:left;"></pre>
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-        <button
-          type="button"
-          id="vz-reload-clean-btn"
-          style="padding:10px 16px;border-radius:12px;border:none;background:#fff;color:#09090b;font-weight:700;cursor:pointer;"
-        >
-          Reload &amp; Clear Cache
-        </button>
-        <button
-          type="button"
-          id="vz-reset-storage-btn"
-          style="padding:10px 16px;border-radius:12px;border:1px solid rgba(255,255,255,0.2);background:transparent;color:#fff;font-weight:600;cursor:pointer;"
-        >
-          Reset Session
-        </button>
-      </div>
-    </div>
-  </div>
-
   <!-- 2-Second Fullscreen Logo Splash -->
   <div id="splash-screen" class="splash-screen">
     <div class="splash-inner">
@@ -140,29 +74,6 @@
     </nav>
   </div>
 
-  <script>
-    document.getElementById("vz-reload-clean-btn")?.addEventListener("click", async () => {
-      try {
-        if ("serviceWorker" in navigator) {
-          const regs = await navigator.serviceWorker.getRegistrations();
-          await Promise.all(regs.map((r) => r.unregister()));
-        }
-        if ("caches" in window) {
-          const keys = await caches.keys();
-          await Promise.all(keys.map((k) => caches.delete(k)));
-        }
-      } catch (_) {}
-      const u = new URL(location.href);
-      u.searchParams.set("_boot", String(Date.now()));
-      location.replace(u.toString());
-    });
-
-    document.getElementById("vz-reset-storage-btn")?.addEventListener("click", () => {
-      try { sessionStorage.clear(); } catch (_) {}
-      try { localStorage.removeItem("vz_read_activity_ids_v1"); } catch (_) {}
-      location.reload();
-    });
-  </script>
   <script type="module" src="./app.js?v=20"></script>
 </body>
 </html>
