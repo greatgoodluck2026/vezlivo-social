@@ -1,3 +1,4 @@
+
 import { isItemLikedByUser } from "./likes.js";
 import { getBackendUrl, getStoredAuthToken, readStoredSession } from "./platform.js";
 
@@ -531,12 +532,12 @@ function collectActivityNotifications(
     const rawActor = n?.actorName || n?.actor || n?.handle || "";
     const actor = rawActor ? toCleanNickname(rawActor) : "Member";
     const rawTime = n?.createdAt || n?.time || n?.timestamp;
-    const itemKind = String(n?.itemKind || n?.kind || "video").toLowerCase();
+    const itemKind = String(n?.itemKind || (kind === "follow" || kind === "mention" ? "" : "video")).toLowerCase();
     const itemId = String(n?.itemId || "").trim();
     const matched = itemId
       ? mediaLookup.get(`${itemKind}:${itemId}`) || catalogCache.byId.get(`${itemKind}:${itemId}`)
       : null;
-    const isVideo = itemKind === "video";
+    const isVideo = itemKind !== "post";
     const videoTitle = String(n?.videoTitle || matched?.title || (isVideo ? "Video" : "Post")).trim();
     const quoteText = String(n?.detail || n?.thumbText || "").trim();
 
@@ -602,7 +603,7 @@ function collectActivityNotifications(
     const clipVideoUrl = normalizePlayableVideoUrl(clip.videoUrl || clip.src || clip.url || "");
     const clipPosterUrl = String(clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || "").trim();
     for (const [idx, c] of (Array.isArray(clip.commentsList) ? clip.commentsList : []).entries()) {
-      const commenterNickname = toCleanNickname(c.author || "Member");
+      const commenterNickname = toCleanNickname(c.author || c.authorName || "Member");
       const commentUid = c.id ?? c.createdAt ?? c.time ?? idx;
       const rawTime = c.createdAt || c.time || clip.createdAt || clip.time;
       pushUnique({
@@ -610,6 +611,7 @@ function collectActivityNotifications(
         kind: "comment",
         itemKind: "video",
         itemId: String(clip.id || ""),
+        commentId: String(c.id || ""),
         badge: "Comment",
         actor: commenterNickname,
         summary: `${commenterNickname} commented: "${c.text || label}"`,
@@ -649,7 +651,7 @@ function collectActivityNotifications(
     const label = String(post.text || "Post").slice(0, 48);
     const postPosterUrl = String(post.imageUrl || post.posterUrl || post.thumbUrl || "").trim();
     for (const [idx, c] of (Array.isArray(post.commentsList) ? post.commentsList : []).entries()) {
-      const commenterNickname = toCleanNickname(c.author || "Member");
+      const commenterNickname = toCleanNickname(c.author || c.authorName || "Member");
       const commentUid = c.id ?? c.createdAt ?? c.time ?? idx;
       const rawTime = c.createdAt || c.time || post.createdAt || post.time;
       pushUnique({
@@ -657,6 +659,7 @@ function collectActivityNotifications(
         kind: "comment",
         itemKind: "post",
         itemId: String(post.id || ""),
+        commentId: String(c.id || ""),
         badge: "Comment",
         actor: commenterNickname,
         summary: `${commenterNickname} commented: "${c.text || label}"`,
@@ -1350,20 +1353,22 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
   };
   window.addEventListener("vezlivo:like-toggled", onLikeToggled);
 
+  // FIX: Own comments are no longer excluded. Media details are recovered
+  // from the current feed so the Activity tile can display the thumbnail.
   const onCommentsChanged = (event) => {
     if (!container.isConnected) return;
+
     const detail = event?.detail || {};
     const comment = detail.comment;
+
     if (!comment?.id || comment.parentId) return;
 
     const activeUser = currentCtx.currentUser || readStoredSession?.() || null;
     const myUid = String(activeUser?.uid || "").trim().toLowerCase();
-    const actorUid = String(comment.authorUid || detail.actor?.uid || "").trim().toLowerCase();
-    if (myUid && actorUid && myUid === actorUid) return;
-
     const ownerUid = String(detail.ownerUid || "").trim().toLowerCase();
     const ownerHandle = normalizeHandle(detail.ownerHandle);
     const myHandle = normalizeHandle(activeUser?.handle);
+
     const isOwner = Boolean(
       (myUid && ownerUid && myUid === ownerUid) ||
         (myHandle && ownerHandle && myHandle === ownerHandle) ||
@@ -1372,25 +1377,78 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
 
     if (!isOwner) return;
 
-    const actorName = toCleanNickname(
-      comment.authorName || comment.author || detail.actor?.name || "Member"
+    const itemKind = String(detail.kind || detail.itemKind || "video").toLowerCase();
+    const itemId = String(detail.itemId || "").trim();
+
+    const mediaList = itemKind === "post" ? currentCtx.posts : currentCtx.clips;
+    const mediaItem = (Array.isArray(mediaList) ? mediaList : []).find(
+      (entry) => String(entry?.id || "") === itemId
     );
+
+    const actorName = toCleanNickname(
+      comment.authorName ||
+      comment.author ||
+      detail.actor?.name ||
+      activeUser?.name ||
+      activeUser?.handle ||
+      "Member"
+    );
+
+    const posterUrl = String(
+      detail.posterUrl ||
+      detail.thumbUrl ||
+      detail.thumbnailUrl ||
+      detail.imageUrl ||
+      mediaItem?.posterUrl ||
+      mediaItem?.thumbUrl ||
+      mediaItem?.thumbnailUrl ||
+      mediaItem?.imageUrl ||
+      ""
+    ).trim();
+
+    const videoUrl = normalizePlayableVideoUrl(
+      detail.videoUrl ||
+      detail.mediaUrl ||
+      mediaItem?.videoUrl ||
+      mediaItem?.src ||
+      mediaItem?.url ||
+      ""
+    );
+
+    const videoTitle = String(
+      detail.videoTitle ||
+      detail.thumbText ||
+      mediaItem?.caption ||
+      mediaItem?.text ||
+      mediaItem?.title ||
+      (itemKind === "post" ? "Post" : "Video")
+    ).trim();
+
     const entry = {
       id: `comment:${comment.id}`,
       type: "comment",
-      itemKind: detail.kind || "video",
-      itemId: String(detail.itemId || ""),
-      actorUid,
+      itemKind,
+      itemId,
+      commentId: String(comment.id),
+      actorUid: String(comment.authorUid || detail.actor?.uid || myUid || ""),
       actorName,
-      actorAvatar: comment.authorAvatar || detail.actor?.avatar || "",
-      videoTitle: detail.videoTitle || "",
+      actorAvatar: comment.authorAvatar || detail.actor?.avatar || activeUser?.avatar || "",
+      videoTitle,
+      videoUrl,
+      posterUrl,
       detail: String(comment.text || "").slice(0, 80),
-      thumbText: String(comment.text || "").slice(0, 80),
+      thumbText: videoTitle,
       createdAt: comment.createdAt || new Date().toISOString()
     };
-    sessionBackendNotifications = mergeActivityNotifications(sessionBackendNotifications, [entry]);
+
+    sessionBackendNotifications = mergeActivityNotifications(
+      sessionBackendNotifications,
+      [entry]
+    );
+
     renderActivityList(container, { preserveDraft: true, ...currentCtx });
   };
+
   window.addEventListener("vezlivo:comments-changed", onCommentsChanged);
 
   cleanupActivityListeners = () => {
