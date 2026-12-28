@@ -1,4 +1,4 @@
-/* publicProfile.css */
+/* publicprofile.css */
 .vz-pp-shell {
   --vz-accent: #7c4dff;
   --vz-accent-ring: linear-gradient(135deg, #8b5cf6 0%, #c084fc 52%, #f472b6 100%);
@@ -258,37 +258,91 @@
   background: var(--vz-accent);
 }
 
+/* Joined edge-to-edge 3-column video grid */
 .vz-pp-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  padding: 10px 12px 0;
+  gap: 2px;
+  padding: 0;
+  background: #ffffff;
 }
 
 .vz-pp-tile {
-  aspect-ratio: 4 / 3;
+  position: relative;
+  aspect-ratio: 3 / 4;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: 0;
   overflow: hidden;
-  background: #f3f4f6;
+  background: #18181b;
   cursor: pointer;
-  display: grid;
-  place-items: center;
+  display: block;
 }
 
-.vz-pp-tile img {
+.vz-pp-media-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(160deg, #27272a 0%, #111115 100%);
+}
+
+.vz-pp-media-layer img,
+.vz-pp-media-layer video {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
 
-.vz-pp-tile-fallback {
+.vz-pp-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.08) 45%, rgba(0, 0, 0, 0.65) 100%);
+  pointer-events: none;
+}
+
+.vz-pp-play-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.72);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.vz-pp-play-icon svg {
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+}
+
+.vz-pp-tile-meta {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #ffffff;
   font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: #6b7280;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.vz-pp-tile-caption {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .vz-pp-empty {
@@ -298,4 +352,3 @@
   color: var(--vz-muted);
   font-size: 14px;
 }
-
