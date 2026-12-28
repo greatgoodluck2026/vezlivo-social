@@ -112,7 +112,7 @@ function normalizeHandle(handle) {
 function extractSlugFromIdLikeString(raw) {
   let s = String(raw || "").trim();
   s = s.replace(/^(email|uid|user|id)[_:\s-]+/i, "").trim();
-  if (s.includes("@")) s = s.split("@")[0] || s;
+  if (s.includes("@")) s = s.split("@")[0] || "";
   return s.replace(/^@+/, "").trim();
 }
 
@@ -122,7 +122,7 @@ function toCleanNickname(rawVal) {
 
   let cleaned = original.replace(/^(email|uid|user|id)[_:\s-]+/i, "").trim();
   if (cleaned.includes("@") && !cleaned.includes(" ")) {
-    cleaned = cleaned.split("@")[0] || cleaned;
+    cleaned = cleaned.split("@")[0] || "";
   }
 
   cleaned = cleaned
@@ -341,7 +341,6 @@ function extractLikeActors(item, currentUser) {
     });
   }
 
-  // Intentionally do NOT synthesize a self-like notification when currentUser likes their own item
   void isItemLikedByUser;
 
   return actors;
@@ -406,72 +405,16 @@ export function markMessagesAsRead(messageIds = null) {
   saveIdSet(READ_CHATS_KEY, readChatIds);
 }
 
-function collectProfileDomThumbnails() {
-  const map = new Map();
-  if (typeof document === "undefined") return map;
-
-  document
-    .querySelectorAll(".vz-profile-tile[data-id], [data-video-id], [data-clip-id], [data-post-id]")
-    .forEach((el) => {
-      const kindAttr = String(el.getAttribute("data-kind") || "").toLowerCase();
-      const vid =
-        el.getAttribute("data-video-id") ||
-        el.getAttribute("data-clip-id") ||
-        (kindAttr === "video" ? el.getAttribute("data-id") : "");
-      const pid =
-        el.getAttribute("data-post-id") ||
-        (kindAttr === "post" ? el.getAttribute("data-id") : "");
-      const img = el.querySelector("img[src]");
-      const video = el.querySelector("video[poster]");
-      const poster =
-        el.getAttribute("data-poster-url") ||
-        video?.getAttribute("poster") ||
-        img?.getAttribute("src") ||
-        "";
-      if (!poster) return;
-      if (vid) {
-        const key = `video:${vid}`;
-        map.set(key, poster);
-        if (!catalogCache.byId.has(key)) {
-          catalogCache.byId.set(key, {
-            itemKind: "video",
-            itemId: String(vid),
-            videoUrl: "",
-            posterUrl: poster,
-            title: "Video"
-          });
-        }
-      }
-      if (pid) {
-        const key = `post:${pid}`;
-        map.set(key, poster);
-        if (!catalogCache.byId.has(key)) {
-          catalogCache.byId.set(key, {
-            itemKind: "post",
-            itemId: String(pid),
-            videoUrl: "",
-            posterUrl: poster,
-            title: "Post"
-          });
-        }
-      }
-    });
-
-  return map;
-}
-
 function buildMediaLookup(posts = [], clips = []) {
   const map = new Map();
   for (const clip of Array.isArray(clips) ? clips : []) {
     if (!clip?.id) continue;
     const videoUrl = String(clip.videoUrl || clip.src || clip.url || "").trim();
-    const posterUrl = String(clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || "").trim();
     const title = String(clip.caption || clip.text || clip.title || "Video").trim();
     const entry = {
       itemKind: "video",
       itemId: String(clip.id),
       videoUrl,
-      posterUrl,
       title,
       uid: clip.uid || clip.authorUid || "",
       authorUid: clip.authorUid || clip.uid || "",
@@ -480,7 +423,7 @@ function buildMediaLookup(posts = [], clips = []) {
       author: clip.author || ""
     };
     map.set(`video:${String(clip.id)}`, entry);
-    if (videoUrl || posterUrl) catalogCache.byId.set(`video:${String(clip.id)}`, entry);
+    if (videoUrl) catalogCache.byId.set(`video:${String(clip.id)}`, entry);
   }
   for (const post of Array.isArray(posts) ? posts : []) {
     if (!post?.id) continue;
@@ -488,7 +431,6 @@ function buildMediaLookup(posts = [], clips = []) {
       itemKind: "post",
       itemId: String(post.id),
       videoUrl: String(post.videoUrl || "").trim(),
-      posterUrl: String(post.imageUrl || post.posterUrl || post.thumbUrl || "").trim(),
       title: String(post.text || post.caption || "Post").trim(),
       uid: post.uid || post.authorUid || "",
       authorUid: post.authorUid || post.uid || "",
@@ -524,10 +466,9 @@ async function resolveFreshVideoMeta(item, signal = null, ownerKey = "", user = 
 
   if (id && catalogCache.byId.has(cacheKey)) {
     const cached = catalogCache.byId.get(cacheKey);
-    if (cached?.videoUrl || cached?.posterUrl) {
+    if (cached?.videoUrl) {
       return {
         videoUrl: cached.videoUrl || existingUrl,
-        posterUrl: item?.posterUrl || cached.posterUrl || "",
         title: item?.videoTitle || cached.title || ""
       };
     }
@@ -540,7 +481,6 @@ async function resolveFreshVideoMeta(item, signal = null, ownerKey = "", user = 
   if (!apiBase || !id) {
     return {
       videoUrl: existingUrl,
-      posterUrl: String(item?.posterUrl || "").trim(),
       title: String(item?.videoTitle || "").trim()
     };
   }
@@ -565,13 +505,11 @@ async function resolveFreshVideoMeta(item, signal = null, ownerKey = "", user = 
         for (const v of list) {
           if (!v?.id) continue;
           const vUrl = normalizePlayableVideoUrl(v.videoUrl || v.src || v.url || "");
-          const pUrl = String(v.posterUrl || v.thumbUrl || v.thumbnailUrl || "").trim();
-          if (!vUrl && !pUrl) continue;
+          if (!vUrl) continue;
           catalogCache.byId.set(`video:${String(v.id)}`, {
             itemKind: "video",
             itemId: String(v.id),
             videoUrl: vUrl,
-            posterUrl: pUrl,
             title: String(v.caption || v.text || v.title || "Video").trim(),
             uid: v.uid || v.authorUid || "",
             authorUid: v.authorUid || v.uid || "",
@@ -596,28 +534,8 @@ async function resolveFreshVideoMeta(item, signal = null, ownerKey = "", user = 
   const fresh = id ? catalogCache.byId.get(cacheKey) : null;
   return {
     videoUrl: fresh?.videoUrl || existingUrl,
-    posterUrl: String(item?.posterUrl || fresh?.posterUrl || "").trim(),
     title: String(item?.videoTitle || fresh?.title || "").trim()
   };
-}
-
-function getNotifActionIcon(kind) {
-  switch (String(kind || "").toLowerCase()) {
-    case "comment_like":
-      return "❤️";
-    case "like":
-      return "👍";
-    case "reply":
-      return "↩️";
-    case "comment":
-      return "💬";
-    case "follow":
-      return "➕";
-    case "mention":
-      return "@";
-    default:
-      return "▶";
-  }
 }
 
 function collectActivityNotifications(
@@ -635,7 +553,6 @@ function collectActivityNotifications(
   const seenIds = new Set();
   const readNotifIds = getReadNotifIds();
   const mediaLookup = buildMediaLookup(posts, clips);
-  const domThumbs = collectProfileDomThumbnails();
 
   const pushUnique = (item) => {
     const idStr = String(item.id);
@@ -687,18 +604,6 @@ function collectActivityNotifications(
           ? "Reply"
           : kind.charAt(0).toUpperCase() + kind.slice(1);
 
-    const domPoster = itemId ? domThumbs.get(`${itemKind}:${itemId}`) || "" : "";
-    const posterUrl = String(
-      n?.posterUrl ||
-        n?.thumbUrl ||
-        n?.thumbnailUrl ||
-        n?.imageUrl ||
-        n?.mediaPosterUrl ||
-        matched?.posterUrl ||
-        domPoster ||
-        ""
-    ).trim();
-
     pushUnique({
       id: n?.id || `srv-${kind}-${itemId || idx}-${actor}`,
       kind,
@@ -713,9 +618,7 @@ function collectActivityNotifications(
       videoTitle,
       timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 30_000,
       timeLabel: formatTimeAgo(rawTime),
-      thumbText: videoTitle,
       videoUrl: normalizePlayableVideoUrl(n?.videoUrl || n?.mediaUrl || matched?.videoUrl || ""),
-      posterUrl,
       read: Boolean(n?.read)
     });
   }
@@ -723,7 +626,6 @@ function collectActivityNotifications(
   for (const clip of Array.isArray(clips) ? clips : []) {
     const label = String(clip.caption || clip.text || "Video").trim();
     const clipVideoUrl = normalizePlayableVideoUrl(clip.videoUrl || clip.src || clip.url || "");
-    const clipPosterUrl = String(clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || "").trim();
     for (const [idx, c] of (Array.isArray(clip.commentsList) ? clip.commentsList : []).entries()) {
       const commenterNickname = toCleanNickname(c.author || "Member");
       const commentUid = c.id ?? c.createdAt ?? c.time ?? idx;
@@ -740,9 +642,7 @@ function collectActivityNotifications(
         videoTitle: label,
         timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 60_000,
         timeLabel: formatTimeAgo(rawTime),
-        thumbText: label,
         videoUrl: clipVideoUrl,
-        posterUrl: clipPosterUrl,
         read: Boolean(c.read)
       });
     }
@@ -760,9 +660,7 @@ function collectActivityNotifications(
         videoTitle: label,
         timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 90_000,
         timeLabel: formatTimeAgo(rawTime),
-        thumbText: label,
         videoUrl: clipVideoUrl,
-        posterUrl: clipPosterUrl,
         read: false
       });
     });
@@ -770,7 +668,6 @@ function collectActivityNotifications(
 
   for (const post of Array.isArray(posts) ? posts : []) {
     const label = String(post.text || "Post").slice(0, 48);
-    const postPosterUrl = String(post.imageUrl || post.posterUrl || post.thumbUrl || "").trim();
     for (const [idx, c] of (Array.isArray(post.commentsList) ? post.commentsList : []).entries()) {
       const commenterNickname = toCleanNickname(c.author || "Member");
       const commentUid = c.id ?? c.createdAt ?? c.time ?? idx;
@@ -787,8 +684,6 @@ function collectActivityNotifications(
         videoTitle: label,
         timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 60_000,
         timeLabel: formatTimeAgo(rawTime),
-        thumbText: label,
-        posterUrl: postPosterUrl,
         read: Boolean(c.read)
       });
     }
@@ -806,8 +701,6 @@ function collectActivityNotifications(
         videoTitle: label,
         timestamp: parseTimestamp(rawTime) ?? Date.now() - idx * 90_000,
         timeLabel: formatTimeAgo(rawTime),
-        thumbText: label,
-        posterUrl: postPosterUrl,
         read: false
       });
     });
@@ -932,17 +825,6 @@ function emitBadgeCounts(unreadMessages, unreadActivity) {
   );
 }
 
-function recoverEvictedImages(container) {
-  if (!container) return;
-  container.querySelectorAll("img[data-notif-img]").forEach((img) => {
-    const baseSrc = img.getAttribute("data-base-src") || img.getAttribute("src");
-    if (baseSrc && img.complete && img.naturalWidth === 0) {
-      const bust = baseSrc.includes("?") ? "&" : "?";
-      img.setAttribute("src", `${baseSrc}${bust}_r=${Date.now()}`);
-    }
-  });
-}
-
 function groupByDateBucket(items) {
   const buckets = new Map();
   for (const item of items) {
@@ -1014,50 +896,6 @@ function renderFilterPillsHtml() {
   `;
 }
 
-function renderNotificationMediaTileHtml(item) {
-  const isMediaNotif =
-    item.kind === "like" ||
-    item.kind === "comment" ||
-    item.kind === "reply" ||
-    item.kind === "comment_like";
-  const hasTarget = Boolean(item.itemId || item.videoUrl || item.posterUrl);
-  if (!hasTarget && !item.videoTitle && !isMediaNotif) return "";
-
-  const actionIcon = getNotifActionIcon(item.kind);
-  const label = escapeHtml(
-    String(item.videoTitle || (item.itemKind === "post" ? "Post" : "Video")).slice(0, 14)
-  );
-  const cursorStyle = hasTarget ? "pointer" : "default";
-  const baseBtn = `type="button" data-open-notif-media="${escapeHtml(item.id)}" aria-label="Open ${escapeHtml(item.itemKind || "video")}" style="width:52px;height:66px;border-radius:10px;background:linear-gradient(160deg,#27272a 0%,#111115 100%);border:1px solid rgba(255,255,255,0.18);padding:0;overflow:hidden;position:relative;flex-shrink:0;cursor:${cursorStyle};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#fff;"`;
-  const badgeHtml = `<span style="position:absolute;top:4px;left:4px;width:18px;height:18px;border-radius:999px;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;font-size:10px;pointer-events:none;">${actionIcon}</span>`;
-
-  if (item.posterUrl) {
-    const safePoster = escapeHtml(item.posterUrl);
-    return `
-      <button ${baseBtn}>
-        <img
-          data-notif-img="1"
-          data-base-src="${safePoster}"
-          src="${safePoster}"
-          alt="${label}"
-          decoding="async"
-          style="width:100%;height:100%;object-fit:cover;display:block;"
-          onerror="this.style.display='none';var fb=this.parentElement&&this.parentElement.querySelector('[data-tile-fallback]');if(fb)fb.style.display='flex';"
-        />
-        <span data-tile-fallback style="display:none;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0 4px;"><span style="font-size:15px;line-height:1;">${actionIcon}</span><span style="font-size:9px;font-weight:700;color:#e4e4e7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46px;">${label}</span></span>
-        ${badgeHtml}
-        <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(0,0,0,0.72));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
-      </button>
-    `;
-  }
-
-  return `
-    <button ${baseBtn}>
-      <span data-tile-fallback style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0 4px;"><span style="font-size:15px;line-height:1;">${actionIcon}</span><span style="font-size:9px;font-weight:700;color:#e4e4e7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46px;">${label}</span></span>
-    </button>
-  `;
-}
-
 function renderGroupedNotificationsHtml(items) {
   const filtered =
     activeFilter === "all"
@@ -1108,7 +946,6 @@ function renderGroupedNotificationsHtml(items) {
                         <span>${escapeHtml(item.timeLabel)}</span>
                       </div>
                     </div>
-                    ${renderNotificationMediaTileHtml(item)}
                   </article>
                 `;
               })
@@ -1264,14 +1101,12 @@ export function renderActivityList(
       (resolved) => {
         if (seqAtStart !== activityOpenSeq || !container.isConnected) return;
         const freshUrl = resolved.videoUrl || item.videoUrl || "";
-        const freshPoster = resolved.posterUrl || item.posterUrl || "";
         const freshTitle = resolved.title || item.videoTitle || "";
-        if (!freshUrl && !freshPoster && !freshTitle) return;
+        if (!freshUrl && !freshTitle) return;
 
         const mergedItem = {
           ...item,
           videoUrl: freshUrl,
-          posterUrl: freshPoster,
           videoTitle: freshTitle
         };
         window.dispatchEvent(
@@ -1280,7 +1115,6 @@ export function renderActivityList(
               id: mergedItem.itemId,
               kind: mergedItem.itemKind || "video",
               videoUrl: mergedItem.videoUrl,
-              posterUrl: mergedItem.posterUrl,
               commentId: mergedItem.commentId || "",
               sourcePage: "activity",
               item: mergedItem
@@ -1314,14 +1148,6 @@ export function renderActivityList(
     btn.addEventListener("click", () => {
       activeFilter = btn.getAttribute("data-activity-filter") || "all";
       renderActivityList(container, lastRenderArgs);
-    });
-  });
-
-  container.querySelectorAll("[data-open-notif-media]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const id = btn.getAttribute("data-open-notif-media");
-      openNotificationItem(notifById.get(String(id)));
     });
   });
 
@@ -1404,7 +1230,6 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     if (!container.isConnected) return;
     requestAnimationFrame(() => {
       if (!container.isConnected) return;
-      recoverEvictedImages(container);
       renderActivityList(container, { preserveDraft: true, ...(lastRenderArgs || currentCtx) });
     });
   };
@@ -1486,9 +1311,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
         actorName,
         actorAvatar: detail.actor?.avatar || "",
         videoUrl: detail.videoUrl || "",
-        posterUrl: detail.posterUrl || detail.thumbUrl || "",
         videoTitle: detail.videoTitle || detail.thumbText || "",
-        thumbText: detail.thumbText || "",
         createdAt: new Date().toISOString()
       };
       sessionBackendNotifications = mergeActivityNotifications(sessionBackendNotifications, [entry]);
@@ -1532,7 +1355,6 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
       actorAvatar: comment.authorAvatar || detail.actor?.avatar || "",
       videoTitle: detail.videoTitle || "",
       detail: String(comment.text || "").slice(0, 80),
-      thumbText: String(comment.text || "").slice(0, 80),
       createdAt: comment.createdAt || new Date().toISOString()
     };
     sessionBackendNotifications = mergeActivityNotifications(sessionBackendNotifications, [entry]);
