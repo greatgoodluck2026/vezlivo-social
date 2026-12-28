@@ -535,7 +535,8 @@ function collectActivityNotifications(
     : []
   ).entries()) {
     const kind = String(n?.type || n?.kind || "like").toLowerCase();
-    const actor = toCleanNickname(n?.actorName || n?.actor || n?.handle || "Member");
+    const rawActor = n?.actorName || n?.actor || n?.handle || "";
+    const actor = rawActor ? toCleanNickname(rawActor) : "Member";
     const rawTime = n?.createdAt || n?.time || n?.timestamp;
     const itemKind = String(n?.itemKind || n?.kind || "video").toLowerCase();
     const itemId = String(n?.itemId || "").trim();
@@ -575,6 +576,16 @@ function collectActivityNotifications(
           ? "Reply"
           : kind.charAt(0).toUpperCase() + kind.slice(1);
 
+    const posterUrl = String(
+      n?.posterUrl ||
+        n?.thumbUrl ||
+        n?.thumbnailUrl ||
+        n?.imageUrl ||
+        n?.mediaPosterUrl ||
+        matched?.posterUrl ||
+        ""
+    ).trim();
+
     pushUnique({
       id: n?.id || `srv-${kind}-${itemId || idx}-${actor}`,
       kind,
@@ -591,9 +602,7 @@ function collectActivityNotifications(
       timeLabel: formatTimeAgo(rawTime),
       thumbText: videoTitle,
       videoUrl: normalizePlayableVideoUrl(n?.videoUrl || n?.mediaUrl || matched?.videoUrl || ""),
-      posterUrl: String(
-        n?.posterUrl || n?.thumbUrl || n?.thumbnailUrl || matched?.posterUrl || ""
-      ).trim(),
+      posterUrl,
       read: Boolean(n?.read)
     });
   }
@@ -771,25 +780,55 @@ export function getUnreadActivityCount({
   return items.filter((item) => !item.read).length;
 }
 
+function syncReadNotificationsToBackend(ids) {
+  const cleanIds = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter(Boolean))];
+  if (!cleanIds.length) return;
+  const apiBase = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+  const token = String(getStoredAuthToken?.() || readStoredSession?.()?.token || "").trim();
+  if (!apiBase || !token) return;
+
+  void fetch(`${apiBase}/notifications/read`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({ ids: cleanIds }),
+    keepalive: true
+  }).catch(() => {});
+}
+
 export function markNotificationAsRead(notifId) {
   if (!notifId) return;
+  const idStr = String(notifId);
   const readNotifIds = getReadNotifIds();
-  readNotifIds.add(String(notifId));
+  readNotifIds.add(idStr);
   saveIdSet(READ_NOTIFS_KEY, readNotifIds);
+  syncReadNotificationsToBackend([idStr]);
 }
 
 export function markAllNotificationsAsRead(items = []) {
   const readNotifIds = getReadNotifIds();
+  const ids = [];
   items.forEach((item) => {
-    if (item?.id != null) readNotifIds.add(String(item.id));
+    if (item?.id != null) {
+      const idStr = String(item.id);
+      readNotifIds.add(idStr);
+      ids.push(idStr);
+    }
   });
   saveIdSet(READ_NOTIFS_KEY, readNotifIds);
+  syncReadNotificationsToBackend(ids);
 }
 
 function emitBadgeCounts(unreadMessages, unreadActivity) {
   window.dispatchEvent(
     new CustomEvent("vezlivo:activity-counts", {
-      detail: { unreadMessages, unreadActivity }
+      detail: {
+        unreadMessages,
+        unreadActivity,
+        totalUnread: unreadActivity
+      }
     })
   );
 }
