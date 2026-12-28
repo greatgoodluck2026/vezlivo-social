@@ -1,4 +1,3 @@
-
 import { isItemLikedByUser } from "./likes.js";
 import { getBackendUrl, getStoredAuthToken, readStoredSession } from "./platform.js";
 
