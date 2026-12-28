@@ -12,6 +12,7 @@
   min-height: 100vh;
   padding-bottom: 84px;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  overflow-x: clip;
 }
 
 .vz-pp-topbar {
@@ -117,6 +118,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .vz-pp-inline-badge svg {
@@ -128,6 +131,8 @@
   font-size: 15px;
   color: var(--vz-muted);
   margin-bottom: 10px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .vz-pp-bio {
@@ -136,6 +141,8 @@
   font-size: 14px;
   line-height: 1.45;
   color: #374151;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .vz-pp-stats {
@@ -274,7 +281,7 @@
   border: 0;
   border-radius: 0;
   overflow: hidden;
-  background: #18181b;
+  background: #e5e7eb;
   cursor: pointer;
   display: block;
 }
@@ -289,7 +296,7 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  background: linear-gradient(160deg, #27272a 0%, #111115 100%);
+  background: linear-gradient(160deg, #e5e7eb 0%, #d1d5db 100%);
 }
 
 .vz-pp-media-layer img,
@@ -305,9 +312,9 @@
   inset: 0;
   background: linear-gradient(
     180deg,
-    rgba(0, 0, 0, 0.14) 0%,
-    rgba(0, 0, 0, 0.04) 55%,
-    rgba(0, 0, 0, 0.68) 100%
+    rgba(0, 0, 0, 0.04) 0%,
+    rgba(0, 0, 0, 0.02) 55%,
+    rgba(0, 0, 0, 0.58) 100%
   );
   pointer-events: none;
 }
@@ -333,4 +340,14 @@
   text-align: center;
   color: var(--vz-muted);
   font-size: 14px;
+}
+
+html.vz-public-profile-open,
+body.vz-public-profile-active {
+  background: #ffffff;
+  overscroll-behavior-y: none;
+}
+
+body.vz-public-profile-active #app-view {
+  background: #ffffff;
 }
