@@ -75,5 +75,101 @@
   </div>
 
   <script type="module" src="./app.js?v=20"></script>
+
+  <script>
+  (() => {
+    if (!/[?&]debug=1\b/.test(location.search)) return;
+
+    const panel = document.createElement("div");
+    panel.id = "vz-diag-panel";
+    panel.style.cssText =
+      "position:fixed;left:8px;right:8px;bottom:76px;z-index:100000;max-height:42vh;overflow:auto;" +
+      "background:rgba(9,9,11,0.96);color:#e4e4e7;border:1px solid rgba(255,255,255,0.22);" +
+      "border-radius:12px;padding:10px;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;";
+    panel.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+        <strong>Vezlivo Activity Diag</strong>
+        <div style="display:flex;gap:6px;">
+          <button id="vz-diag-run" type="button" style="padding:2px 8px;border-radius:6px;border:none;background:#fff;color:#09090b;font-weight:700;">Run</button>
+          <button id="vz-diag-hide" type="button" style="padding:2px 8px;border-radius:6px;border:1px solid #52525b;background:none;color:#fff;">✕</button>
+        </div>
+      </div>
+      <pre id="vz-diag-out" style="margin:0;white-space:pre-wrap;word-break:break-word;">Tap Run after opening Activity…</pre>
+    `;
+    document.body.appendChild(panel);
+
+    const out = panel.querySelector("#vz-diag-out");
+    const recentNotifs = [];
+
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const url = String(args[0]?.url || args[0] || "");
+      const res = await origFetch(...args);
+      if (url.includes("/notifications")) {
+        res.clone().json().then((data) => {
+          const list = Array.isArray(data?.notifications) ? data.notifications : Array.isArray(data) ? data : [];
+          recentNotifs.length = 0;
+          recentNotifs.push(...list.slice(0, 8));
+        }).catch(() => {});
+      }
+      return res;
+    };
+
+    const brokenImgs = [];
+    document.addEventListener("error", (e) => {
+      const t = e.target;
+      if (t && t.tagName === "IMG" && t.hasAttribute("data-notif-img")) {
+        brokenImgs.push(t.getAttribute("src") || "(empty)");
+      }
+    }, true);
+
+    async function runDiag() {
+      const scripts = [...document.scripts].map((s) => s.src).filter(Boolean);
+      const tiles = [...document.querySelectorAll(".vz-profile-tile")];
+      const notifImgs = [...document.querySelectorAll("img[data-notif-img]")];
+      const sessionKeys = Object.keys(sessionStorage).filter((k) => k.includes("vz") || k.includes("vezlivo"));
+
+      let swInfo = "none";
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        swInfo = regs.map((r) => r.active?.scriptURL || r.installing?.scriptURL || "registered").join(", ") || "none";
+      }
+
+      const summary = {
+        url: location.href,
+        sw: swInfo,
+        scripts,
+        profileTilesInDom: tiles.length,
+        sampleTileAttrs: tiles.slice(0, 3).map((el) => ({
+          kind: el.getAttribute("data-kind"),
+          id: el.getAttribute("data-id"),
+          hasImg: Boolean(el.querySelector("img")),
+          hasVideo: Boolean(el.querySelector("video"))
+        })),
+        notifImgsInDom: notifImgs.map((img) => ({
+          src: img.getAttribute("src"),
+          complete: img.complete,
+          naturalWidth: img.naturalWidth
+        })),
+        brokenImgs: brokenImgs.slice(-5),
+        sessionKeys,
+        sampleNotifications: recentNotifs.map((n) => ({
+          id: n?.id,
+          type: n?.type || n?.kind,
+          itemKind: n?.itemKind,
+          itemId: n?.itemId,
+          posterUrl: n?.posterUrl || n?.thumbUrl || n?.thumbnailUrl || "",
+          actorUid: n?.actorUid || "",
+          actorName: n?.actorName || n?.actor || ""
+        }))
+      };
+
+      out.textContent = JSON.stringify(summary, null, 2);
+    }
+
+    panel.querySelector("#vz-diag-run").addEventListener("click", runDiag);
+    panel.querySelector("#vz-diag-hide").addEventListener("click", () => panel.remove());
+  })();
+  </script>
 </body>
 </html>
