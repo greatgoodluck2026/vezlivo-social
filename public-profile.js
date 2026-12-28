@@ -281,56 +281,105 @@ function hydrateGridPosters(container, items, labelForItem, isCancelled) {
   });
 }
 
-function openVideoPlayerModal(vid, profile) {
+function openProfileVideoScroller(videos, startIndex, profile) {
   document.getElementById("vz-public-player-backdrop")?.remove();
+  if (!Array.isArray(videos) || !videos.length) return;
 
-  const videoUrl = resolveVideoUrl(vid);
-  const posterUrl = resolvePosterUrl(vid) || (videoUrl ? posterFrameCache.get(videoUrl) || "" : "");
-  const caption = String(vid?.caption || vid?.title || vid?.text || "").trim();
+  let currentIndex = Math.max(0, Math.min(startIndex, videos.length - 1));
+  let touchStartY = 0;
+  let touchDeltaY = 0;
+  let wheelLock = false;
 
   const backdrop = document.createElement("div");
   backdrop.id = "vz-public-player-backdrop";
   backdrop.style.cssText =
-    "position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;";
+    "position:fixed;inset:0;z-index:10000;background:#09090b;display:flex;flex-direction:column;justify-content:space-between;touch-action:none;user-select:none;";
 
   backdrop.innerHTML = `
-    <div style="width:100%;max-width:440px;display:flex;align-items:center;justify-content:space-between;color:#fff;margin-bottom:12px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;color:#fff;background:linear-gradient(180deg,rgba(0,0,0,0.75),rgba(0,0,0,0));z-index:2;">
       <div style="display:flex;flex-direction:column;min-width:0;">
         <strong style="font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(profile.name)}</strong>
         <span style="font-size:12px;color:#d1d5db;">${escapeHtml(profile.handle)}</span>
       </div>
-      <div style="display:flex;gap:8px;">
-        <button type="button" id="vz-player-feed-btn" style="background:#7c4dff;color:#fff;border:none;border-radius:999px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer;">Open in Feed</button>
-        <button type="button" id="vz-player-close-btn" aria-label="Close video" style="background:rgba(255,255,255,0.16);color:#fff;border:none;border-radius:999px;width:34px;height:34px;font-size:16px;cursor:pointer;">✕</button>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span id="vz-player-counter" style="font-size:12px;font-weight:700;color:#e5e7eb;background:rgba(255,255,255,0.14);padding:4px 10px;border-radius:999px;"></span>
+        <button type="button" id="vz-player-close-btn" aria-label="Close video" style="background:rgba(255,255,255,0.18);color:#fff;border:none;border-radius:999px;width:36px;height:36px;font-size:16px;cursor:pointer;">✕</button>
       </div>
     </div>
 
-    <div style="width:100%;max-width:440px;max-height:74vh;border-radius:16px;overflow:hidden;background:#09090b;display:flex;align-items:center;justify-content:center;">
-      ${
-        videoUrl
-          ? `<video
-               id="vz-public-player-video"
-               src="${escapeHtml(videoUrl)}"
-               ${posterUrl ? `poster="${escapeHtml(posterUrl)}"` : ""}
-               controls
-               autoplay
-               playsinline
-               style="width:100%;max-height:74vh;object-fit:contain;display:block;"
-             ></video>`
-          : `<div style="padding:36px 20px;text-align:center;color:#e5e7eb;font-size:14px;">Video stream is not available for this item.</div>`
-      }
+    <div id="vz-player-stage" style="position:relative;flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:0 10px;">
+      <div id="vz-player-slide" style="width:100%;max-width:460px;height:100%;max-height:76vh;display:flex;flex-direction:column;justify-content:center;transition:transform 200ms ease,opacity 200ms ease;"></div>
+      <button type="button" id="vz-player-prev" aria-label="Previous video" style="position:absolute;right:14px;top:44%;transform:translateY(-50%);background:rgba(0,0,0,0.55);color:#fff;border:1px solid rgba(255,255,255,0.2);border-radius:999px;width:36px;height:36px;font-size:15px;cursor:pointer;">↑</button>
+      <button type="button" id="vz-player-next" aria-label="Next video" style="position:absolute;right:14px;top:56%;transform:translateY(-50%);background:rgba(0,0,0,0.55);color:#fff;border:1px solid rgba(255,255,255,0.2);border-radius:999px;width:36px;height:36px;font-size:15px;cursor:pointer;">↓</button>
     </div>
 
-    ${
-      caption
-        ? `<p style="width:100%;max-width:440px;margin:12px 0 0;color:#f3f4f6;font-size:13px;line-height:1.45;">${escapeHtml(caption)}</p>`
-        : ""
-    }
+    <div id="vz-player-footer" style="padding:12px 16px 22px;color:#f3f4f6;background:linear-gradient(0deg,rgba(0,0,0,0.82),rgba(0,0,0,0));font-size:13px;line-height:1.45;"></div>
   `;
 
   document.body.appendChild(backdrop);
 
+  const stage = backdrop.querySelector("#vz-player-stage");
+  const slide = /** @type {HTMLElement | null} */ (backdrop.querySelector("#vz-player-slide"));
+  const counter = backdrop.querySelector("#vz-player-counter");
+  const footer = backdrop.querySelector("#vz-player-footer");
+  const prevBtn = /** @type {HTMLButtonElement | null} */ (backdrop.querySelector("#vz-player-prev"));
+  const nextBtn = /** @type {HTMLButtonElement | null} */ (backdrop.querySelector("#vz-player-next"));
+
+  const renderSlide = (index, direction = 0) => {
+    currentIndex = Math.max(0, Math.min(index, videos.length - 1));
+    const vid = videos[currentIndex];
+    const videoUrl = resolveVideoUrl(vid);
+    const posterUrl = resolvePosterUrl(vid) || (videoUrl ? posterFrameCache.get(videoUrl) || "" : "");
+    const caption = String(vid?.caption || vid?.title || vid?.text || "").trim();
+    const views = resolveViewsCount(vid);
+
+    if (counter) counter.textContent = `${currentIndex + 1} / ${videos.length}`;
+    if (prevBtn) prevBtn.disabled = currentIndex === 0;
+    if (nextBtn) nextBtn.disabled = currentIndex === videos.length - 1;
+    if (prevBtn) prevBtn.style.opacity = currentIndex === 0 ? "0.3" : "1";
+    if (nextBtn) nextBtn.style.opacity = currentIndex === videos.length - 1 ? "0.3" : "1";
+
+    if (footer) {
+      footer.innerHTML = `
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;color:#d1d5db;font-size:12px;font-weight:700;">
+          <span>▶ ${escapeHtml(formatCompact(views))} views</span>
+        </div>
+        ${caption ? `<div>${escapeHtml(caption)}</div>` : ""}
+      `;
+    }
+
+    if (!slide) return;
+    slide.style.transition = "none";
+    slide.style.opacity = "0";
+    slide.style.transform = `translateY(${direction ? direction * 36 : 0}px)`;
+
+    slide.innerHTML = videoUrl
+      ? `<video
+           id="vz-public-player-video"
+           src="${escapeHtml(videoUrl)}"
+           ${posterUrl ? `poster="${escapeHtml(posterUrl)}"` : ""}
+           controls
+           autoplay
+           playsinline
+           style="width:100%;height:100%;max-height:76vh;object-fit:contain;border-radius:14px;background:#000;display:block;"
+         ></video>`
+      : `<div style="padding:36px 20px;text-align:center;color:#e5e7eb;font-size:14px;">Video stream is not available for this item.</div>`;
+
+    requestAnimationFrame(() => {
+      slide.style.transition = "transform 200ms ease,opacity 200ms ease";
+      slide.style.opacity = "1";
+      slide.style.transform = "translateY(0)";
+    });
+  };
+
+  const step = (delta) => {
+    const nextIdx = currentIndex + delta;
+    if (nextIdx < 0 || nextIdx >= videos.length) return;
+    renderSlide(nextIdx, delta);
+  };
+
   const closePlayer = () => {
+    window.removeEventListener("keydown", onKeyDown);
     const vidEl = /** @type {HTMLVideoElement | null} */ (backdrop.querySelector("#vz-public-player-video"));
     if (vidEl) {
       try {
@@ -342,24 +391,69 @@ function openVideoPlayerModal(vid, profile) {
     backdrop.remove();
   };
 
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") closePlayer();
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      step(1);
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      step(-1);
+    }
+  };
+
+  window.addEventListener("keydown", onKeyDown);
   backdrop.querySelector("#vz-player-close-btn")?.addEventListener("click", closePlayer);
-  backdrop.addEventListener("click", (e) => {
-    if (e.target === backdrop) closePlayer();
+  prevBtn?.addEventListener("click", () => step(-1));
+  nextBtn?.addEventListener("click", () => step(1));
+
+  stage?.addEventListener(
+    "touchstart",
+    (e) => {
+      touchStartY = e.touches[0]?.clientY || 0;
+      touchDeltaY = 0;
+    },
+    { passive: true }
+  );
+  stage?.addEventListener(
+    "touchmove",
+    (e) => {
+      const y = e.touches[0]?.clientY || 0;
+      touchDeltaY = y - touchStartY;
+      if (slide && Math.abs(touchDeltaY) > 8) {
+        slide.style.transition = "none";
+        slide.style.transform = `translateY(${touchDeltaY * 0.35}px)`;
+      }
+    },
+    { passive: true }
+  );
+  stage?.addEventListener("touchend", () => {
+    if (touchDeltaY < -65 && currentIndex < videos.length - 1) {
+      step(1);
+    } else if (touchDeltaY > 65 && currentIndex > 0) {
+      step(-1);
+    } else if (slide) {
+      slide.style.transition = "transform 180ms ease";
+      slide.style.transform = "translateY(0)";
+    }
+    touchDeltaY = 0;
   });
-  backdrop.querySelector("#vz-player-feed-btn")?.addEventListener("click", () => {
-    const id = String(vid?.id || "");
-    closePlayer();
-    window.dispatchEvent(
-      new CustomEvent("vezlivo:open-item", {
-        detail: {
-          id,
-          kind: "video",
-          videoUrl,
-          sourcePage: "public-profile"
-        }
-      })
-    );
-  });
+
+  stage?.addEventListener(
+    "wheel",
+    (e) => {
+      if (wheelLock || Math.abs(e.deltaY) < 28) return;
+      wheelLock = true;
+      step(e.deltaY > 0 ? 1 : -1);
+      setTimeout(() => {
+        wheelLock = false;
+      }, 320);
+    },
+    { passive: true }
+  );
+
+  renderSlide(currentIndex, 0);
 }
 
 function renderLoadingHtml(profile) {
@@ -367,7 +461,7 @@ function renderLoadingHtml(profile) {
   const safeAvatar = escapeHtml(profile.avatarUrl);
 
   return `
-    <div class="vz-pp-shell" style="min-height:100vh;background:#ffffff;">
+    <div class="vz-pp-shell">
       <header class="vz-pp-topbar">
         <button type="button" class="vz-pp-icon-btn" data-public-back aria-label="Back">←</button>
         <div class="vz-pp-topbar-handle">${escapeHtml(profile.handle)}</div>
@@ -390,9 +484,9 @@ function renderLoadingHtml(profile) {
       </section>
 
       <section class="vz-pp-grid">
-        <div class="vz-pp-tile" style="background:#f3f4f6;"></div>
-        <div class="vz-pp-tile" style="background:#f3f4f6;"></div>
-        <div class="vz-pp-tile" style="background:#f3f4f6;"></div>
+        <div class="vz-pp-tile vz-pp-tile--skeleton"></div>
+        <div class="vz-pp-tile vz-pp-tile--skeleton"></div>
+        <div class="vz-pp-tile vz-pp-tile--skeleton"></div>
       </section>
     </div>
   `;
@@ -412,7 +506,7 @@ function renderPublicProfileHtml(
       : renderGridHtml(videos, profile, "No public videos yet.");
 
   return `
-    <div class="vz-pp-shell" style="min-height:100vh;background:#ffffff;" data-profile-uid="${escapeHtml(profile.uid)}">
+    <div class="vz-pp-shell" data-profile-uid="${escapeHtml(profile.uid)}">
       <header class="vz-pp-topbar">
         <button type="button" class="vz-pp-icon-btn" data-public-back aria-label="Back">←</button>
         <div class="vz-pp-topbar-handle">${escapeHtml(profile.handle)}</div>
@@ -526,7 +620,7 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
 
   const targetUid = String(uid || fallbackUser?.uid || "").trim();
   if (!targetUid) {
-    container.innerHTML = `<div class="vz-pp-shell" style="min-height:100vh;background:#ffffff;"><div class="vz-pp-empty">Creator profile not found.</div></div>`;
+    container.innerHTML = `<div class="vz-pp-shell"><div class="vz-pp-empty">Creator profile not found.</div></div>`;
     return;
   }
 
@@ -537,6 +631,8 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
     return;
   }
 
+  document.body.classList.add("vz-public-profile-active");
+
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   let cancelled = false;
   let isFollowing = false;
@@ -544,6 +640,16 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
   let currentProfile = pickPublicProfile(fallbackUser || {}, targetUid);
   let currentVideos = [];
   let taggedVideos = [];
+
+  const bindBack = () => {
+    container.querySelector("[data-public-back]")?.addEventListener("click", () => {
+      if (typeof onBack === "function") {
+        onBack();
+      } else {
+        window.dispatchEvent(new CustomEvent("vezlivo:close-public-profile"));
+      }
+    });
+  };
 
   const renderAndBind = () => {
     container.innerHTML = renderPublicProfileHtml(currentProfile, currentVideos, taggedVideos, {
@@ -561,13 +667,7 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
       () => cancelled
     );
 
-    container.querySelector("[data-public-back]")?.addEventListener("click", () => {
-      if (typeof onBack === "function") {
-        onBack();
-      } else {
-        window.dispatchEvent(new CustomEvent("vezlivo:close-public-profile"));
-      }
-    });
+    bindBack();
 
     container.querySelectorAll("[data-public-more]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -611,19 +711,8 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
       btn.addEventListener("click", () => {
         const idx = Number(btn.getAttribute("data-public-video-index") || 0);
         const list = activeTab === "tagged" ? taggedVideos : currentVideos;
-        const vid = list[idx];
-        if (!vid) return;
-        openVideoPlayerModal(vid, currentProfile);
-        window.dispatchEvent(
-          new CustomEvent("vezlivo:open-item", {
-            detail: {
-              id: String(vid?.id || ""),
-              kind: "video",
-              videoUrl: resolveVideoUrl(vid),
-              sourcePage: "public-profile"
-            }
-          })
-        );
+        if (!list[idx]) return;
+        openProfileVideoScroller(list, idx, currentProfile);
       });
     });
   };
@@ -631,17 +720,12 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
   activeCleanup = () => {
     cancelled = true;
     controller?.abort();
+    document.body.classList.remove("vz-public-profile-active");
     document.getElementById("vz-public-player-backdrop")?.remove();
   };
 
   container.innerHTML = renderLoadingHtml(currentProfile);
-  container.querySelector("[data-public-back]")?.addEventListener("click", () => {
-    if (typeof onBack === "function") {
-      onBack();
-    } else {
-      window.dispatchEvent(new CustomEvent("vezlivo:close-public-profile"));
-    }
-  });
+  bindBack();
 
   const apiBase = String(getBackendUrl?.() || "").replace(/\/+$/, "");
   const token = String(getStoredAuthToken?.() || session?.token || "").trim();
