@@ -416,9 +416,9 @@ async function resolveFreshVideoMeta(item, signal = null, ownerKey = "") {
 
   if (id && catalogCache.byId.has(cacheKey)) {
     const cached = catalogCache.byId.get(cacheKey);
-    if (cached?.videoUrl) {
+    if (cached?.videoUrl || cached?.posterUrl) {
       return {
-        videoUrl: cached.videoUrl,
+        videoUrl: cached.videoUrl || existingUrl,
         posterUrl: item?.posterUrl || cached.posterUrl || "",
         title: item?.videoTitle || cached.title || ""
       };
@@ -451,12 +451,13 @@ async function resolveFreshVideoMeta(item, signal = null, ownerKey = "") {
         for (const v of list) {
           if (!v?.id) continue;
           const vUrl = normalizePlayableVideoUrl(v.videoUrl || v.src || v.url || "");
-          if (!vUrl) continue;
+          const pUrl = String(v.posterUrl || v.thumbUrl || v.thumbnailUrl || "").trim();
+          if (!vUrl && !pUrl) continue;
           catalogCache.byId.set(`video:${String(v.id)}`, {
             itemKind: "video",
             itemId: String(v.id),
             videoUrl: vUrl,
-            posterUrl: String(v.posterUrl || v.thumbUrl || v.thumbnailUrl || "").trim(),
+            posterUrl: pUrl,
             title: String(v.caption || v.text || v.title || "Video").trim()
           });
         }
@@ -936,7 +937,11 @@ function renderNotificationMediaTileHtml(item) {
 
 function renderGroupedNotificationsHtml(items) {
   const filtered =
-    activeFilter === "all" ? items : items.filter((item) => item.kind === activeFilter);
+    activeFilter === "all"
+      ? items
+      : activeFilter === "comment"
+        ? items.filter((item) => item.kind === "comment" || item.kind === "comment_like")
+        : items.filter((item) => item.kind === activeFilter);
 
   if (!filtered.length) {
     return `<div class="empty-state" style="margin:0 12px;">No ${activeFilter === "all" ? "activity" : `${activeFilter}s`} yet.</div>`;
@@ -1405,7 +1410,11 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
 
   if (typeof onSyncFeed === "function") {
     const synced = await onSyncFeed();
-    if (synced && container.isConnected) {
+    if (synced && typeof synced === "object" && container.isConnected) {
+      currentCtx.posts = synced.posts || currentCtx.posts;
+      currentCtx.clips = synced.clips || currentCtx.clips;
+      currentCtx.follows = synced.follows || currentCtx.follows;
+      currentCtx.mentions = synced.mentions || currentCtx.mentions;
       renderActivityList(container, { preserveDraft: true, ...currentCtx });
     }
   }
