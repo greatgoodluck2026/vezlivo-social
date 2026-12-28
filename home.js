@@ -266,17 +266,17 @@ function resetIdentityAndAvatarMaps() {
   knownAvatarEmails = new Set();
 }
 
-function registerIdentityRecord(rec) {
+function registerIdentityRecord(rec, { isCurrentUser = false } = {}) {
   if (!rec || typeof rec !== "object") return;
   const name = String(rec.name || rec.author || "").trim();
   const handle = normalizeHandle(rec.handle);
   const email = normalizeEmail(rec.email);
-  const uid = normalizeUid(rec.uid || rec.id || rec.userId);
+  const uid = normalizeUid(rec.uid || rec.authorUid || rec.userId || (!isCurrentUser ? rec.id : ""));
 
   const existingByUid = uid ? identityMap.get(`uid:${uid}`) : null;
-  const existingByEmail = email ? identityMap.get(`email:${email}`) : null;
   const existingByHandle = handle ? identityMap.get(`handle:${handle}`) : null;
-  const base = existingByUid || existingByEmail || existingByHandle || {};
+  const existingByEmail = !uid && !handle && email ? identityMap.get(`email:${email}`) : null;
+  const base = existingByUid || existingByHandle || existingByEmail || {};
 
   const merged = {
     name: name || base.name || "",
@@ -286,31 +286,66 @@ function registerIdentityRecord(rec) {
   };
 
   if (uid) identityMap.set(`uid:${uid}`, merged);
-  if (email) {
-    identityMap.set(`email:${email}`, merged);
-    knownAvatarEmails.add(email);
-  }
-  if (handle) {
-    identityMap.set(`handle:${handle}`, merged);
-    knownAvatarHandles.add(handle);
-  }
-  if (merged.name) identityMap.set(`author:${merged.name.toLowerCase()}`, merged);
+  if (handle) identityMap.set(`handle:${handle}`, merged);
+  if (email) identityMap.set(`email:${email}`, merged);
 
   const avatarSrc = getAnyAvatar(rec);
   if (avatarSrc) {
     if (uid) avatarMap.set(`uid:${uid}`, avatarSrc);
-    if (handle) avatarMap.set(`handle:${handle}`, avatarSrc);
-    if (merged.name) avatarMap.set(`author:${merged.name.toLowerCase()}`, avatarSrc);
-    if (email) avatarMap.set(`email:${email}`, avatarSrc);
+    if (handle) {
+      avatarMap.set(`handle:${handle}`, avatarSrc);
+      knownAvatarHandles.add(handle);
+    }
+    if (email) {
+      avatarMap.set(`email:${email}`, avatarSrc);
+      knownAvatarEmails.add(email);
+    }
   }
 }
 
 function rebuildAvatarMap() {
   resetIdentityAndAvatarMaps();
   const stored = readStoredSession?.() || null;
-  registerIdentityRecord(stored);
-  registerIdentityRecord(savedProfile);
-  registerIdentityRecord(activeUser);
+  if (stored) registerIdentityRecord(stored, { isCurrentUser: true });
+  if (savedProfile) registerIdentityRecord(savedProfile, { isCurrentUser: true });
+  if (activeUser) registerIdentityRecord(activeUser, { isCurrentUser: true });
+
+  for (const clip of clips) {
+    if (!clip || typeof clip !== "object") continue;
+    registerIdentityRecord({
+      uid: clip.uid || clip.authorUid || clip.userId,
+      handle: clip.handle,
+      email: clip.email,
+      name: clip.author || clip.name,
+      avatarUrl: getAnyAvatar(clip)
+    });
+  }
+  for (const post of posts) {
+    if (!post || typeof post !== "object") continue;
+    registerIdentityRecord({
+      uid: post.uid || post.authorUid || post.userId,
+      handle: post.handle,
+      email: post.email,
+      name: post.author || post.name,
+      avatarUrl: getAnyAvatar(post)
+    });
+  }
+}
+
+function isSameAccountAsCurrent(item) {
+  const stored = readStoredSession?.() || null;
+  const currentUid = normalizeUid(activeUser?.uid || savedProfile?.uid || stored?.uid);
+  const currentEmail = normalizeEmail(activeUser?.email || savedProfile?.email || stored?.email);
+  const currentHandle = normalizeHandle(activeUser?.handle || savedProfile?.handle || stored?.handle);
+
+  const itemUid = normalizeUid(item?.uid || item?.authorUid || item?.userId);
+  const itemEmail = normalizeEmail(item?.email);
+  const itemHandle = normalizeHandle(item?.handle);
+
+  if (currentUid && itemUid) return currentUid === itemUid;
+  if (currentHandle && itemHandle) return currentHandle === itemHandle;
+  if (currentEmail && itemEmail) return currentEmail === itemEmail;
+  return false;
 }
 
 function resolveIdentityProfile(item) {
@@ -319,113 +354,79 @@ function resolveIdentityProfile(item) {
     return identityMap.get(`uid:${uidKey}`) || null;
   }
 
-  const emailKey = normalizeEmail(item?.email);
-  if (emailKey && identityMap.has(`email:${emailKey}`)) {
-    return identityMap.get(`email:${emailKey}`) || null;
-  }
-
   const handleKey = normalizeHandle(item?.handle);
   if (handleKey && identityMap.has(`handle:${handleKey}`)) {
     return identityMap.get(`handle:${handleKey}`) || null;
   }
 
-  const authorKey = String(item?.author || item?.name || "").trim().toLowerCase();
-  if (authorKey && identityMap.has(`author:${authorKey}`)) {
-    return identityMap.get(`author:${authorKey}`) || null;
+  const emailKey = normalizeEmail(item?.email);
+  if (emailKey && identityMap.has(`email:${emailKey}`)) {
+    return identityMap.get(`email:${emailKey}`) || null;
   }
 
   return null;
 }
 
 function resolveDisplayAuthor(item, fallback = "Creator") {
-  const profile = resolveIdentityProfile(item);
-  const itemUid = normalizeUid(item?.uid || item?.authorUid || item?.userId);
-  const itemEmail = normalizeEmail(item?.email);
-  const itemHandle = normalizeHandle(item?.handle);
-  const itemAuthor = String(item?.author || item?.name || "").trim().toLowerCase();
-
-  const currentUid = normalizeUid(activeUser?.uid || savedProfile?.uid);
-  const currentEmail = normalizeEmail(activeUser?.email || savedProfile?.email);
-  const currentHandle = normalizeHandle(activeUser?.handle || savedProfile?.handle);
-  const currentName = String(activeUser?.name || savedProfile?.name || "").trim();
-
-  if (
-    (itemUid && currentUid && itemUid === currentUid) ||
-    (itemEmail && currentEmail && itemEmail === currentEmail) ||
-    (itemHandle && currentHandle && itemHandle === currentHandle) ||
-    (!itemEmail && !itemHandle && itemAuthor && currentName && itemAuthor === currentName.toLowerCase())
-  ) {
+  if (isSameAccountAsCurrent(item)) {
+    const stored = readStoredSession?.() || null;
+    const currentName = String(activeUser?.name || savedProfile?.name || stored?.name || "").trim();
     if (currentName) return currentName;
   }
 
-  return String(profile?.name || item?.author || item?.name || fallback).trim() || fallback;
+  const profile = resolveIdentityProfile(item);
+  return String(item?.author || item?.name || profile?.name || fallback).trim() || fallback;
 }
 
 function resolveDisplayHandle(item, fallback = "@member") {
-  const profile = resolveIdentityProfile(item);
-  const itemEmail = normalizeEmail(item?.email);
-  const itemHandle = normalizeHandle(item?.handle);
-  const currentEmail = normalizeEmail(activeUser?.email || savedProfile?.email);
-  const currentHandle = normalizeHandle(activeUser?.handle || savedProfile?.handle);
-
-  if (itemEmail && currentEmail && itemEmail === currentEmail && currentHandle) {
-    return currentHandle;
+  if (isSameAccountAsCurrent(item)) {
+    const stored = readStoredSession?.() || null;
+    const currentHandle = normalizeHandle(
+      activeUser?.handle || savedProfile?.handle || stored?.handle
+    );
+    if (currentHandle) return currentHandle;
   }
 
-  return normalizeHandle(profile?.handle || item?.handle) || fallback;
+  const profile = resolveIdentityProfile(item);
+  return normalizeHandle(item?.handle || profile?.handle) || fallback;
 }
 
 function resolveAvatarSrc(item) {
+  const directItemAvatar = getAnyAvatar(item);
+  if (directItemAvatar) return directItemAvatar;
+
+  if (isSameAccountAsCurrent(item)) {
+    const stored = readStoredSession?.() || null;
+    return (
+      getAnyAvatar(activeUser) ||
+      getAnyAvatar(savedProfile) ||
+      getAnyAvatar(stored) ||
+      ""
+    );
+  }
+
   const profile = resolveIdentityProfile(item);
   const uidKey = normalizeUid(profile?.uid || item?.uid || item?.authorUid || item?.userId);
   const handleKey = normalizeHandle(profile?.handle || item?.handle);
   const emailKey = normalizeEmail(profile?.email || item?.email);
-  const authorKey = String(profile?.name || item?.author || item?.name || "")
-    .trim()
-    .toLowerCase();
 
   if (uidKey && avatarMap.has(`uid:${uidKey}`)) {
     return resolveAvatarUrl(avatarMap.get(`uid:${uidKey}`) || "");
   }
-  if (emailKey && avatarMap.has(`email:${emailKey}`)) {
-    return resolveAvatarUrl(avatarMap.get(`email:${emailKey}`) || "");
-  }
   if (handleKey && avatarMap.has(`handle:${handleKey}`)) {
     return resolveAvatarUrl(avatarMap.get(`handle:${handleKey}`) || "");
   }
-  if (authorKey && avatarMap.has(`author:${authorKey}`)) {
-    return resolveAvatarUrl(avatarMap.get(`author:${authorKey}`) || "");
+  if (emailKey && avatarMap.has(`email:${emailKey}`)) {
+    return resolveAvatarUrl(avatarMap.get(`email:${emailKey}`) || "");
   }
 
-  const stored = readStoredSession?.() || null;
-  const currentUid = normalizeUid(activeUser?.uid || savedProfile?.uid || stored?.uid);
-  const currentEmail = normalizeEmail(activeUser?.email || savedProfile?.email || stored?.email);
-  const currentHandle = normalizeHandle(activeUser?.handle || savedProfile?.handle || stored?.handle);
-  const currentName = String(activeUser?.name || savedProfile?.name || stored?.name || "").trim().toLowerCase();
-
-  if (
-    (uidKey && currentUid && uidKey === currentUid) ||
-    (emailKey && currentEmail && emailKey === currentEmail) ||
-    (handleKey && currentHandle && currentHandle === currentHandle) ||
-    (!emailKey && !handleKey && authorKey && currentName && authorKey === currentName)
-  ) {
-    return getAnyAvatar(activeUser) || getAnyAvatar(savedProfile) || getAnyAvatar(stored) || "";
-  }
-
-  if (
-    (handleKey && knownAvatarHandles.has(handleKey)) ||
-    (emailKey && knownAvatarEmails.has(emailKey))
-  ) {
-    return "";
-  }
-
-  return getAnyAvatar(item);
+  return "";
 }
 
 function getPublicProfileAttrs(item) {
   const profile = resolveIdentityProfile(item);
-  const uid = normalizeUid(profile?.uid || item?.uid || item?.authorUid || item?.userId);
-  const handle = normalizeHandle(profile?.handle || item?.handle);
+  const uid = normalizeUid(item?.uid || item?.authorUid || item?.userId || profile?.uid);
+  const handle = normalizeHandle(item?.handle || profile?.handle);
   const targetId = uid || handle;
   if (!targetId) return "";
 
@@ -454,13 +455,8 @@ function renderAvatarContent(item, fallbackName) {
 
 function resolveSoundOwnerAvatar(clip, allClips = clips) {
   const soundHandleKey = normalizeHandle(clip?.soundHandle);
-  const soundAuthorKey = String(clip?.soundAuthor || "").trim().toLowerCase();
-
   if (soundHandleKey && avatarMap.has(`handle:${soundHandleKey}`)) {
     return resolveAvatarUrl(avatarMap.get(`handle:${soundHandleKey}`) || "");
-  }
-  if (soundAuthorKey && avatarMap.has(`author:${soundAuthorKey}`)) {
-    return resolveAvatarUrl(avatarMap.get(`author:${soundAuthorKey}`) || "");
   }
 
   if (clip?.soundId && Array.isArray(allClips)) {
@@ -1471,7 +1467,7 @@ function renderHomeExperience(
       ".reel-right-rail, .reel-right-rail button, .like-btn, .favorite-btn, .comment-toggle-btn, .share-btn, .reel-avatar-wrap, .reel-author, .post-user, .vz-comment-avatar, .vz-comment-user"
     )
     .forEach((el) => {
-      ["pointerdown", "pointerup", "touchstart", "click"].forEach((evt) => {
+      ["pointerdown", "pointerup", "touchstart"].forEach((evt) => {
         el.addEventListener(evt, (e) => {
           e.stopPropagation();
         });
