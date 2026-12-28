@@ -161,6 +161,52 @@ function extractComparableKeys(val) {
   return keys;
 }
 
+function hasKeyOverlap(keysA, keysB) {
+  for (const k of keysA) {
+    if (k && keysB.has(k)) return true;
+  }
+  return false;
+}
+
+function isSelfLikeNotification(notif, currentUser, matchedMedia = null) {
+  const kind = String(notif?.type || notif?.kind || "").toLowerCase();
+  if (kind !== "like") return false;
+
+  const user = currentUser || readStoredSession?.() || null;
+  const actorKeys = new Set([
+    ...extractComparableKeys(notif?.actorUid),
+    ...extractComparableKeys(notif?.actorEmail),
+    ...extractComparableKeys(notif?.actorHandle),
+    ...extractComparableKeys(notif?.actorName),
+    ...extractComparableKeys(notif?.actor)
+  ]);
+
+  if (user) {
+    const myKeys = new Set([
+      ...extractComparableKeys(user?.uid),
+      ...extractComparableKeys(user?.id),
+      ...extractComparableKeys(user?.email),
+      ...extractComparableKeys(user?.handle),
+      ...extractComparableKeys(user?.name)
+    ]);
+    if (hasKeyOverlap(actorKeys, myKeys)) return true;
+  }
+
+  const ownerKeys = new Set([
+    ...extractComparableKeys(notif?.ownerUid),
+    ...extractComparableKeys(notif?.ownerEmail),
+    ...extractComparableKeys(notif?.ownerHandle),
+    ...extractComparableKeys(matchedMedia?.uid),
+    ...extractComparableKeys(matchedMedia?.authorUid),
+    ...extractComparableKeys(matchedMedia?.email),
+    ...extractComparableKeys(matchedMedia?.handle),
+    ...extractComparableKeys(matchedMedia?.author)
+  ]);
+  if (hasKeyOverlap(actorKeys, ownerKeys)) return true;
+
+  return false;
+}
+
 function parseTimestamp(input) {
   if (!input || input === "Recent" || input === "Just now") return null;
   if (typeof input === "number") return Number.isFinite(input) ? input : null;
@@ -209,7 +255,8 @@ function isSameActorAsCreator(actor, item) {
     ...extractComparableKeys(item?.handle),
     ...extractComparableKeys(item?.author),
     ...extractComparableKeys(item?.name),
-    ...extractComparableKeys(item?.uid)
+    ...extractComparableKeys(item?.uid),
+    ...extractComparableKeys(item?.authorUid)
   ]);
 
   const actorKeys = new Set([
@@ -220,10 +267,7 @@ function isSameActorAsCreator(actor, item) {
     ...extractComparableKeys(actor?.uid)
   ]);
 
-  for (const k of actorKeys) {
-    if (k && creatorKeys.has(k)) return true;
-  }
-  return false;
+  return hasKeyOverlap(actorKeys, creatorKeys);
 }
 
 function extractLikeActors(item, currentUser) {
@@ -276,6 +320,7 @@ function extractLikeActors(item, currentUser) {
     }
 
     if (!actorObj || isSameActorAsCreator(actorObj, item)) return;
+    if (currentUser && isSameActorAsCreator(actorObj, currentUser)) return;
     const dedupKey = actorObj.name.toLowerCase();
     if (!dedupKey || seenDedupKey.has(dedupKey)) return;
     seenDedupKey.add(dedupKey);
@@ -296,15 +341,8 @@ function extractLikeActors(item, currentUser) {
     });
   }
 
-  if (currentUser && isItemLikedByUser(item, currentUser)) {
-    pushActor({
-      name: currentUser.name || currentUser.handle || "Member",
-      handle: currentUser.handle || "",
-      email: currentUser.email || "",
-      uid: currentUser.uid || "",
-      likedAt: item.likedAt || item.updatedAt || item.time || Date.now()
-    });
-  }
+  // Intentionally do NOT synthesize a self-like notification when currentUser likes their own item
+  void isItemLikedByUser;
 
   return actors;
 }
@@ -373,10 +411,16 @@ function collectProfileDomThumbnails() {
   if (typeof document === "undefined") return map;
 
   document
-    .querySelectorAll("[data-video-id], [data-clip-id], [data-post-id]")
+    .querySelectorAll(".vz-profile-tile[data-id], [data-video-id], [data-clip-id], [data-post-id]")
     .forEach((el) => {
-      const vid = el.getAttribute("data-video-id") || el.getAttribute("data-clip-id");
-      const pid = el.getAttribute("data-post-id");
+      const kindAttr = String(el.getAttribute("data-kind") || "").toLowerCase();
+      const vid =
+        el.getAttribute("data-video-id") ||
+        el.getAttribute("data-clip-id") ||
+        (kindAttr === "video" ? el.getAttribute("data-id") : "");
+      const pid =
+        el.getAttribute("data-post-id") ||
+        (kindAttr === "post" ? el.getAttribute("data-id") : "");
       const img = el.querySelector("img[src]");
       const video = el.querySelector("video[poster]");
       const poster =
@@ -423,7 +467,18 @@ function buildMediaLookup(posts = [], clips = []) {
     const videoUrl = String(clip.videoUrl || clip.src || clip.url || "").trim();
     const posterUrl = String(clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || "").trim();
     const title = String(clip.caption || clip.text || clip.title || "Video").trim();
-    const entry = { itemKind: "video", itemId: String(clip.id), videoUrl, posterUrl, title };
+    const entry = {
+      itemKind: "video",
+      itemId: String(clip.id),
+      videoUrl,
+      posterUrl,
+      title,
+      uid: clip.uid || clip.authorUid || "",
+      authorUid: clip.authorUid || clip.uid || "",
+      email: clip.email || "",
+      handle: clip.handle || "",
+      author: clip.author || ""
+    };
     map.set(`video:${String(clip.id)}`, entry);
     if (videoUrl || posterUrl) catalogCache.byId.set(`video:${String(clip.id)}`, entry);
   }
@@ -434,7 +489,12 @@ function buildMediaLookup(posts = [], clips = []) {
       itemId: String(post.id),
       videoUrl: String(post.videoUrl || "").trim(),
       posterUrl: String(post.imageUrl || post.posterUrl || post.thumbUrl || "").trim(),
-      title: String(post.text || post.caption || "Post").trim()
+      title: String(post.text || post.caption || "Post").trim(),
+      uid: post.uid || post.authorUid || "",
+      authorUid: post.authorUid || post.uid || "",
+      email: post.email || "",
+      handle: post.handle || "",
+      author: post.author || ""
     };
     map.set(`post:${String(post.id)}`, entry);
   }
@@ -512,7 +572,12 @@ async function resolveFreshVideoMeta(item, signal = null, ownerKey = "", user = 
             itemId: String(v.id),
             videoUrl: vUrl,
             posterUrl: pUrl,
-            title: String(v.caption || v.text || v.title || "Video").trim()
+            title: String(v.caption || v.text || v.title || "Video").trim(),
+            uid: v.uid || v.authorUid || "",
+            authorUid: v.authorUid || v.uid || "",
+            email: v.email || "",
+            handle: v.handle || "",
+            author: v.author || ""
           });
         }
       };
@@ -581,14 +646,17 @@ function collectActivityNotifications(
 
   for (const [idx, n] of (Array.isArray(backendNotifications) ? backendNotifications : []).entries()) {
     const kind = String(n?.type || n?.kind || "like").toLowerCase();
-    const rawActor = n?.actorName || n?.actor || n?.handle || "";
-    const actor = rawActor ? toCleanNickname(rawActor) : "Member";
-    const rawTime = n?.createdAt || n?.time || n?.timestamp;
     const itemKind = String(n?.itemKind || n?.kind || "video").toLowerCase();
     const itemId = String(n?.itemId || "").trim();
     const matched = itemId
       ? mediaLookup.get(`${itemKind}:${itemId}`) || catalogCache.byId.get(`${itemKind}:${itemId}`)
       : null;
+
+    if (isSelfLikeNotification(n, currentUser, matched)) continue;
+
+    const rawActor = n?.actorName || n?.actor || n?.handle || "";
+    const actor = rawActor ? toCleanNickname(rawActor) : "Member";
+    const rawTime = n?.createdAt || n?.time || n?.timestamp;
     const isVideo = itemKind === "video";
     const videoTitle = String(n?.videoTitle || matched?.title || (isVideo ? "Video" : "Post")).trim();
     const quoteText = String(n?.detail || n?.thumbText || "").trim();
@@ -1384,6 +1452,9 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     const activeUser = currentCtx.currentUser || readStoredSession?.() || null;
     const myUid = String(activeUser?.uid || "").trim().toLowerCase();
     const myHandle = normalizeHandle(activeUser?.handle);
+    const myEmail = String(activeUser?.email || "").trim().toLowerCase();
+    const myName = String(activeUser?.name || "").trim().toLowerCase();
+
     const ownerUid = String(detail.ownerUid || "").trim().toLowerCase();
     const ownerHandle = normalizeHandle(detail.ownerHandle);
     const isOwner = Boolean(
@@ -1391,13 +1462,27 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
         (myHandle && ownerHandle && myHandle === ownerHandle)
     );
 
-    if (detail.liked && isOwner) {
+    const actorUid = String(detail.actor?.uid || "").trim().toLowerCase();
+    const actorHandle = normalizeHandle(detail.actor?.handle);
+    const actorEmail = String(detail.actor?.email || "").trim().toLowerCase();
+    const actorNameRaw = String(detail.actor?.name || "").trim().toLowerCase();
+    const isActorSelf = Boolean(
+      (myUid && actorUid && myUid === actorUid) ||
+        (myHandle && actorHandle && myHandle === actorHandle) ||
+        (myEmail && actorEmail && myEmail === actorEmail) ||
+        (myName && actorNameRaw && myName === actorNameRaw)
+    );
+
+    if (detail.liked && isOwner && !isActorSelf) {
       const actorName = toCleanNickname(detail.actor?.name || detail.actor?.handle || "Member");
       const entry = {
         id: `like:${detail.kind || "video"}:${detail.itemId}:${detail.actor?.uid || actorName}`,
         type: "like",
         itemKind: detail.kind || "video",
         itemId: detail.itemId,
+        actorUid,
+        actorEmail,
+        actorHandle,
         actorName,
         actorAvatar: detail.actor?.avatar || "",
         videoUrl: detail.videoUrl || "",
