@@ -40,6 +40,18 @@ export function setActivityNotifications(notifications = [], user = null) {
   sessionBackendNotifications = Array.isArray(notifications) ? [...notifications] : [];
 }
 
+export function resetActivityClientState() {
+  sessionBackendNotifications = [];
+  sessionInboxMessages = [];
+  catalogCache = { ownerKey: activeNotificationOwnerKey, fetchedAt: 0, byId: new Map() };
+  try {
+    sessionStorage.removeItem(READ_NOTIFS_KEY);
+    sessionStorage.removeItem(READ_CHATS_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function mergeActivityNotifications(existing = [], incoming = []) {
   const map = new Map();
   for (const item of [
@@ -100,11 +112,8 @@ function normalizeHandle(handle) {
 function extractSlugFromIdLikeString(raw) {
   let s = String(raw || "").trim();
   s = s.replace(/^(email|uid|user|id)[_:\s-]+/i, "").trim();
-  if (s.includes("@")) {
-    s = s.split("@")[0] || s;
-  }
-  s = s.replace(/^@+/, "").trim();
-  return s;
+  if (s.includes("@")) s = s.split("@")[0] || s;
+  return s.replace(/^@+/, "").trim();
 }
 
 function toCleanNickname(rawVal) {
@@ -315,9 +324,7 @@ export function mergeInboxMessages(localList, remoteList) {
   }
   for (const msg of Array.isArray(localList) ? localList : []) {
     if (!msg || msg.id == null) continue;
-    if (!map.has(String(msg.id))) {
-      map.set(String(msg.id), msg);
-    }
+    if (!map.has(String(msg.id))) map.set(String(msg.id), msg);
   }
   return Array.from(map.values()).sort((a, b) => {
     const timeA = Date.parse(a?.createdAt || 0) || 0;
@@ -368,13 +375,7 @@ function buildMediaLookup(posts = [], clips = []) {
     const videoUrl = String(clip.videoUrl || clip.src || clip.url || "").trim();
     const posterUrl = String(clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || "").trim();
     const title = String(clip.caption || clip.text || clip.title || "Video").trim();
-    const entry = {
-      itemKind: "video",
-      itemId: String(clip.id),
-      videoUrl,
-      posterUrl,
-      title
-    };
+    const entry = { itemKind: "video", itemId: String(clip.id), videoUrl, posterUrl, title };
     map.set(`video:${String(clip.id)}`, entry);
     if (videoUrl || posterUrl) catalogCache.byId.set(`video:${String(clip.id)}`, entry);
   }
@@ -517,23 +518,14 @@ function collectActivityNotifications(
   const readNotifIds = getReadNotifIds();
   const mediaLookup = buildMediaLookup(posts, clips);
 
-  const attachReadState = (item) => {
-    const idStr = String(item.id);
-    if (seenIds.has(idStr)) return null;
-    seenIds.add(idStr);
-    const isRead = item.read === true || readNotifIds.has(idStr);
-    return { ...item, read: isRead };
-  };
-
   const pushUnique = (item) => {
-    const entry = attachReadState(item);
-    if (entry) items.push(entry);
+    const idStr = String(item.id);
+    if (seenIds.has(idStr)) return;
+    seenIds.add(idStr);
+    items.push({ ...item, read: item.read === true || readNotifIds.has(idStr) });
   };
 
-  for (const [idx, n] of (Array.isArray(backendNotifications)
-    ? backendNotifications
-    : []
-  ).entries()) {
+  for (const [idx, n] of (Array.isArray(backendNotifications) ? backendNotifications : []).entries()) {
     const kind = String(n?.type || n?.kind || "like").toLowerCase();
     const rawActor = n?.actorName || n?.actor || n?.handle || "";
     const actor = rawActor ? toCleanNickname(rawActor) : "Member";
@@ -544,10 +536,7 @@ function collectActivityNotifications(
       ? mediaLookup.get(`${itemKind}:${itemId}`) || catalogCache.byId.get(`${itemKind}:${itemId}`)
       : null;
     const isVideo = itemKind === "video";
-
-    const videoTitle = String(
-      n?.videoTitle || matched?.title || (isVideo ? "Video" : "Post")
-    ).trim();
+    const videoTitle = String(n?.videoTitle || matched?.title || (isVideo ? "Video" : "Post")).trim();
     const quoteText = String(n?.detail || n?.thumbText || "").trim();
 
     const defaultSummary =
@@ -610,11 +599,8 @@ function collectActivityNotifications(
   for (const clip of Array.isArray(clips) ? clips : []) {
     const label = String(clip.caption || clip.text || "Video").trim();
     const clipVideoUrl = normalizePlayableVideoUrl(clip.videoUrl || clip.src || clip.url || "");
-    const clipPosterUrl = String(
-      clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || ""
-    ).trim();
-    const comments = Array.isArray(clip.commentsList) ? clip.commentsList : [];
-    comments.forEach((c, idx) => {
+    const clipPosterUrl = String(clip.posterUrl || clip.thumbUrl || clip.thumbnailUrl || "").trim();
+    for (const [idx, c] of (Array.isArray(clip.commentsList) ? clip.commentsList : []).entries()) {
       const commenterNickname = toCleanNickname(c.author || "Member");
       const commentUid = c.id ?? c.createdAt ?? c.time ?? idx;
       const rawTime = c.createdAt || c.time || clip.createdAt || clip.time;
@@ -635,10 +621,8 @@ function collectActivityNotifications(
         posterUrl: clipPosterUrl,
         read: Boolean(c.read)
       });
-    });
-
-    const likers = extractLikeActors(clip, currentUser);
-    likers.forEach((liker, idx) => {
+    }
+    extractLikeActors(clip, currentUser).forEach((liker, idx) => {
       const rawTime = liker.likedAt || clip.updatedAt || clip.createdAt || clip.time;
       pushUnique({
         id: `vl-${clip.id}-${liker.name}-${idx}`,
@@ -662,11 +646,8 @@ function collectActivityNotifications(
 
   for (const post of Array.isArray(posts) ? posts : []) {
     const label = String(post.text || "Post").slice(0, 48);
-    const postPosterUrl = String(
-      post.imageUrl || post.posterUrl || post.thumbUrl || ""
-    ).trim();
-    const comments = Array.isArray(post.commentsList) ? post.commentsList : [];
-    comments.forEach((c, idx) => {
+    const postPosterUrl = String(post.imageUrl || post.posterUrl || post.thumbUrl || "").trim();
+    for (const [idx, c] of (Array.isArray(post.commentsList) ? post.commentsList : []).entries()) {
       const commenterNickname = toCleanNickname(c.author || "Member");
       const commentUid = c.id ?? c.createdAt ?? c.time ?? idx;
       const rawTime = c.createdAt || c.time || post.createdAt || post.time;
@@ -686,10 +667,8 @@ function collectActivityNotifications(
         posterUrl: postPosterUrl,
         read: Boolean(c.read)
       });
-    });
-
-    const likers = extractLikeActors(post, currentUser);
-    likers.forEach((liker, idx) => {
+    }
+    extractLikeActors(post, currentUser).forEach((liker, idx) => {
       const rawTime = liker.likedAt || post.updatedAt || post.createdAt || post.time;
       pushUnique({
         id: `pl-${post.id}-${liker.name}-${idx}`,
@@ -824,22 +803,16 @@ export function markAllNotificationsAsRead(items = []) {
 function emitBadgeCounts(unreadMessages, unreadActivity) {
   window.dispatchEvent(
     new CustomEvent("vezlivo:activity-counts", {
-      detail: {
-        unreadMessages,
-        unreadActivity,
-        totalUnread: unreadActivity
-      }
+      detail: { unreadMessages, unreadActivity, totalUnread: unreadActivity }
     })
   );
 }
 
 function recoverEvictedImages(container) {
   if (!container) return;
-  const imgs = container.querySelectorAll("img[data-notif-img]");
-  imgs.forEach((img) => {
+  container.querySelectorAll("img[data-notif-img]").forEach((img) => {
     const baseSrc = img.getAttribute("data-base-src") || img.getAttribute("src");
-    if (!baseSrc) return;
-    if (img.complete && img.naturalWidth === 0) {
+    if (baseSrc && img.complete && img.naturalWidth === 0) {
       const bust = baseSrc.includes("?") ? "&" : "?";
       img.setAttribute("src", `${baseSrc}${bust}_r=${Date.now()}`);
     }
@@ -932,7 +905,6 @@ function renderNotificationMediaTileHtml(item) {
   );
   const cursorStyle = hasTarget ? "pointer" : "default";
   const baseBtn = `type="button" data-open-notif-media="${escapeHtml(item.id)}" aria-label="Open ${escapeHtml(item.itemKind || "video")}" style="width:52px;height:66px;border-radius:10px;background:linear-gradient(160deg,#27272a 0%,#111115 100%);border:1px solid rgba(255,255,255,0.18);padding:0;overflow:hidden;position:relative;flex-shrink:0;cursor:${cursorStyle};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#fff;"`;
-  const fallbackHtml = `<span data-tile-fallback style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0 4px;"><span style="font-size:15px;line-height:1;">${actionIcon}</span><span style="font-size:9px;font-weight:700;color:#e4e4e7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46px;">${label}</span></span>`;
   const badgeHtml = `<span style="position:absolute;top:4px;left:4px;width:18px;height:18px;border-radius:999px;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;font-size:10px;pointer-events:none;">${actionIcon}</span>`;
 
   if (item.posterUrl) {
@@ -946,8 +918,9 @@ function renderNotificationMediaTileHtml(item) {
           alt="${label}"
           decoding="async"
           style="width:100%;height:100%;object-fit:cover;display:block;"
-          onerror="const btn=this.closest('button');this.remove();if(btn&&!btn.querySelector('[data-tile-fallback]')){btn.insertAdjacentHTML('afterbegin',\`${fallbackHtml}\`);}"
+          onerror="this.style.display='none';var fb=this.parentElement&&this.parentElement.querySelector('[data-tile-fallback]');if(fb)fb.style.display='flex';"
         />
+        <span data-tile-fallback style="display:none;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0 4px;"><span style="font-size:15px;line-height:1;">${actionIcon}</span><span style="font-size:9px;font-weight:700;color:#e4e4e7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46px;">${label}</span></span>
         ${badgeHtml}
         <span style="position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(0,0,0,0.72));display:flex;align-items:flex-end;justify-content:flex-end;padding:4px;font-size:10px;pointer-events:none;">▶</span>
       </button>
@@ -956,7 +929,7 @@ function renderNotificationMediaTileHtml(item) {
 
   return `
     <button ${baseBtn}>
-      ${fallbackHtml}
+      <span data-tile-fallback style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0 4px;"><span style="font-size:15px;line-height:1;">${actionIcon}</span><span style="font-size:9px;font-weight:700;color:#e4e4e7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46px;">${label}</span></span>
     </button>
   `;
 }
@@ -969,9 +942,7 @@ function renderGroupedNotificationsHtml(items) {
     return `<div class="empty-state" style="margin:0 12px;">No ${activeFilter === "all" ? "activity" : `${activeFilter}s`} yet.</div>`;
   }
 
-  const groups = groupByDateBucket(filtered);
-
-  return groups
+  return groupByDateBucket(filtered)
     .map(
       ([bucket, groupItems]) => `
         <div style="margin-bottom:16px;">
@@ -1045,13 +1016,7 @@ export function renderActivityList(
   const messages = getInboxMessages();
   const readChatIds = getReadChatIds();
   const unreadMessages = getUnreadMessagesCount(messages, activeUser);
-  const notifications = collectActivityNotifications(
-    posts,
-    clips,
-    follows,
-    mentions,
-    activeUser
-  );
+  const notifications = collectActivityNotifications(posts, clips, follows, mentions, activeUser);
   const unreadActivity = notifications.filter((n) => !n.read).length;
 
   emitBadgeCounts(unreadMessages, unreadActivity);
@@ -1148,16 +1113,18 @@ export function renderActivityList(
 
     if (!item.itemId && !item.videoUrl) return;
 
-    const initialDetail = {
-      id: item.itemId,
-      kind: item.itemKind || "video",
-      videoUrl: item.videoUrl || "",
-      commentId: item.commentId || "",
-      sourcePage: "activity",
-      item
-    };
-
-    window.dispatchEvent(new CustomEvent("vezlivo:open-item", { detail: initialDetail }));
+    window.dispatchEvent(
+      new CustomEvent("vezlivo:open-item", {
+        detail: {
+          id: item.itemId,
+          kind: item.itemKind || "video",
+          videoUrl: item.videoUrl || "",
+          commentId: item.commentId || "",
+          sourcePage: "activity",
+          item
+        }
+      })
+    );
 
     openController?.abort();
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -1172,13 +1139,7 @@ export function renderActivityList(
       const freshTitle = resolved.title || item.videoTitle || "";
       if (!freshUrl && !freshPoster && !freshTitle) return;
 
-      const mergedItem = {
-        ...item,
-        videoUrl: freshUrl,
-        posterUrl: freshPoster,
-        videoTitle: freshTitle
-      };
-
+      const mergedItem = { ...item, videoUrl: freshUrl, posterUrl: freshPoster, videoTitle: freshTitle };
       window.dispatchEvent(
         new CustomEvent("vezlivo:open-item-meta", {
           detail: {
@@ -1197,9 +1158,7 @@ export function renderActivityList(
 
   container.querySelector("#vz-messages-card-btn")?.addEventListener("click", () => {
     inboxExpanded = !inboxExpanded;
-    if (inboxExpanded) {
-      markMessagesAsRead();
-    }
+    if (inboxExpanded) markMessagesAsRead();
     renderActivityList(container, lastRenderArgs);
   });
 
@@ -1246,12 +1205,8 @@ export function renderActivityList(
   });
 
   const toInput = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-inbox-to"));
-  const textInput = /** @type {HTMLInputElement | null} */ (
-    container.querySelector("#vz-inbox-text")
-  );
-  const sendBtn = /** @type {HTMLButtonElement | null} */ (
-    container.querySelector("#vz-inbox-send-btn")
-  );
+  const textInput = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-inbox-text"));
+  const sendBtn = /** @type {HTMLButtonElement | null} */ (container.querySelector("#vz-inbox-send-btn"));
 
   const handleSendMessage = () => {
     const recipient = String(toInput?.value || "").trim() || "Member";
@@ -1269,8 +1224,7 @@ export function renderActivityList(
       read: true
     };
 
-    const nextList = [newMsg, ...getInboxMessages()];
-    saveInboxMessages(nextList);
+    saveInboxMessages([newMsg, ...getInboxMessages()]);
     if (textInput) textInput.value = "";
     renderActivityList(container, { ...(lastRenderArgs || {}), currentUser: activeUser });
   };
@@ -1316,10 +1270,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     requestAnimationFrame(() => {
       if (!container.isConnected) return;
       recoverEvictedImages(container);
-      renderActivityList(container, {
-        preserveDraft: true,
-        ...(lastRenderArgs || currentCtx)
-      });
+      renderActivityList(container, { preserveDraft: true, ...(lastRenderArgs || currentCtx) });
     });
   };
 
@@ -1335,11 +1286,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     const detail = event?.detail || {};
     const hydratedUser = detail.user || detail.session || currentCtx.currentUser;
     const hydratedScope = getOwnerScopeKey(hydratedUser);
-    if (
-      hydratedScope &&
-      activeNotificationOwnerKey &&
-      hydratedScope !== activeNotificationOwnerKey
-    ) {
+    if (hydratedScope && activeNotificationOwnerKey && hydratedScope !== activeNotificationOwnerKey) {
       sessionBackendNotifications = [];
       sessionInboxMessages = [];
     }
@@ -1360,10 +1307,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     currentCtx.mentions = detail.mentions || currentCtx.mentions;
     currentCtx.currentUser = hydratedUser;
 
-    renderActivityList(container, {
-      preserveDraft: true,
-      ...currentCtx
-    });
+    renderActivityList(container, { preserveDraft: true, ...currentCtx });
   };
   window.addEventListener("vezlivo:account-hydrated", onHydrated);
 
@@ -1405,8 +1349,7 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
     if (!container.isConnected) return;
     const detail = event?.detail || {};
     const comment = detail.comment;
-    if (!comment?.id) return;
-    if (comment.parentId) return; // Replies are routed to the parent commenter, not the video owner
+    if (!comment?.id || comment.parentId) return;
 
     const activeUser = currentCtx.currentUser || readStoredSession?.() || null;
     const myUid = String(activeUser?.uid || "").trim().toLowerCase();
@@ -1457,19 +1400,13 @@ export async function mountActivity(container, onSyncFeed, ctx = {}) {
 
   const remoteNotifs = await fetchNotificationsFromBackend(initialUser);
   if (remoteNotifs && container.isConnected) {
-    renderActivityList(container, {
-      preserveDraft: true,
-      ...currentCtx
-    });
+    renderActivityList(container, { preserveDraft: true, ...currentCtx });
   }
 
   if (typeof onSyncFeed === "function") {
     const synced = await onSyncFeed();
     if (synced && container.isConnected) {
-      renderActivityList(container, {
-        preserveDraft: true,
-        ...currentCtx
-      });
+      renderActivityList(container, { preserveDraft: true, ...currentCtx });
     }
   }
 }
