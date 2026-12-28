@@ -368,6 +368,54 @@ export function markMessagesAsRead(messageIds = null) {
   saveIdSet(READ_CHATS_KEY, readChatIds);
 }
 
+function collectProfileDomThumbnails() {
+  const map = new Map();
+  if (typeof document === "undefined") return map;
+
+  document
+    .querySelectorAll("[data-video-id], [data-clip-id], [data-post-id]")
+    .forEach((el) => {
+      const vid = el.getAttribute("data-video-id") || el.getAttribute("data-clip-id");
+      const pid = el.getAttribute("data-post-id");
+      const img = el.querySelector("img[src]");
+      const video = el.querySelector("video[poster]");
+      const poster =
+        el.getAttribute("data-poster-url") ||
+        video?.getAttribute("poster") ||
+        img?.getAttribute("src") ||
+        "";
+      if (!poster) return;
+      if (vid) {
+        const key = `video:${vid}`;
+        map.set(key, poster);
+        if (!catalogCache.byId.has(key)) {
+          catalogCache.byId.set(key, {
+            itemKind: "video",
+            itemId: String(vid),
+            videoUrl: "",
+            posterUrl: poster,
+            title: "Video"
+          });
+        }
+      }
+      if (pid) {
+        const key = `post:${pid}`;
+        map.set(key, poster);
+        if (!catalogCache.byId.has(key)) {
+          catalogCache.byId.set(key, {
+            itemKind: "post",
+            itemId: String(pid),
+            videoUrl: "",
+            posterUrl: poster,
+            title: "Post"
+          });
+        }
+      }
+    });
+
+  return map;
+}
+
 function buildMediaLookup(posts = [], clips = []) {
   const map = new Map();
   for (const clip of Array.isArray(clips) ? clips : []) {
@@ -406,7 +454,7 @@ function normalizePlayableVideoUrl(rawUrl) {
   return "";
 }
 
-async function resolveFreshVideoMeta(item, signal = null, ownerKey = "") {
+async function resolveFreshVideoMeta(item, signal = null, ownerKey = "", user = null) {
   const kind = String(item?.itemKind || item?.kind || "video").toLowerCase();
   const id = String(item?.itemId || "").trim();
   const cacheKey = `${kind}:${id}`;
@@ -426,7 +474,9 @@ async function resolveFreshVideoMeta(item, signal = null, ownerKey = "") {
   }
 
   const apiBase = String(getBackendUrl?.() || "").replace(/\/+$/, "");
-  const token = String(getStoredAuthToken?.() || readStoredSession?.()?.token || "").trim();
+  const session = readStoredSession?.() || null;
+  const uid = String(user?.uid || session?.uid || "").trim();
+  const token = String(getStoredAuthToken?.() || session?.token || "").trim();
   if (!apiBase || !id) {
     return {
       videoUrl: existingUrl,
@@ -441,10 +491,14 @@ async function resolveFreshVideoMeta(item, signal = null, ownerKey = "") {
     try {
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
       const fetchOpts = signal ? { headers, signal } : { headers };
-      const [videosRes, likesRes] = await Promise.allSettled([
-        fetch(`${apiBase}/videos`, fetchOpts),
-        token ? fetch(`${apiBase}/me/likes?kind=video`, fetchOpts) : Promise.resolve(null)
-      ]);
+      const requests = [fetch(`${apiBase}/videos`, fetchOpts)];
+      if (uid) {
+        requests.push(fetch(`${apiBase}/videos?uid=${encodeURIComponent(uid)}`, fetchOpts));
+      }
+      if (token) {
+        requests.push(fetch(`${apiBase}/me/likes?kind=video`, fetchOpts));
+      }
+      const results = await Promise.allSettled(requests);
 
       const collect = (list) => {
         if (!Array.isArray(list)) return;
@@ -463,13 +517,11 @@ async function resolveFreshVideoMeta(item, signal = null, ownerKey = "") {
         }
       };
 
-      if (videosRes.status === "fulfilled" && videosRes.value?.ok) {
-        const d = await videosRes.value.json().catch(() => ({}));
-        collect(d?.videos);
-      }
-      if (likesRes.status === "fulfilled" && likesRes.value?.ok) {
-        const d = await likesRes.value.json().catch(() => ({}));
-        collect(d?.videos);
+      for (const res of results) {
+        if (res.status === "fulfilled" && res.value?.ok) {
+          const d = await res.value.json().catch(() => ({}));
+          collect(d?.videos);
+        }
       }
     } catch {
       // Keep existing URL if lookup fails
@@ -518,6 +570,7 @@ function collectActivityNotifications(
   const seenIds = new Set();
   const readNotifIds = getReadNotifIds();
   const mediaLookup = buildMediaLookup(posts, clips);
+  const domThumbs = collectProfileDomThumbnails();
 
   const pushUnique = (item) => {
     const idStr = String(item.id);
@@ -566,6 +619,7 @@ function collectActivityNotifications(
           ? "Reply"
           : kind.charAt(0).toUpperCase() + kind.slice(1);
 
+    const domPoster = itemId ? domThumbs.get(`${itemKind}:${itemId}`) || "" : "";
     const posterUrl = String(
       n?.posterUrl ||
         n?.thumbUrl ||
@@ -573,6 +627,7 @@ function collectActivityNotifications(
         n?.imageUrl ||
         n?.mediaPosterUrl ||
         matched?.posterUrl ||
+        domPoster ||
         ""
     ).trim();
 
@@ -1137,28 +1192,35 @@ export function renderActivityList(
     const seqAtStart = ++activityOpenSeq;
     const ownerKey = getOwnerScopeKey(activeUser);
 
-    void resolveFreshVideoMeta(item, controller?.signal || null, ownerKey).then((resolved) => {
-      if (seqAtStart !== activityOpenSeq || !container.isConnected) return;
-      const freshUrl = resolved.videoUrl || item.videoUrl || "";
-      const freshPoster = resolved.posterUrl || item.posterUrl || "";
-      const freshTitle = resolved.title || item.videoTitle || "";
-      if (!freshUrl && !freshPoster && !freshTitle) return;
+    void resolveFreshVideoMeta(item, controller?.signal || null, ownerKey, activeUser).then(
+      (resolved) => {
+        if (seqAtStart !== activityOpenSeq || !container.isConnected) return;
+        const freshUrl = resolved.videoUrl || item.videoUrl || "";
+        const freshPoster = resolved.posterUrl || item.posterUrl || "";
+        const freshTitle = resolved.title || item.videoTitle || "";
+        if (!freshUrl && !freshPoster && !freshTitle) return;
 
-      const mergedItem = { ...item, videoUrl: freshUrl, posterUrl: freshPoster, videoTitle: freshTitle };
-      window.dispatchEvent(
-        new CustomEvent("vezlivo:open-item-meta", {
-          detail: {
-            id: mergedItem.itemId,
-            kind: mergedItem.itemKind || "video",
-            videoUrl: mergedItem.videoUrl,
-            posterUrl: mergedItem.posterUrl,
-            commentId: mergedItem.commentId || "",
-            sourcePage: "activity",
-            item: mergedItem
-          }
-        })
-      );
-    });
+        const mergedItem = {
+          ...item,
+          videoUrl: freshUrl,
+          posterUrl: freshPoster,
+          videoTitle: freshTitle
+        };
+        window.dispatchEvent(
+          new CustomEvent("vezlivo:open-item-meta", {
+            detail: {
+              id: mergedItem.itemId,
+              kind: mergedItem.itemKind || "video",
+              videoUrl: mergedItem.videoUrl,
+              posterUrl: mergedItem.posterUrl,
+              commentId: mergedItem.commentId || "",
+              sourcePage: "activity",
+              item: mergedItem
+            }
+          })
+        );
+      }
+    );
   };
 
   container.querySelector("#vz-messages-card-btn")?.addEventListener("click", () => {
