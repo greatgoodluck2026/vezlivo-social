@@ -11,19 +11,128 @@
   <link rel="stylesheet" href="./styles.css?v=14" />
   <link rel="stylesheet" href="./comments.css?v=5" />
   <link rel="stylesheet" href="./publicprofile.css?v=1" />
+  <style>
+    #vz-debug-toggle {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 99999;
+      padding: 4px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(15, 15, 20, 0.85);
+      color: #fbbf24;
+      font: 600 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    #vz-debug-panel {
+      position: fixed;
+      left: 8px;
+      right: 8px;
+      bottom: 74px;
+      max-height: 42vh;
+      z-index: 99998;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      background: rgba(12, 12, 16, 0.95);
+      color: #f8fafc;
+      font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    #vz-debug-panel.open {
+      display: flex;
+    }
+    #vz-debug-actions {
+      display: flex;
+      gap: 6px;
+      justify-content: flex-end;
+    }
+    #vz-debug-actions button {
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: #27272a;
+      color: #fff;
+      font: inherit;
+    }
+    #vz-debug-log {
+      margin: 0;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
   <script>
-    window.addEventListener("error", (e) => {
-      const msg = e?.error?.message || e?.message || String(e || "Unknown error");
-      const loc = `${e?.filename || ""}:${e?.lineno || ""}`;
-      console.error("Vezlivo window error:", msg, loc, e?.error || e);
-    });
-    window.addEventListener("unhandledrejection", (e) => {
-      const reason = e?.reason?.message || e?.reason || "Unhandled rejection";
-      console.error("Vezlivo unhandled rejection:", reason, e?.reason || e);
-    });
+    (function () {
+      const logs = [];
+      function pushLog(tag, detail) {
+        const ts = new Date().toISOString().slice(11, 23);
+        const line = `[${ts}] ${tag}: ${detail}`;
+        logs.unshift(line);
+        if (logs.length > 60) logs.pop();
+
+        const btn = document.getElementById("vz-debug-toggle");
+        const pre = document.getElementById("vz-debug-log");
+        if (btn) btn.textContent = `DBG (${logs.length})`;
+        if (pre) pre.textContent = logs.join("\n");
+      }
+
+      window.__vzDiag = {
+        log: pushLog,
+        dump: () => logs.slice().reverse().join("\n")
+      };
+
+      window.addEventListener("error", (e) => {
+        const msg = e?.error?.message || e?.message || String(e || "Unknown error");
+        const loc = `${e?.filename || ""}:${e?.lineno || ""}`;
+        console.error("Vezlivo window error:", msg, loc, e?.error || e);
+        pushLog("ERR", `${msg} @ ${loc}`);
+      });
+
+      window.addEventListener("unhandledrejection", (e) => {
+        const reason = e?.reason?.message || e?.reason || "Unhandled rejection";
+        console.error("Vezlivo unhandled rejection:", reason, e?.reason || e);
+        pushLog("REJ", String(reason));
+      });
+
+      if (typeof window.fetch === "function") {
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async function (input, init) {
+          const url = typeof input === "string" ? input : input?.url || "";
+          const method = (init?.method || input?.method || "GET").toUpperCase();
+          const tracked = /\/(likes|comments|notifications|health|videos)/.test(url);
+
+          try {
+            const res = await origFetch(input, init);
+            if (tracked && (!res.ok || /\/likes\/toggle/.test(url))) {
+              const clone = res.clone();
+              const bodyText = await clone.text().catch(() => "");
+              pushLog(`${method} ${res.status}`, `${url} -> ${bodyText.slice(0, 180)}`);
+            }
+            return res;
+          } catch (err) {
+            if (tracked) {
+              pushLog(`${method} NET_ERR`, `${url} -> ${err?.message || err}`);
+            }
+            throw err;
+          }
+        };
+      }
+    })();
   </script>
 </head>
 <body class="vz-purple-theme">
+  <button type="button" id="vz-debug-toggle" aria-label="Toggle debug log">DBG (0)</button>
+  <aside id="vz-debug-panel" aria-label="Network and error debug log">
+    <div id="vz-debug-actions">
+      <button type="button" id="vz-debug-copy">Copy</button>
+      <button type="button" id="vz-debug-clear">Clear</button>
+    </div>
+    <pre id="vz-debug-log">Tap Like once, then open DBG to inspect responses.</pre>
+  </aside>
+
   <!-- 2-Second Fullscreen Logo Splash -->
   <div id="splash-screen" class="splash-screen">
     <div class="splash-inner">
@@ -75,6 +184,28 @@
     </nav>
   </div>
 
+  <script>
+    (function () {
+      const toggle = document.getElementById("vz-debug-toggle");
+      const panel = document.getElementById("vz-debug-panel");
+      const copyBtn = document.getElementById("vz-debug-copy");
+      const clearBtn = document.getElementById("vz-debug-clear");
+
+      toggle?.addEventListener("click", () => panel?.classList.toggle("open"));
+      clearBtn?.addEventListener("click", () => {
+        const pre = document.getElementById("vz-debug-log");
+        if (pre) pre.textContent = "";
+      });
+      copyBtn?.addEventListener("click", async () => {
+        const text = window.__vzDiag?.dump?.() || "";
+        try {
+          await navigator.clipboard?.writeText(text);
+          if (copyBtn) copyBtn.textContent = "Copied";
+          setTimeout(() => { if (copyBtn) copyBtn.textContent = "Copy"; }, 1200);
+        } catch (_) {}
+      });
+    })();
+  </script>
   <script type="module" src="./app.js?v=20"></script>
 </body>
 </html>
