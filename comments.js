@@ -48,6 +48,19 @@ function escapeAttrSelector(val) {
   return str.replace(/["\\]/g, "\\$&");
 }
 
+function dedupeCommentsById(comments = []) {
+  const seen = new Set();
+  const out = [];
+  for (const c of Array.isArray(comments) ? comments : []) {
+    if (!c || typeof c !== "object") continue;
+    const key = String(c.id || `${c.authorUid || ""}:${c.createdAt || ""}:${c.text || ""}`);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(c);
+  }
+  return out;
+}
+
 function resolveActorName(fallbackUser) {
   const session =
     readStoredSession?.() ||
@@ -417,15 +430,15 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
 }
 
 function renderCommentRowsHtml(comments = [], { ownerUid = "" } = {}) {
-  if (!Array.isArray(comments) || !comments.length) {
+  const deduped = dedupeCommentsById(comments);
+  if (!deduped.length) {
     return `<div class="vz-comments-empty post-meta">No comments yet.</div>`;
   }
 
-  const valid = comments.filter((c) => c && typeof c === "object");
   const topLevel = [];
   const repliesByParent = new Map();
 
-  for (const comment of valid) {
+  for (const comment of deduped) {
     const parentId = String(comment.parentId || "").trim();
     if (parentId) {
       const bucket = repliesByParent.get(parentId) || [];
@@ -635,9 +648,10 @@ async function fetchCommentsFromBackend(kind, itemId) {
     const data = await response.json().catch(() => null);
     if (!data?.ok || !Array.isArray(data.comments)) return null;
 
+    const deduped = dedupeCommentsById(data.comments);
     return {
-      comments: data.comments,
-      count: Number(data.count ?? data.comments.length)
+      comments: deduped,
+      count: Number(data.count ?? deduped.length)
     };
   } catch (error) {
     console.error("Vezlivo comments loading error:", error);
@@ -728,16 +742,64 @@ function syncSendButtonState(panel) {
 function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   if (!panel?.classList.contains("open")) return;
 
+  const panelEl = /** @type {HTMLElement} */ (panel);
+  const sheet = /** @type {HTMLElement | null} */ (panelEl.querySelector(".vz-comments-sheet"));
+  const list = /** @type {HTMLElement | null} */ (panelEl.querySelector(".comments-list"));
+  const composer = /** @type {HTMLElement | null} */ (panelEl.querySelector(".vz-comments-composer"));
+  const isExternal = panelEl.getAttribute("data-external-sheet") === "1";
+
+  if (isExternal) {
+    const viewport = window.visualViewport;
+    const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
+    const vvHeight = viewport ? Math.round(viewport.height) : window.innerHeight;
+
+    panelEl.classList.remove("vz-keyboard-open");
+    panelEl.style.display = "flex";
+    panelEl.style.position = "fixed";
+    panelEl.style.top = `${vvTop}px`;
+    panelEl.style.left = "0";
+    panelEl.style.right = "0";
+    panelEl.style.bottom = "auto";
+    panelEl.style.width = "100%";
+    panelEl.style.height = `${vvHeight}px`;
+    panelEl.style.zIndex = "100000";
+    panelEl.style.visibility = "visible";
+    panelEl.style.opacity = "1";
+    panelEl.style.pointerEvents = "auto";
+
+    if (sheet) {
+      sheet.style.display = "flex";
+      sheet.style.flexDirection = "column";
+      sheet.style.width = "100%";
+      sheet.style.maxWidth = "100%";
+      sheet.style.height = "100%";
+      sheet.style.maxHeight = "100%";
+      sheet.style.borderRadius = "0";
+      sheet.style.visibility = "visible";
+      sheet.style.opacity = "1";
+      sheet.style.pointerEvents = "auto";
+    }
+    if (list) {
+      list.style.flex = "1 1 auto";
+      list.style.minHeight = "0";
+      list.style.overflowY = "auto";
+      if (scrollToTop) list.scrollTop = 0;
+    }
+    if (composer) {
+      composer.style.flexShrink = "0";
+    }
+    return;
+  }
+
   const viewport = window.visualViewport;
   const layoutHeight = window.innerHeight;
   const viewportTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
   const viewportHeight = viewport ? Math.round(viewport.height) : layoutHeight;
   const keyboardOpen = layoutHeight - viewportHeight > 120;
 
-  const isExternal = panel.getAttribute("data-external-sheet") === "1";
-  const dockHeight = isExternal ? 0 : Math.max(130, Math.round(viewportHeight * 0.28));
+  const dockHeight = Math.max(130, Math.round(viewportHeight * 0.28));
   const sheetTop = viewportTop + dockHeight;
-  const sheetHeight = Math.max(220, viewportHeight - dockHeight);
+  const sheetHeight = Math.max(180, viewportHeight - dockHeight);
 
   const signature = `${viewportTop}|${dockHeight}|${sheetTop}|${sheetHeight}`;
   if (signature !== lastVvSig) {
@@ -748,7 +810,6 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
     document.documentElement.style.setProperty("--vz-sheet-h", `${sheetHeight}px`);
   }
 
-  const panelEl = /** @type {HTMLElement} */ (panel);
   panelEl.classList.toggle("vz-keyboard-open", keyboardOpen);
   panelEl.style.display = "flex";
   panelEl.style.position = "fixed";
@@ -757,12 +818,11 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   panelEl.style.top = `${sheetTop}px`;
   panelEl.style.bottom = "auto";
   panelEl.style.height = `${sheetHeight}px`;
-  panelEl.style.zIndex = isExternal ? "100000" : "99999";
+  panelEl.style.zIndex = "99999";
   panelEl.style.visibility = "visible";
   panelEl.style.opacity = "1";
   panelEl.style.pointerEvents = "auto";
 
-  const list = panelEl.querySelector(".comments-list");
   if (scrollToTop && list) list.scrollTop = 0;
 }
 
@@ -847,8 +907,9 @@ function getActiveRootEl() {
 }
 
 function syncPanelAndBadge(kind, id, comments, count) {
+  const deduped = dedupeCommentsById(comments);
   const key = `${kind}:${String(id)}`;
-  commentCache.set(key, { comments, count });
+  commentCache.set(key, { comments: deduped, count });
 
   const rootEl = getActiveRootEl();
   const panel = findCommentPanel(rootEl, kind, id);
@@ -859,7 +920,7 @@ function syncPanelAndBadge(kind, id, comments, count) {
     const ownerUid = panel.getAttribute("data-owner-uid") || "";
 
     if (title) title.textContent = `Comments ${formatCommentCount(count)}`;
-    if (list) list.innerHTML = renderCommentRowsHtml(comments, { ownerUid });
+    if (list) list.innerHTML = renderCommentRowsHtml(deduped, { ownerUid });
 
     syncReplyBanner(panel);
     syncSendButtonState(panel);
@@ -880,6 +941,7 @@ async function loadAndRenderComments(kind, id) {
   if (!remote) return;
 
   syncPanelAndBadge(kind, id, remote.comments, remote.count);
+  emitCommentsCountSync(kind, id, remote.count);
 
   const mutateItem = latestCommentBinding.mutateItem;
   if (typeof mutateItem === "function") {
@@ -901,9 +963,10 @@ export function openExternalCommentsSheet(item = {}, { onCountChange = null } = 
 
   const key = `${kind}:${id}`;
   const cached = commentCache.get(key);
-  const initialComments =
+  const initialComments = dedupeCommentsById(
     cached?.comments ??
-    (Array.isArray(item?.commentsList) ? item.commentsList : []);
+      (Array.isArray(item?.commentsList) ? item.commentsList : [])
+  );
   const initialCount =
     cached?.count ??
     Number(item?.commentsCount ?? item?.comments ?? initialComments.length ?? 0);
@@ -917,7 +980,7 @@ export function openExternalCommentsSheet(item = {}, { onCountChange = null } = 
     ownerUid,
     comments: initialComments,
     count: initialCount,
-    isReel: true,
+    isReel: false,
     elementId: `vz-ext-comments-${kind}-${id}`
   });
 
@@ -1105,10 +1168,10 @@ async function submitComment(button) {
 
     const key = `${kind}:${id}`;
     const previous = commentCache.get(key)?.comments || [];
-    const nextComments = [
+    const nextComments = dedupeCommentsById([
       savedComment,
       ...previous.filter((comment) => comment.id !== savedComment.id)
-    ];
+    ]);
     const nextCount = Number(data.count ?? nextComments.length);
 
     syncPanelAndBadge(kind, id, nextComments, nextCount);
@@ -1349,7 +1412,9 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       const target = event.target instanceof Element ? event.target : null;
       if (!target?.matches(".comment-input")) return;
       const panel = target.closest(".vz-comments-backdrop");
-      if (panel) applyDockMetricsImmediately(panel);
+      if (!panel) return;
+      applyDockMetricsImmediately(panel);
+      if (panel.getAttribute("data-external-sheet") === "1") return;
       setTimeout(() => {
         try {
           target.scrollIntoView({ block: "nearest" });
