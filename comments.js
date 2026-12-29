@@ -30,6 +30,8 @@ let latestCommentBinding = {
   options: {}
 };
 
+let externalSheetState = null; // { kind, id, ownerUid, onCountChange }
+
 function escapeHtml(val) {
   return String(val ?? "")
     .replace(/&/g, "&amp;")
@@ -229,6 +231,8 @@ function findCommentPanel(rootEl, kind, id) {
   if (!id) return null;
   const cleanKind = kind === "post" ? "post" : "video";
   const cleanId = String(id);
+  const ext = document.getElementById(`vz-ext-comments-${cleanKind}-${cleanId}`);
+  if (ext) return ext;
   const direct = document.getElementById(`home-comments-${cleanKind}-${cleanId}`);
   if (direct) return direct;
 
@@ -240,17 +244,50 @@ function findCommentPanel(rootEl, kind, id) {
 }
 
 function apiBase() {
-  return String(getBackendUrl?.() || "").replace(/\/+$/, "");
+  try {
+    return String(getBackendUrl?.() || "").replace(/\/+$/, "");
+  } catch (_) {
+    return "";
+  }
 }
 
 function authHeaders() {
-  const token = String(
-    getStoredAuthToken?.() || readStoredSession?.()?.token || ""
-  ).trim();
+  let token = "";
+  try {
+    token = String(
+      getStoredAuthToken?.() || readStoredSession?.()?.token || ""
+    ).trim();
+  } catch (_) {}
 
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
+}
+
+function emitCommentsCountSync(kind, id, count) {
+  const cleanKind = kind === "post" ? "post" : "video";
+  const cleanId = String(id || "").trim();
+  if (!cleanId) return;
+  const nextCount = Math.max(0, Number(count || 0));
+
+  try {
+    externalSheetState?.onCountChange?.(nextCount);
+  } catch (_) {}
+
+  if (typeof window !== "undefined") {
+    try {
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:engagement-updated", {
+          detail: {
+            kind: cleanKind,
+            id: cleanId,
+            commentsCount: nextCount,
+            source: "comments"
+          }
+        })
+      );
+    } catch (_) {}
+  }
 }
 
 async function notifyCommentLike({ kind, itemId, commentId, commentAuthorUid, liked }) {
@@ -474,30 +511,29 @@ function syncReplyBanner(panel) {
   }
 }
 
-export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}) {
-  const itemId = String(item?.id ?? "");
-  const ownerUid = String(item?.uid || item?.authorUid || "").trim();
-  const key = `${kind}:${itemId}`;
-  const cached = commentCache.get(key);
-
-  const comments =
-    cached?.comments ??
-    (Array.isArray(item?.commentsList) ? item.commentsList : []);
-
-  const count = getCommentCountForItem(item, kind);
+function buildPanelMarkup({
+  id,
+  kind,
+  ownerUid = "",
+  comments = [],
+  count = 0,
+  isReel = false,
+  elementId = ""
+}) {
   const actorName = resolveActorName(latestCommentBinding.options?.currentUser);
-
   const sheetClasses = isReel
     ? "vz-comments-sheet vz-comments-sheet--reel"
     : "vz-comments-sheet";
+  const resolvedId = elementId || `home-comments-${kind}-${id}`;
 
   return `
     <div
       class="vz-comments-backdrop"
-      id="home-comments-${escapeHtml(kind)}-${escapeHtml(itemId)}"
+      id="${escapeHtml(resolvedId)}"
       data-kind="${escapeHtml(kind)}"
-      data-id="${escapeHtml(itemId)}"
+      data-id="${escapeHtml(id)}"
       data-owner-uid="${escapeHtml(ownerUid)}"
+      data-external-sheet="${elementId ? "1" : "0"}"
       aria-hidden="true"
     >
       <div class="${sheetClasses}" role="dialog" aria-label="Comments">
@@ -511,7 +547,7 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
           <button
             type="button"
             class="comment-close-btn"
-            data-id="${escapeHtml(itemId)}"
+            data-id="${escapeHtml(id)}"
             data-kind="${escapeHtml(kind)}"
             aria-label="Close comments"
           >
@@ -547,7 +583,7 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
             <button
               type="button"
               class="vz-comments-send comment-send-btn"
-              data-id="${escapeHtml(itemId)}"
+              data-id="${escapeHtml(id)}"
               data-kind="${escapeHtml(kind)}"
               aria-label="Send comment"
             >
@@ -558,6 +594,28 @@ export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}
       </div>
     </div>
   `;
+}
+
+export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}) {
+  const itemId = String(item?.id ?? "");
+  const ownerUid = String(item?.uid || item?.authorUid || "").trim();
+  const key = `${kind}:${itemId}`;
+  const cached = commentCache.get(key);
+
+  const comments =
+    cached?.comments ??
+    (Array.isArray(item?.commentsList) ? item.commentsList : []);
+
+  const count = getCommentCountForItem(item, kind);
+
+  return buildPanelMarkup({
+    id: itemId,
+    kind,
+    ownerUid,
+    comments,
+    count,
+    isReel
+  });
 }
 
 async function fetchCommentsFromBackend(kind, itemId) {
@@ -676,9 +734,10 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   const viewportHeight = viewport ? Math.round(viewport.height) : layoutHeight;
   const keyboardOpen = layoutHeight - viewportHeight > 120;
 
-  const dockHeight = Math.max(130, Math.round(viewportHeight * 0.28));
+  const isExternal = panel.getAttribute("data-external-sheet") === "1";
+  const dockHeight = isExternal ? 0 : Math.max(130, Math.round(viewportHeight * 0.28));
   const sheetTop = viewportTop + dockHeight;
-  const sheetHeight = Math.max(180, viewportHeight - dockHeight);
+  const sheetHeight = Math.max(220, viewportHeight - dockHeight);
 
   const signature = `${viewportTop}|${dockHeight}|${sheetTop}|${sheetHeight}`;
   if (signature !== lastVvSig) {
@@ -698,7 +757,7 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   panelEl.style.top = `${sheetTop}px`;
   panelEl.style.bottom = "auto";
   panelEl.style.height = `${sheetHeight}px`;
-  panelEl.style.zIndex = "99999";
+  panelEl.style.zIndex = isExternal ? "100000" : "99999";
   panelEl.style.visibility = "visible";
   panelEl.style.opacity = "1";
   panelEl.style.pointerEvents = "auto";
@@ -773,9 +832,11 @@ function syncBottomNavVisibility(anchorCard = null) {
   }
 
   if (wasOpen !== anyOpen) {
-    window.dispatchEvent(
-      new CustomEvent("vezlivo:comments-open-change", { detail: { open: anyOpen } })
-    );
+    try {
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:comments-open-change", { detail: { open: anyOpen } })
+      );
+    } catch (_) {}
   }
 }
 
@@ -830,6 +891,58 @@ async function loadAndRenderComments(kind, id) {
   }
 }
 
+export function openExternalCommentsSheet(item = {}, { onCountChange = null } = {}) {
+  const id = String(item?.id ?? item?.itemId ?? "").trim();
+  if (!id) return;
+  const kind = item?.kind === "post" ? "post" : "video";
+  const ownerUid = String(item?.uid || item?.authorUid || "").trim();
+
+  document.querySelectorAll("[data-external-sheet='1']").forEach((el) => el.remove());
+
+  const key = `${kind}:${id}`;
+  const cached = commentCache.get(key);
+  const initialComments =
+    cached?.comments ??
+    (Array.isArray(item?.commentsList) ? item.commentsList : []);
+  const initialCount =
+    cached?.count ??
+    Number(item?.commentsCount ?? item?.comments ?? initialComments.length ?? 0);
+
+  externalSheetState = { kind, id, ownerUid, onCountChange };
+
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = buildPanelMarkup({
+    id,
+    kind,
+    ownerUid,
+    comments: initialComments,
+    count: initialCount,
+    isReel: true,
+    elementId: `vz-ext-comments-${kind}-${id}`
+  });
+
+  const panelEl = /** @type {HTMLElement | null} */ (wrapper.firstElementChild);
+  if (!panelEl) return;
+
+  document.body.appendChild(panelEl);
+  openPanel(kind, id, { focusInput: false });
+}
+
+function closeExternalSheet(panelEl) {
+  if (!panelEl) return;
+  const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
+  if (input && document.activeElement === input) input.blur();
+
+  panelEl.classList.remove("open", "vz-keyboard-open");
+  panelEl.setAttribute("aria-hidden", "true");
+  panelEl.remove();
+  externalSheetState = null;
+
+  activeViewportCleanup?.();
+  activeViewportCleanup = null;
+  syncBottomNavVisibility();
+}
+
 function openPanel(kind, id, { focusInput = false } = {}) {
   if (!id) return;
   const cleanKind = kind === "post" ? "post" : "video";
@@ -845,12 +958,13 @@ function openPanel(kind, id, { focusInput = false } = {}) {
   });
 
   const panelEl = /** @type {HTMLElement} */ (panel);
+  const isExternal = panelEl.getAttribute("data-external-sheet") === "1";
   panelEl.classList.add("open");
   panelEl.setAttribute("aria-hidden", "false");
   panelEl.style.display = "flex";
   panelEl.style.position = "fixed";
   panelEl.style.inset = "0";
-  panelEl.style.zIndex = "99999";
+  panelEl.style.zIndex = isExternal ? "100000" : "99999";
   panelEl.style.visibility = "visible";
   panelEl.style.opacity = "1";
   panelEl.style.pointerEvents = "auto";
@@ -864,7 +978,9 @@ function openPanel(kind, id, { focusInput = false } = {}) {
 
   syncReplyBanner(panelEl);
   syncSendButtonState(panelEl);
-  setDockedReelClass(panelEl, true);
+  if (!isExternal) {
+    setDockedReelClass(panelEl, true);
+  }
   attachViewportKeyboardSync(panelEl);
   syncBottomNavVisibility();
 
@@ -884,6 +1000,11 @@ function closePanel(kind, id) {
   if (!panel) return;
 
   const panelEl = /** @type {HTMLElement} */ (panel);
+  if (panelEl.getAttribute("data-external-sheet") === "1") {
+    closeExternalSheet(panelEl);
+    return;
+  }
+
   const panelId = panelEl.getAttribute("data-id");
   const panelKind = panelEl.getAttribute("data-kind");
   const anchorCard = panelKind === "video" ? findReelCardById(panelId) : null;
@@ -952,7 +1073,7 @@ async function submitComment(button) {
         authorAvatar: actor.avatar || "",
         authorUid: actor.uid || "",
         ownerUid,
-        platform: isNativeApp() ? "native" : "web"
+        platform: isNativeApp?.() ? "native" : "web"
       })
     });
 
@@ -999,6 +1120,8 @@ async function submitComment(button) {
         commentsList: nextComments
       }));
     }
+
+    emitCommentsCountSync(kind, id, nextCount);
 
     const list = panel?.querySelector(".comments-list");
     if (list) list.scrollTop = 0;
@@ -1182,9 +1305,31 @@ function handleGlobalCommentClick(event) {
   }
 }
 
+function ensureExternalCommentsBridgeBound() {
+  if (typeof window === "undefined" || window.__vzCommentsBridgeBound) return;
+  window.__vzCommentsBridgeBound = true;
+
+  window.addEventListener("vezlivo:open-comments", (event) => {
+    const detail = event?.detail || {};
+    const item = detail.item || detail;
+    if (!item?.id) return;
+    openExternalCommentsSheet(item, {
+      onCountChange: typeof detail.onCountChange === "function" ? detail.onCountChange : null
+    });
+  });
+
+  window.addEventListener("vezlivo:account-logged-out", () => {
+    const ext = document.querySelector("[data-external-sheet='1']");
+    if (ext) closeExternalSheet(/** @type {HTMLElement} */ (ext));
+  });
+}
+
+ensureExternalCommentsBridgeBound();
+
 export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
   if (!rootEl) return;
   latestCommentBinding = { rootEl, mutateItem, onAfterComment, options };
+  ensureExternalCommentsBridgeBound();
 
   if (!window.__vzCommentsGlobalBound) {
     window.__vzCommentsGlobalBound = true;
