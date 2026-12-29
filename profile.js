@@ -213,7 +213,7 @@ function openProfileVideoModal(
 
     <header style="position:absolute;top:0;left:0;right:0;z-index:4;display:flex;align-items:center;justify-content:space-between;padding:12px 14px;">
       <div style="display:flex;align-items:center;gap:12px;min-width:0;">
-        <button id="vz-profile-video-close" type="button" aria-label="Back" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
+        <button id="vz-profile-video-close" type="button" aria-label="Back" style="width:36px;height:36px;border-radius:999px;border:none;background:rgba(0,0,0,0.35);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
           ${renderIcon("back", 22)}
         </button>
         <div style="min-width:0;line-height:1.15;">
@@ -224,35 +224,35 @@ function openProfileVideoModal(
           <div style="font-size:12px;color:rgba(255,255,255,0.78);">${Number(videoCount || 0)} videos</div>
         </div>
       </div>
-      <button id="vz-profile-video-more-top" type="button" aria-label="Options" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
+      <button id="vz-profile-video-more-top" type="button" aria-label="Options" style="width:36px;height:36px;border-radius:999px;border:none;background:rgba(0,0,0,0.35);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
         ${renderIcon("more", 20)}
       </button>
     </header>
 
-    <aside style="position:absolute;right:12px;bottom:24px;z-index:4;display:flex;flex-direction:column;align-items:center;gap:16px;">
+    <aside style="position:absolute;right:12px;bottom:32px;z-index:4;display:flex;flex-direction:column;align-items:center;gap:14px;">
       <button id="vz-pv-avatar-btn" type="button" aria-label="Creator profile" style="width:46px;height:46px;border-radius:999px;border:2px solid #fff;background:#1f2937;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;">
         ${renderAvatarFallbackLetter(initial, 46)}
         ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />` : ""}
       </button>
 
-      <button id="vz-pv-like-btn" type="button" aria-label="Like video" style="display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
+      <button id="vz-pv-like-btn" type="button" aria-label="Like video" style="display:flex;flex-direction:column;align-items:center;gap:3px;background:rgba(0,0,0,0.28);border-radius:999px;border:none;color:#fff;cursor:pointer;padding:6px 8px;">
         <span id="vz-pv-like-icon" style="display:flex;color:${liked ? "#ef4444" : "#fff"};">
-          ${renderIcon("heart", 30)}
+          ${renderIcon("heart", 28)}
         </span>
         <span id="vz-pv-like-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;">${formatFavoriteCount(likeCount)}</span>
       </button>
 
-      <button id="vz-pv-comment-btn" type="button" aria-label="Comments" style="display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
-        <span style="display:flex;">${renderIcon("drafts", 26)}</span>
+      <button id="vz-pv-comment-btn" type="button" aria-label="Comments" style="display:flex;flex-direction:column;align-items:center;gap:3px;background:rgba(0,0,0,0.28);border-radius:999px;border:none;color:#fff;cursor:pointer;padding:6px 8px;">
+        <span style="display:flex;">${renderIcon("drafts", 24)}</span>
         <span id="vz-pv-comment-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;">${formatFavoriteCount(commentCount)}</span>
       </button>
 
-      <button id="vz-pv-share-btn" type="button" aria-label="Share video" style="display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
-        <span style="display:flex;">${renderIcon("share", 24)}</span>
+      <button id="vz-pv-share-btn" type="button" aria-label="Share video" style="display:flex;flex-direction:column;align-items:center;gap:3px;background:rgba(0,0,0,0.28);border-radius:999px;border:none;color:#fff;cursor:pointer;padding:6px 8px;">
+        <span style="display:flex;">${renderIcon("share", 22)}</span>
         <span id="vz-pv-share-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;">${formatFavoriteCount(shareCount)}</span>
       </button>
 
-      <button id="vz-profile-video-more-rail" type="button" aria-label="More actions" style="background:none;border:none;color:#fff;cursor:pointer;padding:2px;">
+      <button id="vz-profile-video-more-rail" type="button" aria-label="More actions" style="width:36px;height:36px;border-radius:999px;background:rgba(0,0,0,0.28);border:none;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;">
         ${renderIcon("more", 20)}
       </button>
 
@@ -261,7 +261,7 @@ function openProfileVideoModal(
       </div>
     </aside>
 
-    <div style="position:absolute;left:16px;right:76px;bottom:20px;z-index:4;display:flex;flex-direction:column;gap:6px;pointer-events:none;">
+    <div style="position:absolute;left:16px;right:78px;bottom:24px;z-index:4;display:flex;flex-direction:column;gap:6px;pointer-events:none;">
       <div style="display:flex;align-items:center;gap:6px;font-size:16px;font-weight:700;">
         <span>${escapeHtml(authorLabel)}</span>
         <span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:999px;background:#2563eb;color:#fff;">${renderIcon("check", 11)}</span>
@@ -283,7 +283,7 @@ function openProfileVideoModal(
 
   const paintLike = () => {
     if (likeIconEl) {
-      likeIconEl.innerHTML = renderIcon("heart", 30);
+      likeIconEl.innerHTML = renderIcon("heart", 28);
       likeIconEl.setAttribute(
         "style",
         `display:flex;color:${liked ? "#ef4444" : "#fff"};fill:${liked ? "#ef4444" : "none"};`
