@@ -111,7 +111,7 @@ function ensureProfileSpinnerStyles() {
       display: block !important;
     }
     #vz-profile-video-modal .vz-pv-shadow {
-      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.75));
+      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.85));
     }
   `;
   document.head.appendChild(style);
@@ -211,20 +211,17 @@ function openProfileVideoModal(
       style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000;"
     ></video>
 
-    <div style="pointer-events:none;position:absolute;inset:0 0 auto 0;height:132px;background:linear-gradient(180deg,rgba(0,0,0,0.82) 0%,rgba(0,0,0,0.28) 65%,transparent 100%);z-index:2;"></div>
-    <div style="pointer-events:none;position:absolute;inset:auto 0 0 0;height:260px;background:linear-gradient(0deg,rgba(0,0,0,0.92) 0%,rgba(0,0,0,0.42) 55%,transparent 100%);z-index:2;"></div>
-
     <header style="position:absolute;top:0;left:0;right:0;z-index:4;display:flex;align-items:center;justify-content:space-between;padding:10px 14px;">
       <div style="display:flex;align-items:center;gap:10px;min-width:0;">
         <button id="vz-profile-video-close" type="button" aria-label="Back" class="vz-pv-shadow" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
           ${renderIcon("back", 22)}
         </button>
-        <div style="min-width:0;line-height:1.15;text-shadow:0 1px 6px rgba(0,0,0,0.85);">
+        <div style="min-width:0;line-height:1.15;text-shadow:0 1px 6px rgba(0,0,0,0.9);">
           <div style="display:flex;align-items:center;gap:6px;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
             <span>${escapeHtml(authorLabel)}</span>
             <span style="display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:999px;background:#2563eb;color:#fff;flex-shrink:0;">${renderIcon("check", 10)}</span>
           </div>
-          <div style="font-size:11px;color:rgba(255,255,255,0.82);">${Number(videoCount || 0)} videos</div>
+          <div style="font-size:11px;color:rgba(255,255,255,0.9);">${Number(videoCount || 0)} videos</div>
         </div>
       </div>
       <button id="vz-profile-video-more-top" type="button" aria-label="Options" class="vz-pv-shadow" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
@@ -242,38 +239,38 @@ function openProfileVideoModal(
         <span id="vz-pv-like-icon" style="display:flex;color:${liked ? "#ef4444" : "#fff"};">
           ${renderIcon("heart", 30)}
         </span>
-        <span id="vz-pv-like-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 5px rgba(0,0,0,0.85);">${formatFavoriteCount(likeCount)}</span>
+        <span id="vz-pv-like-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.9);">${formatFavoriteCount(likeCount)}</span>
       </button>
 
       <button id="vz-pv-comment-btn" type="button" aria-label="Comments" class="vz-pv-shadow" style="display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
-        <span style="display:flex;">${renderIcon("drafts", 26)}</span>
-        <span id="vz-pv-comment-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 5px rgba(0,0,0,0.85);">${formatFavoriteCount(commentCount)}</span>
+        <span style="display:flex;">${renderIcon("comment", 26)}</span>
+        <span id="vz-pv-comment-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.9);">${formatFavoriteCount(commentCount)}</span>
       </button>
 
       <button id="vz-pv-share-btn" type="button" aria-label="Share video" class="vz-pv-shadow" style="display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
         <span style="display:flex;">${renderIcon("share", 24)}</span>
-        <span id="vz-pv-share-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 5px rgba(0,0,0,0.85);">${formatFavoriteCount(shareCount)}</span>
+        <span id="vz-pv-share-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.9);">${formatFavoriteCount(shareCount)}</span>
       </button>
 
       <button id="vz-profile-video-more-rail" type="button" aria-label="More actions" class="vz-pv-shadow" style="background:none;border:none;color:#fff;cursor:pointer;padding:2px;">
         ${renderIcon("more", 20)}
       </button>
 
-      <div class="vz-pv-shadow" style="width:40px;height:40px;border-radius:999px;border:2px solid rgba(255,255,255,0.55);background:#18181b;overflow:hidden;animation:vzProfileSpin 6s linear infinite;">
+      <div class="vz-pv-shadow" style="width:40px;height:40px;border-radius:999px;border:2px solid rgba(255,255,255,0.65);background:#18181b;overflow:hidden;animation:vzProfileSpin 6s linear infinite;">
         ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />` : ""}
       </div>
     </aside>
 
-    <div style="position:absolute;left:16px;right:76px;bottom:28px;z-index:4;display:flex;flex-direction:column;gap:5px;pointer-events:none;text-shadow:0 1px 6px rgba(0,0,0,0.9);">
+    <div style="position:absolute;left:16px;right:76px;bottom:28px;z-index:4;display:flex;flex-direction:column;gap:5px;pointer-events:none;text-shadow:0 1px 6px rgba(0,0,0,0.95);">
       <div style="display:flex;align-items:center;gap:6px;font-size:16px;font-weight:700;">
         <span>${escapeHtml(authorLabel)}</span>
         <span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:999px;background:#2563eb;color:#fff;">${renderIcon("check", 11)}</span>
       </div>
-      ${caption ? `<div style="font-size:13px;color:rgba(255,255,255,0.95);line-height:1.3;">${escapeHtml(caption)}</div>` : ""}
-      <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,0.88);">
+      ${caption ? `<div style="font-size:13px;color:rgba(255,255,255,0.96);line-height:1.3;">${escapeHtml(caption)}</div>` : ""}
+      <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,0.92);">
         ${renderIcon("music", 13)} <span>${escapeHtml(item.soundTitle || "Original audio")}</span>
       </div>
-      <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,0.88);">
+      <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,0.92);">
         ${renderIcon("play", 12)} <span>${formatFavoriteCount(viewsCount)} views</span>
       </div>
     </div>
@@ -738,6 +735,8 @@ function renderIcon(name, size = 16) {
       return `<svg ${attrs}><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>`;
     case "play":
       return `<svg ${attrs}><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>`;
+    case "comment":
+      return `<svg ${attrs}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
     case "drafts":
       return `<svg ${attrs}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h6"/></svg>`;
     case "heart":
