@@ -2638,10 +2638,11 @@ body.vz-purple-theme [data-vz-profile-root="1"].vz-profile-mono {
 .vz-profile-cam-badge,
 .vz-profile-cam-badge--mono {
   position: absolute;
-  right: 2px;
-  bottom: 2px;
-  width: 38px;
-  height: 38px;
+  right: 4px;
+  bottom: 4px;
+  z-index: 4;
+  width: 36px;
+  height: 36px;
   border-radius: 999px;
   background: #0f172a;
   border: 3px solid #ffffff;
@@ -2709,13 +2710,13 @@ body.vz-purple-theme [data-vz-profile-root="1"] .profile-handle {
 
 .vz-profile-bio-wrap {
   width: 100%;
-  max-width: 420px;
+  max-width: 380px;
   min-width: 0;
-  margin: 6px auto 0;
+  margin: 8px auto 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 2px;
 }
 
 .vz-profile-identity .profile-bio,
@@ -2725,10 +2726,11 @@ body.vz-purple-theme [data-vz-profile-root="1"] .profile-bio {
   max-width: 100%;
   min-width: 0;
   margin: 0;
-  font-size: 14px;
-  line-height: 1.38;
+  font-size: 14.5px;
+  line-height: 1.45;
+  text-align: center;
   color: #334155 !important;
-  white-space: normal;
+  white-space: pre-line;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -2738,8 +2740,8 @@ body.vz-purple-theme [data-vz-profile-root="1"] .profile-bio {
 body.vz-purple-theme [data-vz-profile-root="1"] .profile-bio--clamped {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
 }
 
@@ -2747,15 +2749,16 @@ body.vz-purple-theme [data-vz-profile-root="1"] .profile-bio--clamped {
   appearance: none;
   border: none;
   background: transparent;
-  color: #64748b;
-  font-size: 12px;
-  font-weight: 700;
-  padding: 2px 6px;
+  color: #2563eb;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0;
   cursor: pointer;
+  align-self: flex-start;
 }
 
 .vz-profile-bio-toggle:hover {
-  color: #0f172a;
+  text-decoration: underline;
 }
 
 .vz-profile-hero-actions,
