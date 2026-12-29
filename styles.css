@@ -3035,3 +3035,23 @@ body.vz-purple-theme [data-vz-profile-root="1"] #vz-edit-profile-modal textarea,
   text-align: center;
 }
 
+/* Profile Edge-to-Edge Video Viewer */
+#vz-profile-video-modal {
+  position: fixed;
+  inset: 0 0 64px 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 560px;
+  height: calc(100dvh - 64px);
+  z-index: 55;
+  background: #000000;
+  overflow: hidden;
+}
+
+#vz-profile-video-modal video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
