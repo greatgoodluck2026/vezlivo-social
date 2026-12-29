@@ -139,6 +139,83 @@ export function setHomeSessionState({
   rebuildAvatarMap();
 }
 
+export function applyExternalEngagementUpdate({
+  kind = "video",
+  id,
+  itemId,
+  videoId,
+  liked,
+  viewerHasLiked,
+  likes,
+  likesCount,
+  count,
+  favorites,
+  favorited,
+  shares,
+  commentsCount
+} = {}) {
+  const cleanId = String(id ?? itemId ?? videoId ?? "").trim();
+  if (!cleanId) return;
+  const targetKind = kind === "post" ? "post" : "video";
+
+  const resolvedLiked =
+    typeof liked === "boolean"
+      ? liked
+      : typeof viewerHasLiked === "boolean"
+      ? viewerHasLiked
+      : undefined;
+  const resolvedLikes =
+    likes !== undefined
+      ? Number(likes)
+      : likesCount !== undefined
+      ? Number(likesCount)
+      : count !== undefined
+      ? Number(count)
+      : undefined;
+
+  const patchItem = (item) => {
+    if (String(item?.id) !== cleanId) return item;
+    const nextLikes = resolvedLikes !== undefined && Number.isFinite(resolvedLikes) ? resolvedLikes : item.likes;
+    const nextLikedBy = Array.isArray(item.likedBy) ? [...item.likedBy] : [];
+    const uid = String(activeUser?.uid || savedProfile?.uid || readStoredSession?.()?.uid || "").trim();
+    let updatedLikedBy = nextLikedBy;
+    if (resolvedLiked !== undefined && uid) {
+      if (resolvedLiked) {
+        if (!updatedLikedBy.includes(uid)) updatedLikedBy.push(uid);
+      } else {
+        updatedLikedBy = updatedLikedBy.filter((u) => String(u) !== uid);
+      }
+    }
+
+    return {
+      ...item,
+      ...(resolvedLiked !== undefined ? { liked: resolvedLiked, viewerHasLiked: resolvedLiked, likedBy: updatedLikedBy } : {}),
+      ...(resolvedLikes !== undefined && Number.isFinite(resolvedLikes) ? { likes: nextLikes, likesCount: nextLikes } : {}),
+      ...(typeof favorited === "boolean" ? { favorited } : {}),
+      ...(favorites !== undefined ? { favorites: Number(favorites) } : {}),
+      ...(shares !== undefined ? { shares: Number(shares) } : {}),
+      ...(commentsCount !== undefined
+        ? { commentsCount: Number(commentsCount), comments: Number(commentsCount) }
+        : {})
+    };
+  };
+
+  if (targetKind === "video") {
+    clips = clips.map(patchItem);
+  } else {
+    posts = posts.map(patchItem);
+  }
+
+  const listEl = /** @type {HTMLElement | null} */ (document.querySelector("#home-feed-list"));
+  const updated =
+    targetKind === "video"
+      ? clips.find((c) => String(c.id) === cleanId)
+      : posts.find((p) => String(p.id) === cleanId);
+  if (listEl && updated) {
+    updateCardDomInPlace(listEl, targetKind, cleanId, updated);
+  }
+}
+
 function getInitials(name) {
   const parts = String(name || "Creator").trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return "C";
@@ -756,7 +833,7 @@ function updateCardDomInPlace(listEl, kind, id, item) {
   const card = listEl.querySelector(`article[data-kind="${kind}"][data-id="${id}"]`);
   if (!card) return;
 
-  const isLiked = isItemLikedByUser(item, activeUser);
+  const isLiked = typeof item.liked === "boolean" ? item.liked : isItemLikedByUser(item, activeUser);
   const cleanComments = filterComments(item.commentsList);
   const backendCount = Number(item.commentsCount ?? item.comments ?? cleanComments.length);
   const effectiveCommentCount = Math.max(cleanComments.length, backendCount);
@@ -1030,7 +1107,20 @@ export function mountHome(container, ctx = {}) {
           .join("|");
 
       const prevSig = buildSig(clips);
-      clips = mergeUniqueClips(remoteVideos, clips);
+      const remoteMap = new Map(remoteVideos.map((v) => [clipDedupeKey(v), v]));
+      clips = mergeUniqueClips(remoteVideos, clips).map((item) => {
+        const remote = remoteMap.get(clipDedupeKey(item));
+        if (!remote) return item;
+        return {
+          ...item,
+          likes: remote.likes ?? item.likes,
+          likesCount: remote.likesCount ?? remote.likes ?? item.likes,
+          commentsCount: remote.commentsCount ?? item.commentsCount,
+          liked: typeof remote.liked === "boolean" ? remote.liked : item.liked,
+          viewerHasLiked:
+            typeof remote.viewerHasLiked === "boolean" ? remote.viewerHasLiked : remote.liked
+        };
+      });
       const nextSig = buildSig(clips);
 
       if (nextSig !== prevSig || Boolean(feedEl?.querySelector(".empty-state"))) {
@@ -1042,6 +1132,8 @@ export function mountHome(container, ctx = {}) {
           isObserverActive,
           setObservers
         );
+      } else if (feedEl) {
+        clips.forEach((c) => updateCardDomInPlace(feedEl, "video", c.id, c));
       }
     } catch (err) {
       console.warn("[home] hydrateBackendVideos failed:", err);
@@ -1109,6 +1201,23 @@ export function mountHome(container, ctx = {}) {
   };
   window.addEventListener("vezlivo:account-hydrated", onAccountHydrated);
 
+  const onEngagementUpdated = (event) => {
+    const detail = event?.detail || {};
+    applyExternalEngagementUpdate(detail);
+  };
+  window.addEventListener("vezlivo:engagement-updated", onEngagementUpdated);
+  window.addEventListener("vezlivo:like-updated", onEngagementUpdated);
+
+  const onPageShown = () => {
+    if (!isRouteHomeSafe() || !isHomeStillActive() || isCommentsSheetOpen()) return;
+    if (feedEl) {
+      clips.forEach((c) => updateCardDomInPlace(feedEl, "video", c.id, c));
+      posts.forEach((p) => updateCardDomInPlace(feedEl, "post", p.id, p));
+    }
+    void hydrateBackendVideos();
+  };
+  window.addEventListener("vezlivo:page-shown", onPageShown);
+
   const onCreateClosed = () => {
     if (!isRouteHomeSafe() || !isHomeStillActive()) return;
     reattachHomeReelObservers();
@@ -1118,6 +1227,9 @@ export function mountHome(container, ctx = {}) {
   const visibilityObserver = new MutationObserver(() => {
     if (!isHomeStillActive()) {
       stopAllHomeVideos();
+    } else if (feedEl && !isCommentsSheetOpen()) {
+      clips.forEach((c) => updateCardDomInPlace(feedEl, "video", c.id, c));
+      posts.forEach((p) => updateCardDomInPlace(feedEl, "post", p.id, p));
     }
   });
   visibilityObserver.observe(container, {
@@ -1153,6 +1265,9 @@ export function mountHome(container, ctx = {}) {
     stopAllHomeVideos();
     window.removeEventListener("vezlivo:profile-updated", onProfileUpdated);
     window.removeEventListener("vezlivo:account-hydrated", onAccountHydrated);
+    window.removeEventListener("vezlivo:engagement-updated", onEngagementUpdated);
+    window.removeEventListener("vezlivo:like-updated", onEngagementUpdated);
+    window.removeEventListener("vezlivo:page-shown", onPageShown);
     window.removeEventListener("vezlivo:create-closed", onCreateClosed);
     visibilityObserver.disconnect();
     navStopBindings.forEach(([btn, fn]) => btn.removeEventListener("click", fn));
@@ -1176,6 +1291,7 @@ export function mountHome(container, ctx = {}) {
         isObserverActive,
         setObservers
       );
+      void hydrateBackendVideos();
     });
   });
 
@@ -1603,7 +1719,15 @@ function renderHomeExperience(
           likes: Number(updatedItem.likes ?? prev?.likes ?? 0)
         }));
       }
-      updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
+      const next = findItem(kind, id);
+      updateCardDomInPlace(listEl, kind, id, next);
+      if (next) {
+        window.dispatchEvent(
+          new CustomEvent("vezlivo:engagement-updated", {
+            detail: { kind, id, liked: Boolean(next.liked), likes: Number(next.likes ?? 0) }
+          })
+        );
+      }
     },
     likeOpts
   );
