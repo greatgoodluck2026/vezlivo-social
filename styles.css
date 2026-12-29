@@ -3038,7 +3038,9 @@ body.vz-purple-theme [data-vz-profile-root="1"] #vz-edit-profile-modal textarea,
 /* Profile Edge-to-Edge Video Viewer */
 #vz-profile-video-modal {
   position: fixed;
-  inset: 0 0 64px 0;
+  top: 0;
+  right: auto;
+  bottom: 64px;
   left: 50%;
   transform: translateX(-50%);
   width: 100%;
@@ -3049,9 +3051,22 @@ body.vz-purple-theme [data-vz-profile-root="1"] #vz-edit-profile-modal textarea,
   overflow: hidden;
 }
 
-#vz-profile-video-modal video {
+#vz-profile-video-modal:not(.hidden) {
+  display: block;
+}
+
+#vz-profile-video-modal video,
+#vz-profile-video-modal .reel-video-el {
+  position: relative;
   width: 100%;
   height: 100%;
+  max-width: 100%;
   object-fit: cover;
   display: block;
+}
+
+#vz-profile-video-modal .reel-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
 }
