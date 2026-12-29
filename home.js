@@ -39,7 +39,6 @@ import {
 import { filterComments } from "./commentfilters.js";
 
 const OWNER_EMAIL = "greatgoodluckp@gmail.com";
-const LIKE_API_BASE = getBackendUrl();
 const FEED_TABS = ["Following", "Community", "For You"];
 const DEFAULT_TEXT_REEL_BG =
   "linear-gradient(155deg, #2563eb 0%, #0284c7 55%, #0f172a 100%)";
@@ -58,9 +57,13 @@ let followedHandles = [];
 let activeTab = "For You";
 let homeMountSeq = 0;
 let activeHomeCleanup = null;
+let activeFeedListEl = null;
 let lastWatchedClipId = null;
 let lastWatchedClipTime = 0;
 let isHydratingFeed = false;
+/** @type {Set<string>} */
+const syncingEngagementKeys = new Set();
+
 /** @type {Map<string, string>} */
 let avatarMap = new Map();
 /** @type {Map<string, { name?: string, handle?: string, email?: string, uid?: string }>} */
@@ -70,28 +73,51 @@ let knownAvatarHandles = new Set();
 /** @type {Set<string>} */
 let knownAvatarEmails = new Set();
 
+function getBackendBaseSafe() {
+  try {
+    return typeof getBackendUrl === "function" ? String(getBackendUrl() || "").trim() : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function getAuthTokenSafe() {
+  try {
+    const storedToken =
+      typeof getStoredAuthToken === "function" ? String(getStoredAuthToken() || "").trim() : "";
+    if (storedToken) return storedToken;
+    const sessionToken =
+      typeof readStoredSession === "function" ? String(readStoredSession()?.token || "").trim() : "";
+    return sessionToken;
+  } catch (_) {
+    return "";
+  }
+}
+
 function isCommentsSheetOpen() {
   return Boolean(document.body?.classList.contains("vz-comments-open"));
 }
 
 function clearStaleCommentsOverlayState() {
-  document.documentElement?.classList.remove("vz-comments-open");
-  document.body?.classList.remove("vz-comments-open");
+  try {
+    document.documentElement?.classList.remove("vz-comments-open");
+    document.body?.classList.remove("vz-comments-open");
 
-  const nav = document.getElementById("main-nav");
-  if (nav instanceof HTMLElement) {
-    nav.style.display = "";
-  }
+    const nav = document.getElementById("main-nav");
+    if (nav instanceof HTMLElement) {
+      nav.style.display = "";
+    }
 
-  document.querySelectorAll(".vz-comments-backdrop.open").forEach((panel) => {
-    panel.classList.remove("open", "vz-keyboard-open");
-    panel.setAttribute("aria-hidden", "true");
-    const el = /** @type {HTMLElement} */ (panel);
-    el.style.display = "none";
-    el.style.visibility = "";
-    el.style.opacity = "";
-    el.style.pointerEvents = "";
-  });
+    document.querySelectorAll(".vz-comments-backdrop.open").forEach((panel) => {
+      panel.classList.remove("open", "vz-keyboard-open");
+      panel.setAttribute("aria-hidden", "true");
+      const el = /** @type {HTMLElement} */ (panel);
+      el.style.display = "none";
+      el.style.visibility = "";
+      el.style.opacity = "";
+      el.style.pointerEvents = "";
+    });
+  } catch (_) {}
 }
 
 function clipDedupeKey(item) {
@@ -139,6 +165,26 @@ export function setHomeSessionState({
   rebuildAvatarMap();
 }
 
+function emitEngagementSync(detail) {
+  if (typeof window === "undefined") return;
+  const targetKind = detail?.kind === "post" ? "post" : "video";
+  const cleanId = String(detail?.id ?? "").trim();
+  if (!cleanId) return;
+  const guardKey = `${targetKind}:${cleanId}`;
+  if (syncingEngagementKeys.has(guardKey)) return;
+
+  syncingEngagementKeys.add(guardKey);
+  try {
+    window.dispatchEvent(
+      new CustomEvent("vezlivo:engagement-updated", {
+        detail: { ...detail, kind: targetKind, id: cleanId, source: "home" }
+      })
+    );
+  } finally {
+    queueMicrotask(() => syncingEngagementKeys.delete(guardKey));
+  }
+}
+
 export function applyExternalEngagementUpdate({
   kind = "video",
   id,
@@ -152,11 +198,15 @@ export function applyExternalEngagementUpdate({
   favorites,
   favorited,
   shares,
-  commentsCount
+  commentsCount,
+  source
 } = {}) {
+  if (source === "home") return;
   const cleanId = String(id ?? itemId ?? videoId ?? "").trim();
   if (!cleanId) return;
   const targetKind = kind === "post" ? "post" : "video";
+  const guardKey = `${targetKind}:${cleanId}`;
+  if (syncingEngagementKeys.has(guardKey)) return;
 
   const resolvedLiked =
     typeof liked === "boolean"
@@ -175,9 +225,12 @@ export function applyExternalEngagementUpdate({
 
   const patchItem = (item) => {
     if (String(item?.id) !== cleanId) return item;
-    const nextLikes = resolvedLikes !== undefined && Number.isFinite(resolvedLikes) ? resolvedLikes : item.likes;
+    const nextLikes =
+      resolvedLikes !== undefined && Number.isFinite(resolvedLikes) ? resolvedLikes : item.likes;
     const nextLikedBy = Array.isArray(item.likedBy) ? [...item.likedBy] : [];
-    const uid = String(activeUser?.uid || savedProfile?.uid || readStoredSession?.()?.uid || "").trim();
+    const uid = String(
+      activeUser?.uid || savedProfile?.uid || readStoredSession?.()?.uid || ""
+    ).trim();
     let updatedLikedBy = nextLikedBy;
     if (resolvedLiked !== undefined && uid) {
       if (resolvedLiked) {
@@ -189,8 +242,12 @@ export function applyExternalEngagementUpdate({
 
     return {
       ...item,
-      ...(resolvedLiked !== undefined ? { liked: resolvedLiked, viewerHasLiked: resolvedLiked, likedBy: updatedLikedBy } : {}),
-      ...(resolvedLikes !== undefined && Number.isFinite(resolvedLikes) ? { likes: nextLikes, likesCount: nextLikes } : {}),
+      ...(resolvedLiked !== undefined
+        ? { liked: resolvedLiked, viewerHasLiked: resolvedLiked, likedBy: updatedLikedBy }
+        : {}),
+      ...(resolvedLikes !== undefined && Number.isFinite(resolvedLikes)
+        ? { likes: nextLikes, likesCount: nextLikes }
+        : {}),
       ...(typeof favorited === "boolean" ? { favorited } : {}),
       ...(favorites !== undefined ? { favorites: Number(favorites) } : {}),
       ...(shares !== undefined ? { shares: Number(shares) } : {}),
@@ -200,19 +257,39 @@ export function applyExternalEngagementUpdate({
     };
   };
 
-  if (targetKind === "video") {
-    clips = clips.map(patchItem);
-  } else {
-    posts = posts.map(patchItem);
-  }
+  syncingEngagementKeys.add(guardKey);
+  try {
+    if (targetKind === "video") {
+      clips = clips.map(patchItem);
+    } else {
+      posts = posts.map(patchItem);
+    }
 
-  const listEl = /** @type {HTMLElement | null} */ (document.querySelector("#home-feed-list"));
-  const updated =
-    targetKind === "video"
-      ? clips.find((c) => String(c.id) === cleanId)
-      : posts.find((p) => String(p.id) === cleanId);
-  if (listEl && updated) {
-    updateCardDomInPlace(listEl, targetKind, cleanId, updated);
+    const listEl =
+      activeFeedListEl && activeFeedListEl.isConnected
+        ? activeFeedListEl
+        : /** @type {HTMLElement | null} */ (document.querySelector("#home-feed-list"));
+    const updated =
+      targetKind === "video"
+        ? clips.find((c) => String(c.id) === cleanId)
+        : posts.find((p) => String(p.id) === cleanId);
+    if (listEl && updated) {
+      updateCardDomInPlace(listEl, targetKind, cleanId, updated);
+    }
+  } finally {
+    queueMicrotask(() => syncingEngagementKeys.delete(guardKey));
+  }
+}
+
+if (typeof window !== "undefined") {
+  const globalEngagementKey = "__vzHomeEngagementListenerBound";
+  if (!/** @type {any} */ (window)[globalEngagementKey]) {
+    /** @type {any} */ (window)[globalEngagementKey] = true;
+    const onGlobalEngagement = (event) => {
+      applyExternalEngagementUpdate(event?.detail || {});
+    };
+    window.addEventListener("vezlivo:engagement-updated", onGlobalEngagement);
+    window.addEventListener("vezlivo:like-updated", onGlobalEngagement);
   }
 }
 
@@ -294,7 +371,7 @@ function resolveAvatarUrl(src) {
 function getAnyAvatar(rec) {
   if (!rec || typeof rec !== "object") return "";
   return resolveAvatarUrl(
-    extractAvatarUrl(rec) ||
+    extractAvatarUrl?.(rec) ||
       rec.avatarUrl ||
       rec.avatar_url ||
       rec.photoURL ||
@@ -564,52 +641,58 @@ function renderSoundDiscContent(clip, allClips = clips) {
 }
 
 function captureCurrentVisibleReel() {
-  const cards = Array.from(document.querySelectorAll("#home-feed-list .reel-card"));
-  if (!cards.length) return;
+  try {
+    const cards = Array.from(document.querySelectorAll("#home-feed-list .reel-card"));
+    if (!cards.length) return;
 
-  let bestCard = null;
-  let bestDistance = Infinity;
-  for (const card of cards) {
-    const rect = card.getBoundingClientRect();
-    if (rect.height <= 0) continue;
-    const dist = Math.abs(rect.top);
-    if (dist < bestDistance) {
-      bestDistance = dist;
-      bestCard = card;
+    let bestCard = null;
+    let bestDistance = Infinity;
+    for (const card of cards) {
+      const rect = card.getBoundingClientRect();
+      if (rect.height <= 0) continue;
+      const dist = Math.abs(rect.top);
+      if (dist < bestDistance) {
+        bestDistance = dist;
+        bestCard = card;
+      }
     }
-  }
 
-  if (!bestCard) return;
-  const clipId = bestCard.getAttribute("data-id");
-  if (!clipId) return;
+    if (!bestCard) return;
+    const clipId = bestCard.getAttribute("data-id");
+    if (!clipId) return;
 
-  const vid = /** @type {HTMLVideoElement | null} */ (bestCard.querySelector("video.reel-video-el"));
-  lastWatchedClipId = clipId;
-  lastWatchedClipTime = vid && Number.isFinite(vid.currentTime) ? vid.currentTime : 0;
+    const vid = /** @type {HTMLVideoElement | null} */ (bestCard.querySelector("video.reel-video-el"));
+    lastWatchedClipId = clipId;
+    lastWatchedClipTime = vid && Number.isFinite(vid.currentTime) ? vid.currentTime : 0;
+  } catch (_) {}
 }
 
 export function stopAllHomeVideos() {
   captureCurrentVisibleReel();
-  stopAllReelPlayback("video.reel-video-el", { unload: true });
-  document.querySelectorAll("video, audio").forEach((mediaEl) => {
-    try {
-      const currentSrc = String(mediaEl.getAttribute("src") || "").trim();
-      if (currentSrc) {
-        mediaEl.setAttribute("data-vz-src", currentSrc);
-      }
-      mediaEl.dataset.vzKilled = "1";
-      mediaEl.muted = true;
-      mediaEl.volume = 0;
-      if (!mediaEl.paused) {
-        mediaEl.pause();
-      }
-      if (mediaEl.hasAttribute("src")) {
-        mediaEl.removeAttribute("src");
-        mediaEl.preload = "none";
-        mediaEl.load();
-      }
-    } catch (_) {}
-  });
+  try {
+    stopAllReelPlayback("video.reel-video-el", { unload: true });
+  } catch (_) {}
+  try {
+    document.querySelectorAll("video, audio").forEach((mediaEl) => {
+      try {
+        const currentSrc = String(mediaEl.getAttribute("src") || "").trim();
+        if (currentSrc) {
+          mediaEl.setAttribute("data-vz-src", currentSrc);
+        }
+        mediaEl.dataset.vzKilled = "1";
+        mediaEl.muted = true;
+        mediaEl.volume = 0;
+        if (!mediaEl.paused) {
+          mediaEl.pause();
+        }
+        if (mediaEl.hasAttribute("src")) {
+          mediaEl.removeAttribute("src");
+          mediaEl.preload = "none";
+          mediaEl.load();
+        }
+      } catch (_) {}
+    });
+  } catch (_) {}
 }
 
 function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true, posterUrl = "" } = {}) {
@@ -967,7 +1050,9 @@ export function mountHome(container, ctx = {}) {
   }
 
   if (typeof activeHomeCleanup === "function") {
-    activeHomeCleanup();
+    try {
+      activeHomeCleanup();
+    } catch (_) {}
     activeHomeCleanup = null;
   }
 
@@ -1035,11 +1120,14 @@ export function mountHome(container, ctx = {}) {
     container.querySelector("#home-search-cancel-btn")
   );
   const feedEl = /** @type {HTMLElement | null} */ (container.querySelector("#home-feed-list"));
+  activeFeedListEl = feedEl;
 
   let stopFeedObservers = null;
   const setObservers = (fn) => {
     if (typeof stopFeedObservers === "function" && stopFeedObservers !== fn) {
-      stopFeedObservers();
+      try {
+        stopFeedObservers();
+      } catch (_) {}
     }
     stopFeedObservers = fn;
   };
@@ -1047,7 +1135,9 @@ export function mountHome(container, ctx = {}) {
   const reattachHomeReelObservers = () => {
     if (!feedEl || !isHomeStillActive()) return;
     if (typeof stopFeedObservers === "function") {
-      stopFeedObservers();
+      try {
+        stopFeedObservers();
+      } catch (_) {}
       stopFeedObservers = null;
     }
     const reelCards = Array.from(feedEl.querySelectorAll(".reel-card"));
@@ -1069,17 +1159,26 @@ export function mountHome(container, ctx = {}) {
     const detachObserver = observeReelVideos(reelCards, "video.reel-video-el", isObserverActive);
     const detachUnlock = unlockVideosOnFirstTap(feedEl, "video.reel-video-el", isObserverActive);
     setObservers(() => {
-      if (typeof detachUnlock === "function") detachUnlock();
-      if (typeof detachObserver === "function") detachObserver();
+      if (typeof detachUnlock === "function") {
+        try {
+          detachUnlock();
+        } catch (_) {}
+      }
+      if (typeof detachObserver === "function") {
+        try {
+          detachObserver();
+        } catch (_) {}
+      }
     });
   };
 
   const hydrateBackendVideos = async () => {
+    if (typeof fetchVideosBackend !== "function") return;
     if (isCommentsSheetOpen() || isHydratingFeed) return;
     isHydratingFeed = true;
     const stored = readStoredSession?.() || {};
     const uid = String(activeUser?.uid || savedProfile?.uid || stored?.uid || "").trim();
-    const token = String(getStoredAuthToken?.() || stored?.token || "").trim();
+    const token = getAuthTokenSafe();
     try {
       let res = await fetchVideosBackend({ allUsers: true, token });
       let remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
@@ -1201,13 +1300,6 @@ export function mountHome(container, ctx = {}) {
   };
   window.addEventListener("vezlivo:account-hydrated", onAccountHydrated);
 
-  const onEngagementUpdated = (event) => {
-    const detail = event?.detail || {};
-    applyExternalEngagementUpdate(detail);
-  };
-  window.addEventListener("vezlivo:engagement-updated", onEngagementUpdated);
-  window.addEventListener("vezlivo:like-updated", onEngagementUpdated);
-
   const onPageShown = () => {
     if (!isRouteHomeSafe() || !isHomeStillActive() || isCommentsSheetOpen()) return;
     if (feedEl) {
@@ -1246,7 +1338,9 @@ export function mountHome(container, ctx = {}) {
     if (!isHomeTab) {
       const stopHandler = () => {
         if (typeof stopFeedObservers === "function") {
-          stopFeedObservers();
+          try {
+            stopFeedObservers();
+          } catch (_) {}
           stopFeedObservers = null;
         }
         stopAllHomeVideos();
@@ -1258,15 +1352,18 @@ export function mountHome(container, ctx = {}) {
 
   activeHomeCleanup = () => {
     unmounted = true;
+    if (activeFeedListEl === feedEl) {
+      activeFeedListEl = null;
+    }
     if (typeof stopFeedObservers === "function") {
-      stopFeedObservers();
+      try {
+        stopFeedObservers();
+      } catch (_) {}
       stopFeedObservers = null;
     }
     stopAllHomeVideos();
     window.removeEventListener("vezlivo:profile-updated", onProfileUpdated);
     window.removeEventListener("vezlivo:account-hydrated", onAccountHydrated);
-    window.removeEventListener("vezlivo:engagement-updated", onEngagementUpdated);
-    window.removeEventListener("vezlivo:like-updated", onEngagementUpdated);
     window.removeEventListener("vezlivo:page-shown", onPageShown);
     window.removeEventListener("vezlivo:create-closed", onCreateClosed);
     visibilityObserver.disconnect();
@@ -1276,7 +1373,9 @@ export function mountHome(container, ctx = {}) {
   container.querySelectorAll(".home-feed-tab").forEach((tabBtn) => {
     tabBtn.addEventListener("click", () => {
       if (typeof stopFeedObservers === "function") {
-        stopFeedObservers();
+        try {
+          stopFeedObservers();
+        } catch (_) {}
         stopFeedObservers = null;
       }
       stopAllHomeVideos();
@@ -1297,7 +1396,9 @@ export function mountHome(container, ctx = {}) {
 
   const triggerCreate = async (initialSound = null) => {
     if (typeof stopFeedObservers === "function") {
-      stopFeedObservers();
+      try {
+        stopFeedObservers();
+      } catch (_) {}
       stopFeedObservers = null;
     }
     stopAllHomeVideos();
@@ -1336,7 +1437,9 @@ export function mountHome(container, ctx = {}) {
       e.preventDefault();
       e.stopPropagation();
       if (typeof stopFeedObservers === "function") {
-        stopFeedObservers();
+        try {
+          stopFeedObservers();
+        } catch (_) {}
         stopFeedObservers = null;
       }
       stopAllHomeVideos();
@@ -1391,7 +1494,9 @@ function renderHomeExperience(
   }
 
   if (typeof onObserversReady === "function") {
-    onObserversReady(null);
+    try {
+      onObserversReady(null);
+    } catch (_) {}
   }
 
   listEl.querySelectorAll("video, audio").forEach((mediaEl) => {
@@ -1643,12 +1748,20 @@ function renderHomeExperience(
   const detachUnlock = unlockVideosOnFirstTap(listEl, "video.reel-video-el", isObserverActive);
   if (typeof onObserversReady === "function") {
     onObserversReady(() => {
-      gestureCleanups.forEach((fn) => fn());
+      gestureCleanups.forEach((fn) => {
+        try {
+          fn();
+        } catch (_) {}
+      });
       if (typeof detachUnlock === "function") {
-        detachUnlock();
+        try {
+          detachUnlock();
+        } catch (_) {}
       }
       if (typeof detachReelObserver === "function") {
-        detachReelObserver();
+        try {
+          detachReelObserver();
+        } catch (_) {}
       }
     });
   }
@@ -1698,14 +1811,16 @@ function renderHomeExperience(
   };
 
   const storedSession = readStoredSession?.() || null;
-  const currentUserObj = activeUser || savedProfile || storedSession || { name: "Member", email: "", handle: "" };
+  const currentUserObj =
+    activeUser || savedProfile || storedSession || { name: "Member", email: "", handle: "" };
   const commentOpts = {
     currentUser: currentUserObj
   };
+  const backendBase = getBackendBaseSafe();
   const likeOpts = {
     currentUser: currentUserObj,
-    apiBase: LIKE_API_BASE,
-    getToken: () => String(getStoredAuthToken?.() || readStoredSession?.()?.token || "").trim()
+    ...(backendBase ? { apiBase: backendBase } : {}),
+    getToken: () => getAuthTokenSafe()
   };
 
   bindLikeButtons(
@@ -1722,11 +1837,12 @@ function renderHomeExperience(
       const next = findItem(kind, id);
       updateCardDomInPlace(listEl, kind, id, next);
       if (next) {
-        window.dispatchEvent(
-          new CustomEvent("vezlivo:engagement-updated", {
-            detail: { kind, id, liked: Boolean(next.liked), likes: Number(next.likes ?? 0) }
-          })
-        );
+        emitEngagementSync({
+          kind,
+          id,
+          liked: Boolean(next.liked),
+          likes: Number(next.likes ?? 0)
+        });
       }
     },
     likeOpts
@@ -1736,7 +1852,8 @@ function renderHomeExperience(
     listEl,
     mutateItem,
     (kind, id) => {
-      updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
+      const next = findItem(kind, id);
+      updateCardDomInPlace(listEl, kind, id, next);
     },
     commentOpts
   );
@@ -1745,14 +1862,24 @@ function renderHomeExperience(
     listEl,
     mutateItem,
     (kind, id) => {
-      updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
+      const next = findItem(kind, id);
+      updateCardDomInPlace(listEl, kind, id, next);
+      if (next) {
+        const count = Math.max(
+          filterComments(next.commentsList).length,
+          Number(next.commentsCount ?? next.comments ?? 0)
+        );
+        emitEngagementSync({ kind, id, commentsCount: count });
+      }
     },
     commentOpts
   );
 
   const openSoundSheetForClipId = (rawId) => {
     if (typeof onObserversReady === "function") {
-      onObserversReady(null);
+      try {
+        onObserversReady(null);
+      } catch (_) {}
     }
     stopAllHomeVideos();
     const matchedClip = clips.find((c) => String(c.id) === String(rawId));
@@ -1810,7 +1937,11 @@ function renderHomeExperience(
         currentUser: activeUser || savedProfile,
         onIncrementShare: () => {
           mutateItem(kind, id, (item) => ({ ...item, shares: Number(item.shares || 0) + 1 }));
-          updateCardDomInPlace(listEl, kind, id, findItem(kind, id));
+          const next = findItem(kind, id);
+          updateCardDomInPlace(listEl, kind, id, next);
+          if (next) {
+            emitEngagementSync({ kind, id, shares: Number(next.shares || 0) });
+          }
         },
         onDeleteItem: async () => {
           if (kind === "video") {
