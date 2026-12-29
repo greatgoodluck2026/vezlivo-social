@@ -132,6 +132,53 @@ function ensureProfileSpinnerStyles() {
       margin: 0 !important;
       width: 100% !important;
     }
+    .vz-profile-identity {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      overflow: hidden !important;
+    }
+    .vz-profile-bio-wrap {
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      margin-top: 6px;
+    }
+    .vz-profile-v2 .profile-bio {
+      margin: 0 !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      font-size: 13px;
+      line-height: 1.4;
+      text-align: center;
+      white-space: normal !important;
+      overflow-wrap: anywhere !important;
+      word-break: break-word !important;
+    }
+    .vz-profile-v2 .profile-bio--clamped {
+      display: -webkit-box !important;
+      -webkit-box-orient: vertical !important;
+      -webkit-line-clamp: 2 !important;
+      overflow: hidden !important;
+    }
+    .vz-profile-bio-toggle {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: #a1a1aa;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 6px;
+      cursor: pointer;
+    }
+    .vz-profile-bio-toggle:hover {
+      color: #ffffff;
+    }
     .vz-profile-grid {
       display: grid !important;
       grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
@@ -1651,7 +1698,14 @@ export function mountProfile(container, options = {}) {
           </h2>
           <div class="profile-handle">${escapeHtml(rawHandle)}${escapeHtml(ageLabel)}</div>
           <div class="vz-profile-joined vz-profile-joined--centered">${renderIcon("calendar", 14)} <span>${escapeHtml(memberSinceLabel)}</span></div>
-          ${displayBio ? `<p class="profile-bio">${escapeHtml(displayBio)}</p>` : ""}
+          ${
+            displayBio
+              ? `<div class="vz-profile-bio-wrap">
+                  <p class="profile-bio profile-bio--clamped" data-profile-bio="1">${escapeHtml(displayBio)}</p>
+                  <button type="button" class="vz-profile-bio-toggle" data-profile-bio-toggle="1" hidden>More</button>
+                </div>`
+              : ""
+          }
         </div>
 
         <div class="vz-profile-hero-actions vz-profile-hero-actions--centered">
@@ -1767,6 +1821,34 @@ export function mountProfile(container, options = {}) {
       </div>
     </div>
   `;
+
+  const bioEl = /** @type {HTMLElement | null} */ (container.querySelector("[data-profile-bio='1']"));
+  const bioToggleBtn = /** @type {HTMLButtonElement | null} */ (
+    container.querySelector("[data-profile-bio-toggle='1']")
+  );
+  let bioExpanded = false;
+
+  const syncBioClamp = () => {
+    if (!bioEl || !bioToggleBtn || !isProfileStillActive()) return;
+    if (bioExpanded) {
+      bioEl.classList.remove("profile-bio--clamped");
+      bioToggleBtn.hidden = false;
+      bioToggleBtn.textContent = "Less";
+      return;
+    }
+    bioEl.classList.add("profile-bio--clamped");
+    const overflows = bioEl.scrollHeight > bioEl.clientHeight + 1;
+    bioToggleBtn.hidden = !overflows;
+    bioToggleBtn.textContent = "More";
+  };
+
+  bioToggleBtn?.addEventListener("click", () => {
+    bioExpanded = !bioExpanded;
+    syncBioClamp();
+  });
+
+  requestAnimationFrame(syncBioClamp);
+  window.addEventListener("resize", syncBioClamp, { passive: true });
 
   const initialPanelEl = container.querySelector(".profile-tab-panel");
   wireVideoThumbnails(initialPanelEl);
@@ -2015,6 +2097,7 @@ export function mountProfile(container, options = {}) {
     cleanedUp = true;
     window.removeEventListener("vezlivo:account-hydrated", onHydrated);
     window.removeEventListener("vezlivo:account-logged-out", onLoggedOut);
+    window.removeEventListener("resize", syncBioClamp);
   };
 
   container.querySelector("#profile-back-btn")?.addEventListener("click", () => {
