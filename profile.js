@@ -28,6 +28,9 @@ const DEFAULT_AVATAR_KEYS = {
   secondary: "avatars/default-2.png"
 };
 
+const THUMB_CACHE_PREFIX = "vz_profile_thumb_v1:";
+const memoryThumbCache = new Map();
+
 let profileMountSeq = 0;
 
 let sessionState = {
@@ -40,6 +43,46 @@ let sessionState = {
   drafts: [],
   likedVideos: []
 };
+
+function readCachedThumb(dedupeKey) {
+  if (!dedupeKey) return "";
+  if (memoryThumbCache.has(dedupeKey)) return memoryThumbCache.get(dedupeKey) || "";
+  if (typeof localStorage === "undefined") return "";
+  try {
+    const val = localStorage.getItem(`${THUMB_CACHE_PREFIX}${dedupeKey}`) || "";
+    if (val) memoryThumbCache.set(dedupeKey, val);
+    return val;
+  } catch (_) {
+    return "";
+  }
+}
+
+function writeCachedThumb(dedupeKey, dataUrl) {
+  if (!dedupeKey || !dataUrl || !dataUrl.startsWith("data:image/")) return;
+  memoryThumbCache.set(dedupeKey, dataUrl);
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(`${THUMB_CACHE_PREFIX}${dedupeKey}`, dataUrl);
+  } catch (_) {}
+}
+
+function captureVideoFrameDataUrl(vid, maxWidth = 360) {
+  try {
+    const vw = vid.videoWidth || 0;
+    const vh = vid.videoHeight || 0;
+    if (!vw || !vh) return "";
+    const scale = Math.min(1, maxWidth / vw);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(vw * scale));
+    canvas.height = Math.max(1, Math.round(vh * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.72);
+  } catch (_) {
+    return "";
+  }
+}
 
 function ensureProfileSpinnerStyles() {
   if (typeof document === "undefined") return;
@@ -228,8 +271,9 @@ function openProfileVideoModal(
 
   const slides = queue.map((entry, idx) => {
     const vUrl = String(entry.videoUrl || entry.src || "").trim();
+    const cachedThumb = readCachedThumb(clipDedupeKey(entry));
     const pUrl = String(
-      entry.posterUrl || entry.thumbnailUrl || entry.thumbUrl || entry.poster || ""
+      entry.posterUrl || entry.thumbnailUrl || entry.thumbUrl || entry.poster || cachedThumb || ""
     ).trim();
     const cap = String(entry.body || entry.caption || entry.title || "").trim();
     const authorLabel = String(
@@ -875,8 +919,10 @@ function renderGridTile(item) {
   const isTextReel = item.mediaType === "text-reel";
   const label = item.body || item.title || "Clip";
   const mediaSrc = String(item.videoUrl || item.src || "").trim();
+  const dedupeKey = clipDedupeKey(item);
+  const cachedThumb = readCachedThumb(dedupeKey);
   const posterSrc = String(
-    item.posterUrl || item.thumbnailUrl || item.thumbUrl || item.poster || ""
+    item.posterUrl || item.thumbnailUrl || item.thumbUrl || item.poster || cachedThumb || ""
   ).trim();
   const viewsOrLikes = isVideo
     ? Number(item.views ?? item.likes ?? 0)
@@ -884,8 +930,12 @@ function renderGridTile(item) {
 
   if (posterSrc && item.mediaType !== "text-reel") {
     return `
-      <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}">
-        <img class="vz-profile-tile-media" src="${escapeHtml(posterSrc)}" alt="${escapeHtml(label)}" loading="lazy" />
+      <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}" data-thumb-key="${escapeHtml(dedupeKey)}" style="position:relative;overflow:hidden;background:#111113;">
+        <img class="vz-profile-tile-media" src="${escapeHtml(posterSrc)}" alt="${escapeHtml(label)}" loading="eager" decoding="async" />
+        <div class="vz-profile-tile-fallback" data-vz-thumb-fallback="1" style="display:none;">
+          ${renderIcon("play", 20)}
+          <span>${escapeHtml(item.author || "Reel")}</span>
+        </div>
         <span class="vz-profile-tile-badge">${renderIcon(isVideo ? "play" : "heart", 11)} ${formatFavoriteCount(viewsOrLikes)}</span>
       </article>
     `;
@@ -893,15 +943,17 @@ function renderGridTile(item) {
 
   if (mediaSrc && item.mediaType !== "image") {
     return `
-      <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}" style="position:relative;overflow:hidden;">
+      <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}" data-thumb-key="${escapeHtml(dedupeKey)}" style="position:relative;overflow:hidden;background:#111113;">
         <video
           class="vz-profile-tile-media"
           src="${escapeHtml(mediaSrc)}"
           preload="metadata"
           muted
           playsinline
+          crossorigin="anonymous"
           data-vz-thumb-video="1"
         ></video>
+        <img class="vz-profile-tile-media" data-vz-thumb-img="1" alt="${escapeHtml(label)}" style="display:none;position:absolute;inset:0;" />
         <div class="vz-profile-tile-fallback" data-vz-thumb-fallback="1">
           ${renderIcon("play", 20)}
           <span>${escapeHtml(item.author || "Reel")}</span>
@@ -913,8 +965,8 @@ function renderGridTile(item) {
 
   if (mediaSrc && item.mediaType === "image") {
     return `
-      <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}">
-        <img class="vz-profile-tile-media" src="${escapeHtml(mediaSrc)}" alt="${escapeHtml(label)}" loading="lazy" />
+      <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}" style="position:relative;overflow:hidden;background:#111113;">
+        <img class="vz-profile-tile-media" src="${escapeHtml(mediaSrc)}" alt="${escapeHtml(label)}" loading="eager" decoding="async" />
         <span class="vz-profile-tile-badge">${renderIcon("heart", 11)} ${formatFavoriteCount(viewsOrLikes)}</span>
       </article>
     `;
@@ -941,27 +993,103 @@ function renderGridTile(item) {
 
 function wireVideoThumbnails(rootEl) {
   if (!rootEl) return;
+
+  rootEl
+    .querySelectorAll(".vz-profile-tile[data-thumb-key] img.vz-profile-tile-media:not([data-vz-thumb-img])")
+    .forEach((img) => {
+      const tile = img.closest(".vz-profile-tile");
+      const key = tile?.getAttribute("data-thumb-key") || "";
+      const fallback = tile?.querySelector("[data-vz-thumb-fallback='1']");
+      img.addEventListener(
+        "error",
+        () => {
+          const cached = readCachedThumb(key);
+          if (cached && img.src !== cached) {
+            img.src = cached;
+            return;
+          }
+          img.style.display = "none";
+          if (fallback) fallback.style.display = "flex";
+        },
+        { once: true }
+      );
+    });
+
   rootEl.querySelectorAll("video[data-vz-thumb-video='1']").forEach((vid) => {
     const tile = vid.closest(".vz-profile-tile");
+    const key = tile?.getAttribute("data-thumb-key") || "";
     const fallback = tile?.querySelector("[data-vz-thumb-fallback='1']");
-    const revealFrame = () => {
-      if (fallback) fallback.style.display = "none";
-      vid.style.opacity = "1";
+    const thumbImg = /** @type {HTMLImageElement | null} */ (
+      tile?.querySelector("[data-vz-thumb-img='1']")
+    );
+
+    const showCachedOrFallback = () => {
+      const cached = readCachedThumb(key);
+      if (cached && thumbImg) {
+        thumbImg.src = cached;
+        thumbImg.style.display = "block";
+        if (fallback) fallback.style.display = "none";
+      } else if (fallback) {
+        fallback.style.display = "flex";
+      }
     };
-    vid.style.opacity = "0";
-    vid.addEventListener("loadeddata", () => {
-      try {
-        if (vid.readyState >= 2 && vid.currentTime === 0) {
-          vid.currentTime = Math.min(0.25, (vid.duration || 1) * 0.1);
+
+    const freezeFrame = () => {
+      const dataUrl = captureVideoFrameDataUrl(vid);
+      if (dataUrl) {
+        writeCachedThumb(key, dataUrl);
+        if (thumbImg) {
+          thumbImg.src = dataUrl;
+          thumbImg.style.display = "block";
         }
-      } catch (_) {}
-      revealFrame();
-    }, { once: true });
-    vid.addEventListener("seeked", revealFrame, { once: true });
-    vid.addEventListener("error", () => {
+        if (fallback) fallback.style.display = "none";
+        try {
+          vid.pause();
+          vid.removeAttribute("src");
+          vid.load();
+          vid.remove();
+        } catch (_) {}
+      } else if (vid.readyState >= 2) {
+        if (fallback) fallback.style.display = "none";
+        vid.style.opacity = "1";
+      }
+    };
+
+    const cachedExisting = readCachedThumb(key);
+    if (cachedExisting && thumbImg) {
+      thumbImg.src = cachedExisting;
+      thumbImg.style.display = "block";
+      if (fallback) fallback.style.display = "none";
       vid.remove();
-      if (fallback) fallback.style.display = "flex";
-    }, { once: true });
+      return;
+    }
+
+    vid.style.opacity = "0";
+    vid.addEventListener(
+      "loadeddata",
+      () => {
+        try {
+          if (vid.readyState >= 2 && vid.currentTime === 0) {
+            vid.currentTime = Math.min(0.25, (vid.duration || 1) * 0.1);
+            return;
+          }
+        } catch (_) {}
+        freezeFrame();
+      },
+      { once: true }
+    );
+
+    vid.addEventListener("seeked", freezeFrame, { once: true });
+    vid.addEventListener(
+      "error",
+      () => {
+        vid.remove();
+        showCachedOrFallback();
+      },
+      { once: true }
+    );
+    vid.addEventListener("stalled", showCachedOrFallback);
+    vid.addEventListener("emptied", showCachedOrFallback);
   });
 }
 
