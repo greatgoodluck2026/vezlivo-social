@@ -158,17 +158,24 @@ export function createTimeoutController(timeoutMs = 25000) {
   };
 }
 
-function normalizeNetworkError(err, fallback = "Connection timed out — tap Save to retry.") {
-  if (!err) return new Error(fallback);
+function normalizeNetworkError(err, fallback = "Connection timed out — tap Save to retry.", context = "") {
+  const prefix = context ? `${context}: ` : "";
+  if (!err) return new Error(`${prefix}${fallback}`);
   const msg = String(err?.message || err || "");
   if (
     err?.name === "AbortError" ||
     msg.toLowerCase().includes("aborted") ||
     msg.toLowerCase().includes("timeout")
   ) {
-    return new Error(fallback);
+    const out = new Error(`${prefix}${fallback}`);
+    out.name = "TimeoutError";
+    out.cause = err;
+    return out;
   }
-  return err instanceof Error ? err : new Error(msg || fallback);
+  const out = new Error(`${prefix}${msg || fallback}`);
+  out.name = err?.name || "NetworkError";
+  out.cause = err;
+  return out;
 }
 
 export function getBackendUrl() {
@@ -337,6 +344,7 @@ export function clearStoredSession() {
 export async function backendRequest(path, { method = "GET", body, uid, token, timeoutMs = 25000 } = {}) {
   const baseUrl = getBackendUrl();
   const normalizedPath = String(path || "").startsWith("/") ? path : `/${path}`;
+  const targetUrl = `${baseUrl}${normalizedPath}`;
   const headers = { "Content-Type": "application/json" };
 
   const stored = readStoredSession();
@@ -351,22 +359,39 @@ export async function backendRequest(path, { method = "GET", body, uid, token, t
 
   const timeout = createTimeoutController(timeoutMs);
   try {
-    const res = await fetch(`${baseUrl}${normalizedPath}`, {
+    const res = await fetch(targetUrl, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: timeout.signal
     });
-    const data = await res.json().catch(() => ({}));
+    const rawText = await res.text().catch(() => "");
+    let data = {};
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {
+        data = { rawText: rawText.slice(0, 200) };
+      }
+    }
     if (!res.ok || data.ok === false) {
-      const err = new Error(data.error || `Backend request failed (${res.status})`);
+      const err = new Error(
+        data.error || `Backend request failed (${res.status}) on ${method} ${normalizedPath}`
+      );
       err.status = res.status;
       err.code = data.code || "";
+      err.rawText = data.rawText || "";
       throw err;
     }
     return data;
   } catch (err) {
-    throw normalizeNetworkError(err, "Connection timed out — please try again.");
+    if (err?.status) throw err;
+    const origin = typeof window !== "undefined" ? window.location?.origin || "" : "";
+    throw normalizeNetworkError(
+      err,
+      "Connection timed out — please try again.",
+      `${method} ${targetUrl} (origin=${origin})`
+    );
   } finally {
     timeout.clear();
   }
@@ -651,7 +676,7 @@ export async function uploadAvatarFile(file, { uid, token, timeoutMs = 60000 } =
       rawAvatarUrl: rawUrl
     };
   } catch (err) {
-    throw normalizeNetworkError(err, "Upload timed out — tap Save to retry.");
+    throw normalizeNetworkError(err, "Upload timed out — tap Save to retry.", "PUT /profile/avatar");
   } finally {
     timeout.clear();
   }
