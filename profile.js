@@ -7,9 +7,7 @@ import {
   renderBookmarkSvg,
   triggerFavoriteCycle
 } from "./favorites.js";
-import {
-  isItemLikedByUser as isLikedByHelper
-} from "./likes.js";
+import { isItemLikedByUser as isLikedByHelper } from "./likes.js";
 import { filterComments } from "./commentfilters.js";
 import {
   uploadAvatarFile,
@@ -140,56 +138,57 @@ function ensureProfileSpinnerStyles() {
     }
     .vz-profile-bio-wrap {
       width: 100%;
-      max-width: 100%;
+      max-width: 390px;
       min-width: 0;
       display: flex;
       flex-direction: column;
-      align-items: center;
+      align-items: flex-start;
       gap: 4px;
-      margin-top: 6px;
+      margin: 8px auto 0;
     }
     .vz-profile-v2 .profile-bio {
       margin: 0 !important;
       width: 100% !important;
       max-width: 100% !important;
       min-width: 0 !important;
-      font-size: 13px;
-      line-height: 1.4;
-      text-align: center;
-      white-space: normal !important;
+      font-size: 14.5px;
+      line-height: 1.45;
+      text-align: left;
+      white-space: pre-line !important;
       overflow-wrap: anywhere !important;
       word-break: break-word !important;
     }
     .vz-profile-v2 .profile-bio--clamped {
       display: -webkit-box !important;
       -webkit-box-orient: vertical !important;
-      -webkit-line-clamp: 2 !important;
+      -webkit-line-clamp: 3 !important;
+      line-clamp: 3 !important;
       overflow: hidden !important;
     }
     .vz-profile-bio-toggle {
       appearance: none;
       border: none;
       background: transparent;
-      color: #a1a1aa;
-      font-size: 12px;
+      color: #2563eb;
+      font-size: 13.5px;
       font-weight: 600;
-      padding: 2px 6px;
+      padding: 0;
       cursor: pointer;
     }
     .vz-profile-bio-toggle:hover {
-      color: #ffffff;
+      text-decoration: underline;
     }
     .vz-profile-grid {
       display: grid !important;
       grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-      gap: 0 !important;
-      padding: 0 !important;
+      gap: 2px !important;
+      padding: 0 0 20px !important;
       margin: 0 !important;
       width: 100% !important;
     }
     .vz-profile-tile {
       border-radius: 0 !important;
-      aspect-ratio: 3 / 4 !important;
+      aspect-ratio: 3 / 4.2 !important;
       margin: 0 !important;
       overflow: hidden !important;
       cursor: pointer;
@@ -215,7 +214,8 @@ function escapeHtml(val) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 async function toggleProfileVideoLikeBackend(item, { uid, token }) {
@@ -302,7 +302,14 @@ function openProfileVideoModal(
     "scrollbar-width:none"
   ].join(";");
 
+  let scrollTimer = null;
+
   const closeAll = () => {
+    if (scrollTimer) {
+      clearTimeout(scrollTimer);
+      scrollTimer = null;
+    }
+    window.removeEventListener("keydown", onKeyDown);
     track.querySelectorAll("video").forEach((v) => {
       try {
         v.pause();
@@ -315,6 +322,11 @@ function openProfileVideoModal(
       window.vezlivoNavigate("activity");
     }
   };
+
+  function onKeyDown(e) {
+    if (e.key === "Escape") closeAll();
+  }
+  window.addEventListener("keydown", onKeyDown);
 
   const slides = queue.map((entry, idx) => {
     const vUrl = String(entry.videoUrl || entry.src || "").trim();
@@ -435,7 +447,7 @@ function openProfileVideoModal(
         likeIconEl.innerHTML = renderIcon("heart", 30);
         likeIconEl.setAttribute(
           "style",
-          `display:flex;color:${liked ? "#ef4444" : "#fff"};fill:${liked ? "#ef4444" : "none"};`
+          `display:flex;color:${liked ? "#ef4444" : "#fff"};`
         );
         const svg = likeIconEl.querySelector("svg path");
         if (svg) svg.setAttribute("fill", liked ? "#ef4444" : "none");
@@ -469,6 +481,8 @@ function openProfileVideoModal(
             typeof result.likes === "number"
               ? Math.max(0, result.likes)
               : Math.max(0, likeCount + (liked ? 1 : -1));
+          entry.liked = liked;
+          entry.likes = likeCount;
           paintLike();
           onLikeSynced?.({ id: entry.id, kind: entry.kind || "video", liked, likes: likeCount });
         }
@@ -495,6 +509,7 @@ function openProfileVideoModal(
           await navigator.clipboard.writeText(shareUrl);
         }
         shareCount += 1;
+        entry.shares = shareCount;
         if (shareCountEl) shareCountEl.textContent = formatFavoriteCount(shareCount);
       } catch (_) {}
     });
@@ -546,7 +561,6 @@ function openProfileVideoModal(
     syncPlayback(resolvedStart);
   });
 
-  let scrollTimer = null;
   track.addEventListener(
     "scroll",
     () => {
@@ -1181,6 +1195,7 @@ function normalizeLikedVideoEntries(videos = []) {
   return videos.map((v) => ({
     kind: "video",
     id: v.id,
+    uid: v.uid || v.authorUid || "",
     author: v.author || "Creator",
     handle: v.handle || "@member",
     title: v.author || "Creator",
@@ -1193,6 +1208,7 @@ function normalizeLikedVideoEntries(videos = []) {
     avatar: v.avatar || v.avatarUrl || v.authorAvatar || "",
     mediaType: v.mediaType || "video",
     bgStyle: v.bgStyle || "",
+    soundTitle: v.soundTitle || "",
     liked: v.liked !== undefined ? Boolean(v.liked) : true,
     likes: Number(v.likes || 0),
     views: Number(v.views ?? v.likes ?? 0),
@@ -1203,6 +1219,12 @@ function normalizeLikedVideoEntries(videos = []) {
 
 export function mountProfile(container, options = {}) {
   if (!container) return;
+
+  // Clean up any previous mount listeners on this container
+  if (typeof container.__vzProfileCleanup === "function") {
+    container.__vzProfileCleanup();
+    container.__vzProfileCleanup = null;
+  }
 
   ensureProfileSpinnerStyles();
   stopBackgroundMediaForProfile(container);
@@ -1309,55 +1331,58 @@ export function mountProfile(container, options = {}) {
   const myPosts = savedPosts.filter((p) => isOwnedByUser(p, user, savedProfile));
   const myClips = savedClips.filter((c) => isOwnedByUser(c, user, savedProfile));
 
-  const allMyItems = [
-    ...myClips.map((c) => ({
-      kind: "video",
-      id: c.id,
-      uid: c.uid || c.authorUid || activeUid,
-      author: c.author || displayName,
-      handle: c.handle || rawHandle,
-      title: c.author || displayName,
-      meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
-      body: c.caption || c.text || "Reel",
-      src: c.videoUrl || c.src || "",
-      videoUrl: c.videoUrl || c.src || "",
-      posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
-      avatarUrl: c.avatarUrl || c.avatar || avatarSrc,
-      avatar: c.avatar || c.avatarUrl || avatarSrc,
-      mediaType: c.mediaType || "video",
-      bgStyle: c.bgStyle || "",
-      soundTitle: c.soundTitle || "",
-      liked: Boolean(c.liked),
-      likes: Number(c.likes || 0),
-      views: Number(c.views || c.likes || 0),
-      shares: Number(c.shares || 0),
-      commentsList: filterComments(c.commentsList),
-      time: c.time || "",
-      createdAt: c.createdAt || c.id || 0
-    })),
-    ...myPosts.map((p) => ({
-      kind: "post",
-      id: p.id,
-      uid: p.uid || p.authorUid || activeUid,
-      author: p.author || displayName,
-      handle: p.handle || rawHandle,
-      title: p.author || displayName,
-      meta: `${p.handle || rawHandle} • ${p.time || "Post"}`,
-      body: p.text || "",
-      src: p.src || "",
-      avatarUrl: p.avatarUrl || p.avatar || avatarSrc,
-      avatar: p.avatar || p.avatarUrl || avatarSrc,
-      mediaType: p.mediaType || "text",
-      bgStyle: p.bgStyle || "",
-      soundTitle: p.soundTitle || "",
-      liked: Boolean(p.liked),
-      likes: Number(p.likes || 0),
-      shares: Number(p.shares || 0),
-      commentsList: filterComments(p.commentsList),
-      time: p.time || "",
-      createdAt: p.createdAt || p.id || 0
-    }))
-  ].sort((a, b) => Number(b.createdAt || b.id || 0) - Number(a.createdAt || a.id || 0));
+  const buildMyItems = (clipsList, postsList) =>
+    [
+      ...clipsList.map((c) => ({
+        kind: "video",
+        id: c.id,
+        uid: c.uid || c.authorUid || activeUid,
+        author: c.author || displayName,
+        handle: c.handle || rawHandle,
+        title: c.author || displayName,
+        meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
+        body: c.caption || c.text || "Reel",
+        src: c.videoUrl || c.src || "",
+        videoUrl: c.videoUrl || c.src || "",
+        posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+        avatarUrl: c.avatarUrl || c.avatar || avatarSrc,
+        avatar: c.avatar || c.avatarUrl || avatarSrc,
+        mediaType: c.mediaType || "video",
+        bgStyle: c.bgStyle || "",
+        soundTitle: c.soundTitle || "",
+        liked: Boolean(c.liked),
+        likes: Number(c.likes || 0),
+        views: Number(c.views || c.likes || 0),
+        shares: Number(c.shares || 0),
+        commentsList: filterComments(c.commentsList),
+        time: c.time || "",
+        createdAt: c.createdAt || c.id || 0
+      })),
+      ...postsList.map((p) => ({
+        kind: "post",
+        id: p.id,
+        uid: p.uid || p.authorUid || activeUid,
+        author: p.author || displayName,
+        handle: p.handle || rawHandle,
+        title: p.author || displayName,
+        meta: `${p.handle || rawHandle} • ${p.time || "Post"}`,
+        body: p.text || "",
+        src: p.src || "",
+        avatarUrl: p.avatarUrl || p.avatar || avatarSrc,
+        avatar: p.avatar || p.avatarUrl || avatarSrc,
+        mediaType: p.mediaType || "text",
+        bgStyle: p.bgStyle || "",
+        soundTitle: p.soundTitle || "",
+        liked: Boolean(p.liked),
+        likes: Number(p.likes || 0),
+        shares: Number(p.shares || 0),
+        commentsList: filterComments(p.commentsList),
+        time: p.time || "",
+        createdAt: p.createdAt || p.id || 0
+      }))
+    ].sort((a, b) => Number(b.createdAt || b.id || 0) - Number(a.createdAt || a.id || 0));
+
+  const allMyItems = buildMyItems(myClips, myPosts);
 
   const modalContext = {
     isOwner: isOwnProfile,
@@ -1867,6 +1892,39 @@ export function mountProfile(container, options = {}) {
   let hydrationInFlight = false;
   let likesHydrationInFlight = false;
 
+  function openStudioFromProfile() {
+    if (!isProfileStillActive()) return;
+    closeEditModal();
+    stopBackgroundMediaForProfile(container);
+    openCreateModal({
+      currentUser: user || savedProfile || { name: "Member", handle: rawHandle, avatar: "" },
+      onCreated: (kind, createdItem) => {
+        if (!isProfileStillActive()) return;
+        if (kind === "video" || kind === "photo") {
+          savedClips = mergeUniqueProfileClips([createdItem], savedClips);
+          sessionState.clips = [...savedClips];
+        } else if (createdItem) {
+          savedPosts = [createdItem, ...savedPosts];
+          sessionState.posts = [...savedPosts];
+        }
+        cleanupProfileListeners();
+        mountProfile(container, {
+          ...options,
+          posts: savedPosts,
+          clips: savedClips,
+          activeTab
+        });
+      }
+    });
+  }
+
+  const bindPanelCreateButtons = (panelEl) => {
+    panelEl?.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
+      btn.addEventListener("click", openStudioFromProfile);
+    });
+  };
+  bindPanelCreateButtons(initialPanelEl);
+
   const hydrateLikedVideos = async () => {
     if (likesHydrationInFlight || !isProfileStillActive()) return;
     const token = getUserToken(user, savedProfile);
@@ -1892,9 +1950,7 @@ export function mountProfile(container, options = {}) {
           panelEl.innerHTML = renderLikedItemsHtml(normalized);
           wireVideoThumbnails(panelEl);
           wireProfileTileClicks(panelEl, normalized, modalContext);
-          panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
-            btn.addEventListener("click", openStudioFromProfile);
-          });
+          bindPanelCreateButtons(panelEl);
         }
       }
     } catch (_) {
@@ -1923,55 +1979,7 @@ export function mountProfile(container, options = {}) {
         .join("|");
 
       const updatedMine = savedClips.filter((c) => isOwnedByUser(c, user, savedProfile));
-      const updatedItems = [
-        ...updatedMine.map((c) => ({
-          kind: "video",
-          id: c.id,
-          uid: c.uid || c.authorUid || activeUid,
-          author: c.author || displayName,
-          handle: c.handle || rawHandle,
-          title: c.author || displayName,
-          meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
-          body: c.caption || c.text || "Reel",
-          src: c.videoUrl || c.src || "",
-          videoUrl: c.videoUrl || c.src || "",
-          posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
-          avatarUrl: c.avatarUrl || c.avatar || avatarSrc,
-          avatar: c.avatar || c.avatarUrl || avatarSrc,
-          mediaType: c.mediaType || "video",
-          bgStyle: c.bgStyle || "",
-          soundTitle: c.soundTitle || "",
-          liked: Boolean(c.liked),
-          likes: Number(c.likes || 0),
-          views: Number(c.views || c.likes || 0),
-          shares: Number(c.shares || 0),
-          commentsList: filterComments(c.commentsList),
-          time: c.time || "",
-          createdAt: c.createdAt || c.id || 0
-        })),
-        ...myPosts.map((p) => ({
-          kind: "post",
-          id: p.id,
-          uid: p.uid || p.authorUid || activeUid,
-          author: p.author || displayName,
-          handle: p.handle || rawHandle,
-          title: p.author || displayName,
-          meta: `${p.handle || rawHandle} • ${p.time || "Post"}`,
-          body: p.text || "",
-          src: p.src || "",
-          avatarUrl: p.avatarUrl || p.avatar || avatarSrc,
-          avatar: p.avatar || p.avatarUrl || avatarSrc,
-          mediaType: p.mediaType || "text",
-          bgStyle: p.bgStyle || "",
-          soundTitle: p.soundTitle || "",
-          liked: Boolean(p.liked),
-          likes: Number(p.likes || 0),
-          shares: Number(p.shares || 0),
-          commentsList: filterComments(p.commentsList),
-          time: p.time || "",
-          createdAt: p.createdAt || p.id || 0
-        }))
-      ].sort((a, b) => Number(b.createdAt || b.id || 0) - Number(a.createdAt || a.id || 0));
+      const updatedItems = buildMyItems(updatedMine, myPosts);
 
       tryOpenPendingActivityItem(updatedItems);
 
@@ -2002,9 +2010,7 @@ export function mountProfile(container, options = {}) {
           `;
           wireVideoThumbnails(panelEl);
           wireProfileTileClicks(panelEl, updatedItems, modalContext);
-          panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
-            btn.addEventListener("click", openStudioFromProfile);
-          });
+          bindPanelCreateButtons(panelEl);
         }
       }
     } catch (_) {
@@ -2099,6 +2105,7 @@ export function mountProfile(container, options = {}) {
     window.removeEventListener("vezlivo:account-logged-out", onLoggedOut);
     window.removeEventListener("resize", syncBioClamp);
   };
+  container.__vzProfileCleanup = cleanupProfileListeners;
 
   container.querySelector("#profile-back-btn")?.addEventListener("click", () => {
     cleanupProfileListeners();
@@ -2203,7 +2210,7 @@ export function mountProfile(container, options = {}) {
     pendingAvatarKey = latestUser?.avatarKey || latestProfile?.avatarKey || "";
     if (statusEl) statusEl.textContent = "";
     if (nameInputEl) {
-      nameInputEl.value = latestUser ? (latestUser.name || displayName) : "";
+      nameInputEl.value = latestUser ? latestUser.name || displayName : "";
     }
     if (bioInputEl) {
       bioInputEl.value = String(latestUser?.bio ?? latestProfile?.bio ?? "");
@@ -2252,40 +2259,11 @@ export function mountProfile(container, options = {}) {
     } catch (_) {}
   });
 
-  function openStudioFromProfile() {
-    if (!isProfileStillActive()) return;
-    closeEditModal();
-    stopBackgroundMediaForProfile(container);
-    openCreateModal({
-      currentUser: user || savedProfile || { name: "Member", handle: rawHandle, avatar: "" },
-      onCreated: (kind, createdItem) => {
-        if (!isProfileStillActive()) return;
-        if (kind === "video" || kind === "photo") {
-          savedClips = mergeUniqueProfileClips([createdItem], savedClips);
-          sessionState.clips = [...savedClips];
-        } else if (createdItem) {
-          savedPosts = [createdItem, ...savedPosts];
-          sessionState.posts = [...savedPosts];
-        }
-        cleanupProfileListeners();
-        mountProfile(container, {
-          ...options,
-          posts: savedPosts,
-          clips: savedClips,
-          activeTab
-        });
-      }
-    });
-  }
-
-  container.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
-    btn.addEventListener("click", openStudioFromProfile);
-  });
   container.querySelector("#edit-open-camera-btn")?.addEventListener("click", openStudioFromProfile);
   container.querySelector("#edit-open-sound-btn")?.addEventListener("click", openStudioFromProfile);
 
   saveProfileBtn?.addEventListener("click", async () => {
-    if (!isProfileStillActive()) return;
+    if (!isProfileStillActive() || saveProfileBtn.disabled) return;
 
     const latestUser = sessionState.user || user || readStoredSession?.();
     const latestProfile = sessionState.profile || savedProfile || readStoredSession?.();
@@ -2303,7 +2281,9 @@ export function mountProfile(container, options = {}) {
     const newBio = bioInputEl?.value.trim() || "";
     const finalName = newName || displayName;
 
-    const currentExplicit = resolveAvatarUrl(extractAnyAvatar(latestUser) || extractAnyAvatar(latestProfile) || "");
+    const currentExplicit = resolveAvatarUrl(
+      extractAnyAvatar(latestUser) || extractAnyAvatar(latestProfile) || ""
+    );
     let finalAvatar = currentExplicit && !isDefaultPresetKey(currentExplicit) ? currentExplicit : "";
     let rawAvatarForDb = finalAvatar;
     let avatarKey = latestUser?.avatarKey || latestProfile?.avatarKey || "";
@@ -2334,7 +2314,10 @@ export function mountProfile(container, options = {}) {
           },
           { uid, token }
         );
-      } else if (pendingAvatarKey && pendingAvatarKey !== (latestUser?.avatarKey || latestProfile?.avatarKey || "")) {
+      } else if (
+        pendingAvatarKey &&
+        pendingAvatarKey !== (latestUser?.avatarKey || latestProfile?.avatarKey || "")
+      ) {
         if (statusEl) statusEl.textContent = "Saving photo...";
         avatarKey = pendingAvatarKey;
         rawAvatarForDb = buildDefaultAvatarUrl(avatarKey);
