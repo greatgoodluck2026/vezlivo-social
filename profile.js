@@ -122,44 +122,174 @@ function escapeHtml(val) {
     .replace(/"/g, "&quot;");
 }
 
-function openProfileVideoModal(item, { fromActivity = false, actor = "" } = {}) {
+async function toggleProfileVideoLikeBackend(item, { uid, token }) {
+  const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+  if (!base || !token) return null;
+
+  const res = await fetch(`${base}/likes/toggle`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({
+      kind: item.kind || "video",
+      itemId: String(item.id),
+      ownerUid: item.uid || item.authorUid || uid || ""
+    })
+  });
+
+  if (!res.ok) {
+    throw new Error(`Like toggle failed (${res.status})`);
+  }
+  return res.json().catch(() => ({}));
+}
+
+function openProfileVideoModal(
+  item,
+  {
+    fromActivity = false,
+    actor = "",
+    videoCount = 0,
+    isOwner = false,
+    user = null,
+    savedProfile = null,
+    onOpenComments = null,
+    onOpenCreator = null,
+    onLikeSynced = null
+  } = {}
+) {
   if (!item) return;
   const videoUrl = String(item.videoUrl || item.src || "").trim();
   const posterUrl = String(
     item.posterUrl || item.thumbnailUrl || item.thumbUrl || item.poster || ""
   ).trim();
-  const caption = String(item.body || item.caption || item.title || "Video").trim();
-  const authorLabel = String(actor || item.actor || item.author || item.handle || "Video").trim();
+  const caption = String(item.body || item.caption || item.title || "").trim();
+  const authorLabel = String(actor || item.author || item.handle || "Creator").trim();
+  const avatarUrl = resolveAvatarUrl(item.avatarUrl || item.avatar || "");
+  const initial = getInitials(authorLabel);
 
   if (!videoUrl) return;
   document.getElementById("vz-stealth-media-modal")?.remove();
   document.getElementById("vz-profile-video-modal")?.remove();
 
+  let liked = Boolean(item.liked);
+  let likeCount = Math.max(0, Number(item.likes ?? 0));
+  let commentCount = Math.max(0, Number(item.commentsList?.length ?? item.commentsCount ?? 0));
+  let shareCount = Math.max(0, Number(item.shares ?? 0));
+  const viewsCount = Number(item.views ?? likeCount);
+  let likeBusy = false;
+
   const modal = document.createElement("div");
   modal.id = "vz-profile-video-modal";
-  modal.style.cssText =
-    "position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;width:100vw;height:100vh;";
+  modal.style.cssText = [
+    "position:fixed",
+    "inset:0 0 64px 0",
+    "z-index:9990",
+    "background:#000",
+    "color:#fff",
+    "overflow:hidden",
+    "width:100vw",
+    "height:calc(100dvh - 64px)"
+  ].join(";");
 
   modal.innerHTML = `
-    <div style="position:absolute;top:0;left:0;right:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;color:#fff;background:linear-gradient(180deg,rgba(0,0,0,0.75) 0%,transparent 100%);">
-      <div style="min-width:0;">
-        <div style="font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(authorLabel)}</div>
-        <div style="font-size:12px;color:#d4d4d8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(caption)}</div>
-      </div>
-      <button id="vz-profile-video-close" type="button" aria-label="Close" style="width:38px;height:38px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:rgba(24,24,28,0.88);color:#fff;font-size:18px;cursor:pointer;flex-shrink:0;">✕</button>
-    </div>
     <video
       id="vz-profile-video-el"
       src="${escapeHtml(videoUrl)}"
       ${posterUrl ? `poster="${escapeHtml(posterUrl)}"` : ""}
-      controls
       autoplay
+      loop
       playsinline
-      style="width:100vw;max-width:none;height:100vh;max-height:none;border-radius:0;background:#000;object-fit:contain;display:block;"
+      style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000;"
     ></video>
+
+    <div style="pointer-events:none;position:absolute;inset:0 0 auto 0;height:120px;background:linear-gradient(180deg,rgba(0,0,0,0.78) 0%,transparent 100%);z-index:2;"></div>
+    <div style="pointer-events:none;position:absolute;inset:auto 0 0 0;height:240px;background:linear-gradient(0deg,rgba(0,0,0,0.88) 0%,rgba(0,0,0,0.35) 55%,transparent 100%);z-index:2;"></div>
+
+    <header style="position:absolute;top:0;left:0;right:0;z-index:4;display:flex;align-items:center;justify-content:space-between;padding:12px 14px;">
+      <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+        <button id="vz-profile-video-close" type="button" aria-label="Back" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
+          ${renderIcon("back", 22)}
+        </button>
+        <div style="min-width:0;line-height:1.15;">
+          <div style="display:flex;align-items:center;gap:6px;font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            <span>${escapeHtml(authorLabel)}</span>
+            <span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:999px;background:#2563eb;color:#fff;flex-shrink:0;">${renderIcon("check", 11)}</span>
+          </div>
+          <div style="font-size:12px;color:rgba(255,255,255,0.78);">${Number(videoCount || 0)} videos</div>
+        </div>
+      </div>
+      <button id="vz-profile-video-more-top" type="button" aria-label="Options" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;margin-right:76px;">
+        ${renderIcon("more", 20)}
+      </button>
+    </header>
+
+    <aside style="position:absolute;right:12px;bottom:24px;z-index:4;display:flex;flex-direction:column;align-items:center;gap:16px;">
+      <button id="vz-pv-avatar-btn" type="button" aria-label="Creator profile" style="width:46px;height:46px;border-radius:999px;border:2px solid #fff;background:#1f2937;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;">
+        ${renderAvatarFallbackLetter(initial, 46)}
+        ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />` : ""}
+      </button>
+
+      <button id="vz-pv-like-btn" type="button" aria-label="Like video" style="display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
+        <span id="vz-pv-like-icon" style="display:flex;color:${liked ? "#ef4444" : "#fff"};">
+          ${renderIcon("heart", 30)}
+        </span>
+        <span id="vz-pv-like-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;">${formatFavoriteCount(likeCount)}</span>
+      </button>
+
+      <button id="vz-pv-comment-btn" type="button" aria-label="Comments" style="display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
+        <span style="display:flex;">${renderIcon("drafts", 26)}</span>
+        <span id="vz-pv-comment-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;">${formatFavoriteCount(commentCount)}</span>
+      </button>
+
+      <button id="vz-pv-share-btn" type="button" aria-label="Share video" style="display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
+        <span style="display:flex;">${renderIcon("share", 24)}</span>
+        <span id="vz-pv-share-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;">${formatFavoriteCount(shareCount)}</span>
+      </button>
+
+      <button id="vz-profile-video-more-rail" type="button" aria-label="More actions" style="background:none;border:none;color:#fff;cursor:pointer;padding:2px;">
+        ${renderIcon("more", 20)}
+      </button>
+
+      <div style="width:40px;height:40px;border-radius:999px;border:2px solid rgba(255,255,255,0.45);background:#18181b;overflow:hidden;animation:vzProfileSpin 6s linear infinite;">
+        ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />` : ""}
+      </div>
+    </aside>
+
+    <div style="position:absolute;left:16px;right:76px;bottom:20px;z-index:4;display:flex;flex-direction:column;gap:6px;pointer-events:none;">
+      <div style="display:flex;align-items:center;gap:6px;font-size:16px;font-weight:700;">
+        <span>${escapeHtml(authorLabel)}</span>
+        <span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:999px;background:#2563eb;color:#fff;">${renderIcon("check", 11)}</span>
+      </div>
+      ${caption ? `<div style="font-size:14px;color:rgba(255,255,255,0.95);line-height:1.3;">${escapeHtml(caption)}</div>` : ""}
+      <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,0.88);">
+        ${renderIcon("music", 13)} <span>${escapeHtml(item.soundTitle || "Original audio")}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,0.88);">
+        ${renderIcon("play", 12)} <span>${formatFavoriteCount(viewsCount)} views</span>
+      </div>
+    </div>
   `;
 
   const vid = /** @type {HTMLVideoElement | null} */ (modal.querySelector("#vz-profile-video-el"));
+  const likeIconEl = modal.querySelector("#vz-pv-like-icon");
+  const likeCountEl = modal.querySelector("#vz-pv-like-count");
+  const shareCountEl = modal.querySelector("#vz-pv-share-count");
+
+  const paintLike = () => {
+    if (likeIconEl) {
+      likeIconEl.innerHTML = renderIcon("heart", 30);
+      likeIconEl.setAttribute(
+        "style",
+        `display:flex;color:${liked ? "#ef4444" : "#fff"};fill:${liked ? "#ef4444" : "none"};`
+      );
+      const svg = likeIconEl.querySelector("svg path");
+      if (svg) svg.setAttribute("fill", liked ? "#ef4444" : "none");
+    }
+    if (likeCountEl) likeCountEl.textContent = formatFavoriteCount(likeCount);
+  };
+  paintLike();
 
   const close = () => {
     if (vid) {
@@ -173,10 +303,80 @@ function openProfileVideoModal(item, { fromActivity = false, actor = "" } = {}) 
     }
   };
 
-  modal.addEventListener("click", (ev) => {
-    if (ev.target === modal) close();
+  vid?.addEventListener("click", () => {
+    if (vid.paused) vid.play().catch(() => {});
+    else vid.pause();
   });
+
   modal.querySelector("#vz-profile-video-close")?.addEventListener("click", close);
+
+  modal.querySelector("#vz-pv-like-btn")?.addEventListener("click", async () => {
+    if (likeBusy) return;
+    const uid = getUserUid(user, savedProfile);
+    const token = getUserToken(user, savedProfile);
+    if (!uid || !token) {
+      requestAuthPrompt("login");
+      return;
+    }
+
+    likeBusy = true;
+    try {
+      const result = await toggleProfileVideoLikeBackend(item, { uid, token });
+      if (result && typeof result.liked === "boolean") {
+        liked = result.liked;
+        if (typeof result.likes === "number") {
+          likeCount = Math.max(0, result.likes);
+        } else {
+          likeCount = Math.max(0, likeCount + (liked ? 1 : -1));
+        }
+        paintLike();
+        onLikeSynced?.({ id: item.id, kind: item.kind || "video", liked, likes: likeCount });
+      }
+    } catch (_) {
+    } finally {
+      likeBusy = false;
+    }
+  });
+
+  modal.querySelector("#vz-pv-comment-btn")?.addEventListener("click", () => {
+    if (typeof onOpenComments === "function") {
+      onOpenComments(item);
+    } else {
+      window.dispatchEvent(new CustomEvent("vezlivo:open-comments", { detail: { item } }));
+    }
+  });
+
+  modal.querySelector("#vz-pv-share-btn")?.addEventListener("click", async () => {
+    const shareUrl = window.location.href;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: authorLabel, url: shareUrl });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(shareUrl);
+      }
+      shareCount += 1;
+      if (shareCountEl) shareCountEl.textContent = formatFavoriteCount(shareCount);
+    } catch (_) {}
+  });
+
+  modal.querySelector("#vz-pv-avatar-btn")?.addEventListener("click", () => {
+    const targetUid = item.uid || item.authorUid || "";
+    if (targetUid && typeof onOpenCreator === "function") {
+      close();
+      onOpenCreator(targetUid);
+    }
+  });
+
+  const openMoreMenu = () => {
+    if (isOwner) {
+      window.dispatchEvent(new CustomEvent("vezlivo:owner-video-actions", { detail: { item } }));
+    } else {
+      window.dispatchEvent(new CustomEvent("vezlivo:visitor-video-actions", { detail: { item } }));
+    }
+  };
+  modal.querySelector("#vz-profile-video-more-top")?.addEventListener("click", openMoreMenu);
+  modal.querySelector("#vz-profile-video-more-rail")?.addEventListener("click", openMoreMenu);
+
   document.body.appendChild(modal);
 }
 
@@ -670,7 +870,7 @@ function wireVideoThumbnails(rootEl) {
   });
 }
 
-function wireProfileTileClicks(rootEl, items = []) {
+function wireProfileTileClicks(rootEl, items = [], modalContext = {}) {
   if (!rootEl) return;
   const byId = new Map(items.map((it) => [String(it.id), it]));
 
@@ -681,7 +881,10 @@ function wireProfileTileClicks(rootEl, items = []) {
       const id = String(tile.getAttribute("data-id") || "");
       const item = byId.get(id);
       if (!item) return;
-      openProfileVideoModal(item);
+      openProfileVideoModal(item, {
+        ...modalContext,
+        videoCount: items.length
+      });
     });
   });
 }
@@ -742,26 +945,6 @@ export function mountProfile(container, options = {}) {
   const onNavigate = typeof options.onNavigate === "function" ? options.onNavigate : null;
   let pendingActivityOpenItem = options.openItem || null;
 
-  const tryOpenPendingActivityItem = (items = []) => {
-    if (!pendingActivityOpenItem) return false;
-    const targetId = String(pendingActivityOpenItem.id || "").trim();
-    const targetUrl = String(pendingActivityOpenItem.videoUrl || "").trim();
-    const actor = String(pendingActivityOpenItem.actor || "").trim();
-    const fromActivity = Boolean(pendingActivityOpenItem.fromActivity);
-
-    const matched =
-      (targetId && items.find((it) => String(it.id) === targetId)) ||
-      (targetUrl && items.find((it) => String(it.videoUrl || it.src || "").trim() === targetUrl)) ||
-      (targetUrl ? { ...pendingActivityOpenItem, src: targetUrl, videoUrl: targetUrl } : null);
-
-    if (matched) {
-      pendingActivityOpenItem = null;
-      openProfileVideoModal(matched, { fromActivity, actor });
-      return true;
-    }
-    return false;
-  };
-
   const candidateUser = options.user !== undefined ? options.user : sessionState.user || storedSession;
   const candidateProfile =
     options.profile !== undefined ? options.profile : sessionState.profile || storedSession;
@@ -807,6 +990,8 @@ export function mountProfile(container, options = {}) {
           }
         : options.profile
       : sessionState.profile || storedSession;
+
+  const isOwnProfile = options.isOwner !== undefined ? Boolean(options.isOwner) : true;
 
   const followedCreators = Array.isArray(options.followedCreators)
     ? options.followedCreators
@@ -855,6 +1040,7 @@ export function mountProfile(container, options = {}) {
     ...myClips.map((c) => ({
       kind: "video",
       id: c.id,
+      uid: c.uid || c.authorUid || activeUid,
       author: c.author || displayName,
       handle: c.handle || rawHandle,
       title: c.author || displayName,
@@ -868,6 +1054,7 @@ export function mountProfile(container, options = {}) {
       mediaType: c.mediaType || "video",
       bgStyle: c.bgStyle || "",
       soundTitle: c.soundTitle || "",
+      liked: Boolean(c.liked),
       likes: Number(c.likes || 0),
       views: Number(c.views || c.likes || 0),
       shares: Number(c.shares || 0),
@@ -878,6 +1065,7 @@ export function mountProfile(container, options = {}) {
     ...myPosts.map((p) => ({
       kind: "post",
       id: p.id,
+      uid: p.uid || p.authorUid || activeUid,
       author: p.author || displayName,
       handle: p.handle || rawHandle,
       title: p.author || displayName,
@@ -889,6 +1077,7 @@ export function mountProfile(container, options = {}) {
       mediaType: p.mediaType || "text",
       bgStyle: p.bgStyle || "",
       soundTitle: p.soundTitle || "",
+      liked: Boolean(p.liked),
       likes: Number(p.likes || 0),
       shares: Number(p.shares || 0),
       commentsList: filterComments(p.commentsList),
@@ -896,6 +1085,44 @@ export function mountProfile(container, options = {}) {
       createdAt: p.createdAt || p.id || 0
     }))
   ].sort((a, b) => Number(b.createdAt || b.id || 0) - Number(a.createdAt || a.id || 0));
+
+  const modalContext = {
+    isOwner: isOwnProfile,
+    user,
+    savedProfile,
+    onOpenCreator: options.onOpenCreator || null,
+    onLikeSynced: ({ id, liked, likes }) => {
+      savedClips = savedClips.map((c) =>
+        String(c.id) === String(id) ? { ...c, liked, likes } : c
+      );
+      sessionState.clips = [...savedClips];
+    }
+  };
+
+  const tryOpenPendingActivityItem = (items = []) => {
+    if (!pendingActivityOpenItem) return false;
+    const targetId = String(pendingActivityOpenItem.id || "").trim();
+    const targetUrl = String(pendingActivityOpenItem.videoUrl || "").trim();
+    const actor = String(pendingActivityOpenItem.actor || "").trim();
+    const fromActivity = Boolean(pendingActivityOpenItem.fromActivity);
+
+    const matched =
+      (targetId && items.find((it) => String(it.id) === targetId)) ||
+      (targetUrl && items.find((it) => String(it.videoUrl || it.src || "").trim() === targetUrl)) ||
+      (targetUrl ? { ...pendingActivityOpenItem, src: targetUrl, videoUrl: targetUrl } : null);
+
+    if (matched) {
+      pendingActivityOpenItem = null;
+      openProfileVideoModal(matched, {
+        ...modalContext,
+        videoCount: items.length,
+        fromActivity,
+        actor
+      });
+      return true;
+    }
+    return false;
+  };
 
   const totalLikesCount = allMyItems.reduce((sum, item) => sum + Number(item.likes || 0), 0);
   const ageLabel = user?.age ? ` • Age ${user.age}` : "";
@@ -1167,9 +1394,13 @@ export function mountProfile(container, options = {}) {
                 : ""
             }
           </div>
-          <button id="profile-avatar-quick-btn" type="button" class="vz-profile-cam-badge vz-profile-cam-badge--mono" aria-label="Change photo" title="Change photo">
-            ${renderIcon("camera", 14)}
-          </button>
+          ${
+            isOwnProfile
+              ? `<button id="profile-avatar-quick-btn" type="button" class="vz-profile-cam-badge vz-profile-cam-badge--mono" aria-label="Change photo" title="Change photo">
+                  ${renderIcon("camera", 14)}
+                </button>`
+              : ""
+          }
         </div>
 
         <div class="vz-profile-identity vz-profile-identity--centered">
@@ -1183,10 +1414,14 @@ export function mountProfile(container, options = {}) {
         </div>
 
         <div class="vz-profile-hero-actions vz-profile-hero-actions--centered">
-          <button id="toggle-edit-btn" type="button" class="vz-profile-edit-btn vz-profile-edit-btn--mono">
-            ${renderIcon("edit", 14)}
-            <span>Edit Profile</span>
-          </button>
+          ${
+            isOwnProfile
+              ? `<button id="toggle-edit-btn" type="button" class="vz-profile-edit-btn vz-profile-edit-btn--mono">
+                  ${renderIcon("edit", 14)}
+                  <span>Edit Profile</span>
+                </button>`
+              : ""
+          }
           <button id="profile-share-btn" type="button" class="vz-profile-circle-btn vz-profile-share-btn" aria-label="Share profile" title="Share profile">
             ${renderIcon("share", 17)}
           </button>
@@ -1216,15 +1451,23 @@ export function mountProfile(container, options = {}) {
         <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "videos" ? "active" : ""}" data-profile-tab="videos">
           ${renderIcon("play", 13)} <span>Videos</span>
         </button>
-        <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "drafts" ? "active" : ""}" data-profile-tab="drafts">
-          ${renderIcon("drafts", 13)} <span>Drafts</span>
-        </button>
+        ${
+          isOwnProfile
+            ? `<button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "drafts" ? "active" : ""}" data-profile-tab="drafts">
+                ${renderIcon("drafts", 13)} <span>Drafts</span>
+              </button>`
+            : ""
+        }
         <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "likes" ? "active" : ""}" data-profile-tab="likes">
           ${renderIcon("heart", 13)} <span>Liked</span>
         </button>
-        <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "favorites" ? "active" : ""}" data-profile-tab="favorites">
-          ${renderIcon("bookmark", 13)} <span>Favorites</span>
-        </button>
+        ${
+          isOwnProfile
+            ? `<button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "favorites" ? "active" : ""}" data-profile-tab="favorites">
+                ${renderIcon("bookmark", 13)} <span>Favorites</span>
+              </button>`
+            : ""
+        }
       </div>
 
       <section class="profile-tab-panel vz-profile-panel">
@@ -1294,7 +1537,7 @@ export function mountProfile(container, options = {}) {
       : activeTab === "favorites"
         ? favoriteItems
         : allMyItems;
-  wireProfileTileClicks(initialPanelEl, initialClickableItems);
+  wireProfileTileClicks(initialPanelEl, initialClickableItems, modalContext);
   tryOpenPendingActivityItem(initialClickableItems);
 
   let cleanedUp = false;
@@ -1325,7 +1568,7 @@ export function mountProfile(container, options = {}) {
           const normalized = normalizeLikedVideoEntries(remoteLiked);
           panelEl.innerHTML = renderLikedItemsHtml(normalized);
           wireVideoThumbnails(panelEl);
-          wireProfileTileClicks(panelEl, normalized);
+          wireProfileTileClicks(panelEl, normalized, modalContext);
           panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
             btn.addEventListener("click", openStudioFromProfile);
           });
@@ -1361,6 +1604,7 @@ export function mountProfile(container, options = {}) {
         ...updatedMine.map((c) => ({
           kind: "video",
           id: c.id,
+          uid: c.uid || c.authorUid || activeUid,
           author: c.author || displayName,
           handle: c.handle || rawHandle,
           title: c.author || displayName,
@@ -1374,6 +1618,7 @@ export function mountProfile(container, options = {}) {
           mediaType: c.mediaType || "video",
           bgStyle: c.bgStyle || "",
           soundTitle: c.soundTitle || "",
+          liked: Boolean(c.liked),
           likes: Number(c.likes || 0),
           views: Number(c.views || c.likes || 0),
           shares: Number(c.shares || 0),
@@ -1384,6 +1629,7 @@ export function mountProfile(container, options = {}) {
         ...myPosts.map((p) => ({
           kind: "post",
           id: p.id,
+          uid: p.uid || p.authorUid || activeUid,
           author: p.author || displayName,
           handle: p.handle || rawHandle,
           title: p.author || displayName,
@@ -1395,6 +1641,7 @@ export function mountProfile(container, options = {}) {
           mediaType: p.mediaType || "text",
           bgStyle: p.bgStyle || "",
           soundTitle: p.soundTitle || "",
+          liked: Boolean(p.liked),
           likes: Number(p.likes || 0),
           shares: Number(p.shares || 0),
           commentsList: filterComments(p.commentsList),
@@ -1431,7 +1678,7 @@ export function mountProfile(container, options = {}) {
             }
           `;
           wireVideoThumbnails(panelEl);
-          wireProfileTileClicks(panelEl, updatedItems);
+          wireProfileTileClicks(panelEl, updatedItems, modalContext);
           panelEl.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
             btn.addEventListener("click", openStudioFromProfile);
           });
