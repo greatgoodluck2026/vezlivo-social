@@ -84,8 +84,8 @@ function captureVideoFrameDataUrl(vid, maxWidth = 360) {
 
 function ensureProfileSpinnerStyles() {
   if (typeof document === "undefined") return;
-  if (document.getElementById("vz-profile-spinner-style")) return;
-  const style = document.createElement("style");
+  const existing = document.getElementById("vz-profile-spinner-style");
+  const style = existing || document.createElement("style");
   style.id = "vz-profile-spinner-style";
   style.textContent = `
     @keyframes vzProfileSpin {
@@ -98,15 +98,15 @@ function ensureProfileSpinnerStyles() {
       justify-content: center;
       gap: 10px;
       padding: 36px 16px;
-      color: #a1a1aa;
+      color: #64748b;
       font-size: 13px;
     }
     .vz-profile-spinner {
       width: 28px;
       height: 28px;
       border-radius: 999px;
-      border: 3px solid rgba(255, 255, 255, 0.16);
-      border-top-color: #ffffff;
+      border: 3px solid rgba(15, 23, 42, 0.14);
+      border-top-color: #0f172a;
       animation: vzProfileSpin 0.75s linear infinite;
     }
     .vz-profile-tile-fallback {
@@ -126,78 +126,102 @@ function ensureProfileSpinnerStyles() {
     }
     .vz-profile-v2,
     .vz-profile-panel {
-      padding: 0 !important;
-      margin: 0 !important;
-      width: 100% !important;
+      padding: 0;
+      margin: 0;
+      width: 100%;
     }
     .vz-profile-identity {
-      width: 100% !important;
-      max-width: 100% !important;
-      min-width: 0 !important;
-      overflow: hidden !important;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      padding: 0 28px;
+      box-sizing: border-box;
     }
     .vz-profile-bio-wrap {
       width: 100%;
-      max-width: 390px;
+      max-width: 330px;
       min-width: 0;
       display: flex;
       flex-direction: column;
       align-items: flex-start;
-      gap: 4px;
+      gap: 2px;
       margin: 8px auto 0;
+      padding: 0 6px;
+      box-sizing: border-box;
     }
     .vz-profile-v2 .profile-bio {
-      margin: 0 !important;
-      width: 100% !important;
-      max-width: 100% !important;
-      min-width: 0 !important;
+      margin: 0;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
       font-size: 14.5px;
-      line-height: 1.45;
+      line-height: 1.42;
       text-align: left;
-      white-space: pre-line !important;
-      overflow-wrap: anywhere !important;
-      word-break: break-word !important;
+      color: #334155;
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
     .vz-profile-v2 .profile-bio--clamped {
-      display: -webkit-box !important;
-      -webkit-box-orient: vertical !important;
-      -webkit-line-clamp: 3 !important;
-      line-clamp: 3 !important;
-      overflow: hidden !important;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      line-clamp: 3;
+      overflow: hidden;
     }
     .vz-profile-bio-toggle {
       appearance: none;
       border: none;
       background: transparent;
       color: #2563eb;
-      font-size: 13.5px;
-      font-weight: 600;
+      font-size: 14px;
+      font-weight: 500;
       padding: 0;
       cursor: pointer;
     }
     .vz-profile-bio-toggle:hover {
       text-decoration: underline;
     }
+    .vz-profile-avatar,
+    .vz-profile-avatar--mono {
+      width: 124px;
+      height: 124px;
+      border-radius: 999px;
+      padding: 4px;
+      background: #0f172a;
+      border: 2px solid #0f172a;
+      box-shadow: 0 0 0 3px #ffffff;
+    }
+    .vz-profile-cam-badge,
+    .vz-profile-cam-badge--mono {
+      right: 2px;
+      bottom: 2px;
+      width: 38px;
+      height: 38px;
+      background: #0f172a;
+      border: 3px solid #ffffff;
+      color: #ffffff;
+    }
     .vz-profile-grid {
-      display: grid !important;
-      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-      gap: 2px !important;
-      padding: 0 0 20px !important;
-      margin: 0 !important;
-      width: 100% !important;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 2px;
+      padding: 0 0 20px;
+      margin: 0;
+      width: 100%;
     }
     .vz-profile-tile {
-      border-radius: 0 !important;
-      aspect-ratio: 3 / 4.2 !important;
-      margin: 0 !important;
-      overflow: hidden !important;
+      border-radius: 0;
+      aspect-ratio: 3 / 4.2;
+      margin: 0;
+      overflow: hidden;
       cursor: pointer;
     }
     .vz-profile-tile-media {
-      width: 100% !important;
-      height: 100% !important;
-      object-fit: cover !important;
-      display: block !important;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
     }
     #vz-profile-video-modal .vz-pv-shadow {
       filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.85));
@@ -206,7 +230,7 @@ function ensureProfileSpinnerStyles() {
       display: none;
     }
   `;
-  document.head.appendChild(style);
+  if (!existing) document.head.appendChild(style);
 }
 
 function escapeHtml(val) {
@@ -1220,7 +1244,6 @@ function normalizeLikedVideoEntries(videos = []) {
 export function mountProfile(container, options = {}) {
   if (!container) return;
 
-  // Clean up any previous mount listeners on this container
   if (typeof container.__vzProfileCleanup === "function") {
     container.__vzProfileCleanup();
     container.__vzProfileCleanup = null;
@@ -1438,6 +1461,27 @@ export function mountProfile(container, options = {}) {
   };
 
   const totalLikesCount = allMyItems.reduce((sum, item) => sum + Number(item.likes || 0), 0);
+  const followersCount = Number(
+    options.followersCount ??
+      user?.followersCount ??
+      user?.followers ??
+      savedProfile?.followersCount ??
+      savedProfile?.followers ??
+      0
+  );
+  const followingCount = Number(
+    options.followingCount ??
+      user?.followingCount ??
+      (Array.isArray(followedCreators) ? followedCreators.length : 0)
+  );
+  const profileLikesCount = Number(
+    options.likesCount ??
+      user?.likesCount ??
+      user?.totalLikes ??
+      savedProfile?.likesCount ??
+      savedProfile?.totalLikes ??
+      totalLikesCount
+  );
   const ageLabel = user?.age ? ` • Age ${user.age}` : "";
 
   const favPosts = savedPosts
@@ -1727,7 +1771,7 @@ export function mountProfile(container, options = {}) {
             displayBio
               ? `<div class="vz-profile-bio-wrap">
                   <p class="profile-bio profile-bio--clamped" data-profile-bio="1">${escapeHtml(displayBio)}</p>
-                  <button type="button" class="vz-profile-bio-toggle" data-profile-bio-toggle="1" hidden>More</button>
+                  <button type="button" class="vz-profile-bio-toggle" data-profile-bio-toggle="1" hidden>... more</button>
                 </div>`
               : ""
           }
@@ -1749,18 +1793,18 @@ export function mountProfile(container, options = {}) {
 
         <div class="vz-profile-stats vz-profile-stats--mono">
           <div class="stat-box">
-            <strong>${Array.isArray(followedCreators) ? followedCreators.length : 0}</strong>
+            <strong>${formatFavoriteCount(followingCount)}</strong>
             <span>Following</span>
           </div>
           <div class="vz-profile-stat-divider"></div>
           <div class="stat-box">
-            <strong>0</strong>
+            <strong>${formatFavoriteCount(followersCount)}</strong>
             <span>Followers</span>
           </div>
           <div class="vz-profile-stat-divider"></div>
           <div class="stat-box">
             <strong data-profile-likes-stat="1">${formatFavoriteCount(
-              activeTab === "likes" && likedVideosCache.length ? likedVideosCache.length : totalLikesCount
+              activeTab === "likes" && likedVideosCache.length ? likedVideosCache.length : profileLikesCount
             )}</strong>
             <span>Likes</span>
           </div>
@@ -1855,6 +1899,7 @@ export function mountProfile(container, options = {}) {
 
   const syncBioClamp = () => {
     if (!bioEl || !bioToggleBtn || !isProfileStillActive()) return;
+    const rawLen = (bioEl.textContent || "").trim().length;
     if (bioExpanded) {
       bioEl.classList.remove("profile-bio--clamped");
       bioToggleBtn.hidden = false;
@@ -1862,9 +1907,9 @@ export function mountProfile(container, options = {}) {
       return;
     }
     bioEl.classList.add("profile-bio--clamped");
-    const overflows = bioEl.scrollHeight > bioEl.clientHeight + 1;
+    const overflows = bioEl.scrollHeight > bioEl.clientHeight + 1 || rawLen > 120;
     bioToggleBtn.hidden = !overflows;
-    bioToggleBtn.textContent = "More";
+    bioToggleBtn.textContent = "... more";
   };
 
   bioToggleBtn?.addEventListener("click", () => {
