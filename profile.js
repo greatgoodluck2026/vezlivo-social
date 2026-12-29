@@ -113,6 +113,9 @@ function ensureProfileSpinnerStyles() {
     #vz-profile-video-modal .vz-pv-shadow {
       filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.85));
     }
+    #vz-pv-scroll-track::-webkit-scrollbar {
+      display: none;
+    }
   `;
   document.head.appendChild(style);
 }
@@ -151,6 +154,8 @@ async function toggleProfileVideoLikeBackend(item, { uid, token }) {
 function openProfileVideoModal(
   item,
   {
+    items = [],
+    startIndex = -1,
     fromActivity = false,
     actor = "",
     videoCount = 0,
@@ -162,26 +167,21 @@ function openProfileVideoModal(
     onLikeSynced = null
   } = {}
 ) {
-  if (!item) return;
-  const videoUrl = String(item.videoUrl || item.src || "").trim();
-  const posterUrl = String(
-    item.posterUrl || item.thumbnailUrl || item.thumbUrl || item.poster || ""
-  ).trim();
-  const caption = String(item.body || item.caption || item.title || "").trim();
-  const authorLabel = String(actor || item.author || item.handle || "Creator").trim();
-  const avatarUrl = resolveAvatarUrl(item.avatarUrl || item.avatar || "");
-  const initial = getInitials(authorLabel);
+  const queue = Array.isArray(items) && items.length ? items : [item].filter(Boolean);
+  if (!queue.length) return;
 
-  if (!videoUrl) return;
+  const resolvedStart =
+    startIndex >= 0
+      ? Math.min(queue.length - 1, startIndex)
+      : Math.max(0, queue.findIndex((x) => String(x?.id) === String(item?.id)));
+
+  const firstUrl = String(queue[resolvedStart]?.videoUrl || queue[resolvedStart]?.src || "").trim();
+  if (!firstUrl) return;
+
   document.getElementById("vz-stealth-media-modal")?.remove();
   document.getElementById("vz-profile-video-modal")?.remove();
 
-  let liked = Boolean(item.liked);
-  let likeCount = Math.max(0, Number(item.likes ?? 0));
-  let commentCount = Math.max(0, Number(item.commentsList?.length ?? item.commentsCount ?? 0));
-  let shareCount = Math.max(0, Number(item.shares ?? 0));
-  const viewsCount = Number(item.views ?? likeCount);
-  let likeBusy = false;
+  const totalCount = Number(videoCount || queue.length || 0);
 
   const modal = document.createElement("div");
   modal.id = "vz-profile-video-modal";
@@ -200,188 +200,277 @@ function openProfileVideoModal(
     "overflow:hidden"
   ].join(";");
 
-  modal.innerHTML = `
-    <video
-      id="vz-profile-video-el"
-      src="${escapeHtml(videoUrl)}"
-      ${posterUrl ? `poster="${escapeHtml(posterUrl)}"` : ""}
-      autoplay
-      loop
-      playsinline
-      style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000;"
-    ></video>
+  const track = document.createElement("div");
+  track.id = "vz-pv-scroll-track";
+  track.style.cssText = [
+    "width:100%",
+    "height:100%",
+    "overflow-y:auto",
+    "scroll-snap-type:y mandatory",
+    "scroll-behavior:smooth",
+    "-webkit-overflow-scrolling:touch",
+    "scrollbar-width:none"
+  ].join(";");
 
-    <header style="position:absolute;top:0;left:0;right:0;z-index:4;display:flex;align-items:center;justify-content:space-between;padding:10px 14px;">
-      <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-        <button id="vz-profile-video-close" type="button" aria-label="Back" class="vz-pv-shadow" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
-          ${renderIcon("back", 22)}
-        </button>
-        <div style="min-width:0;line-height:1.15;text-shadow:0 1px 6px rgba(0,0,0,0.9);">
-          <div style="display:flex;align-items:center;gap:6px;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-            <span>${escapeHtml(authorLabel)}</span>
-            <span style="display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:999px;background:#2563eb;color:#fff;flex-shrink:0;">${renderIcon("check", 10)}</span>
-          </div>
-          <div style="font-size:11px;color:rgba(255,255,255,0.9);">${Number(videoCount || 0)} videos</div>
-        </div>
-      </div>
-      <button id="vz-profile-video-more-top" type="button" aria-label="Options" class="vz-pv-shadow" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
-        ${renderIcon("more", 20)}
-      </button>
-    </header>
-
-    <aside style="position:absolute;right:12px;bottom:28px;z-index:4;display:flex;flex-direction:column;align-items:center;gap:15px;">
-      <button id="vz-pv-avatar-btn" type="button" aria-label="Creator profile" class="vz-pv-shadow" style="width:46px;height:46px;border-radius:999px;border:2px solid #fff;background:#1f2937;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;">
-        ${renderAvatarFallbackLetter(initial, 46)}
-        ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />` : ""}
-      </button>
-
-      <button id="vz-pv-like-btn" type="button" aria-label="Like video" class="vz-pv-shadow" style="display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
-        <span id="vz-pv-like-icon" style="display:flex;color:${liked ? "#ef4444" : "#fff"};">
-          ${renderIcon("heart", 30)}
-        </span>
-        <span id="vz-pv-like-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.9);">${formatFavoriteCount(likeCount)}</span>
-      </button>
-
-      <button id="vz-pv-comment-btn" type="button" aria-label="Comments" class="vz-pv-shadow" style="display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
-        <span style="display:flex;">${renderIcon("comment", 26)}</span>
-        <span id="vz-pv-comment-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.9);">${formatFavoriteCount(commentCount)}</span>
-      </button>
-
-      <button id="vz-pv-share-btn" type="button" aria-label="Share video" class="vz-pv-shadow" style="display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
-        <span style="display:flex;">${renderIcon("share", 24)}</span>
-        <span id="vz-pv-share-count" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.9);">${formatFavoriteCount(shareCount)}</span>
-      </button>
-
-      <button id="vz-profile-video-more-rail" type="button" aria-label="More actions" class="vz-pv-shadow" style="background:none;border:none;color:#fff;cursor:pointer;padding:2px;">
-        ${renderIcon("more", 20)}
-      </button>
-
-      <div class="vz-pv-shadow" style="width:40px;height:40px;border-radius:999px;border:2px solid rgba(255,255,255,0.65);background:#18181b;overflow:hidden;animation:vzProfileSpin 6s linear infinite;">
-        ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />` : ""}
-      </div>
-    </aside>
-
-    <div style="position:absolute;left:16px;right:76px;bottom:28px;z-index:4;display:flex;flex-direction:column;gap:5px;pointer-events:none;text-shadow:0 1px 6px rgba(0,0,0,0.95);">
-      <div style="display:flex;align-items:center;gap:6px;font-size:16px;font-weight:700;">
-        <span>${escapeHtml(authorLabel)}</span>
-        <span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:999px;background:#2563eb;color:#fff;">${renderIcon("check", 11)}</span>
-      </div>
-      ${caption ? `<div style="font-size:13px;color:rgba(255,255,255,0.96);line-height:1.3;">${escapeHtml(caption)}</div>` : ""}
-      <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,0.92);">
-        ${renderIcon("music", 13)} <span>${escapeHtml(item.soundTitle || "Original audio")}</span>
-      </div>
-      <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,0.92);">
-        ${renderIcon("play", 12)} <span>${formatFavoriteCount(viewsCount)} views</span>
-      </div>
-    </div>
-  `;
-
-  const vid = /** @type {HTMLVideoElement | null} */ (modal.querySelector("#vz-profile-video-el"));
-  const likeIconEl = modal.querySelector("#vz-pv-like-icon");
-  const likeCountEl = modal.querySelector("#vz-pv-like-count");
-  const shareCountEl = modal.querySelector("#vz-pv-share-count");
-
-  const paintLike = () => {
-    if (likeIconEl) {
-      likeIconEl.innerHTML = renderIcon("heart", 30);
-      likeIconEl.setAttribute(
-        "style",
-        `display:flex;color:${liked ? "#ef4444" : "#fff"};fill:${liked ? "#ef4444" : "none"};`
-      );
-      const svg = likeIconEl.querySelector("svg path");
-      if (svg) svg.setAttribute("fill", liked ? "#ef4444" : "none");
-    }
-    if (likeCountEl) likeCountEl.textContent = formatFavoriteCount(likeCount);
-  };
-  paintLike();
-
-  const close = () => {
-    if (vid) {
-      vid.pause();
-      vid.removeAttribute("src");
-      vid.load();
-    }
+  const closeAll = () => {
+    track.querySelectorAll("video").forEach((v) => {
+      try {
+        v.pause();
+        v.removeAttribute("src");
+        v.load();
+      } catch (_) {}
+    });
     modal.remove();
     if (fromActivity && typeof window.vezlivoNavigate === "function") {
       window.vezlivoNavigate("activity");
     }
   };
 
-  vid?.addEventListener("click", () => {
-    if (vid.paused) vid.play().catch(() => {});
-    else vid.pause();
-  });
+  const slides = queue.map((entry, idx) => {
+    const vUrl = String(entry.videoUrl || entry.src || "").trim();
+    const pUrl = String(
+      entry.posterUrl || entry.thumbnailUrl || entry.thumbUrl || entry.poster || ""
+    ).trim();
+    const cap = String(entry.body || entry.caption || entry.title || "").trim();
+    const authorLabel = String(
+      (idx === resolvedStart && actor) || entry.author || entry.handle || "Creator"
+    ).trim();
+    const avatarUrl = resolveAvatarUrl(entry.avatarUrl || entry.avatar || "");
+    const initial = getInitials(authorLabel);
 
-  modal.querySelector("#vz-profile-video-close")?.addEventListener("click", close);
+    let liked = Boolean(entry.liked);
+    let likeCount = Math.max(0, Number(entry.likes ?? 0));
+    const commentCount = Math.max(0, Number(entry.commentsList?.length ?? entry.commentsCount ?? 0));
+    let shareCount = Math.max(0, Number(entry.shares ?? 0));
+    const viewsCount = Number(entry.views ?? likeCount);
+    let likeBusy = false;
 
-  modal.querySelector("#vz-pv-like-btn")?.addEventListener("click", async () => {
-    if (likeBusy) return;
-    const uid = getUserUid(user, savedProfile);
-    const token = getUserToken(user, savedProfile);
-    if (!uid || !token) {
-      requestAuthPrompt("login");
-      return;
-    }
+    const slide = document.createElement("section");
+    slide.dataset.pvIndex = String(idx);
+    slide.style.cssText = [
+      "position:relative",
+      "width:100%",
+      "height:100%",
+      "scroll-snap-align:start",
+      "scroll-snap-stop:always",
+      "flex-shrink:0",
+      "overflow:hidden",
+      "background:#000"
+    ].join(";");
 
-    likeBusy = true;
-    try {
-      const result = await toggleProfileVideoLikeBackend(item, { uid, token });
-      if (result && typeof result.liked === "boolean") {
-        liked = result.liked;
-        if (typeof result.likes === "number") {
-          likeCount = Math.max(0, result.likes);
-        } else {
-          likeCount = Math.max(0, likeCount + (liked ? 1 : -1));
+    slide.innerHTML = `
+      <video
+        data-pv-video="1"
+        ${vUrl && Math.abs(idx - resolvedStart) <= 1 ? `src="${escapeHtml(vUrl)}"` : ""}
+        ${pUrl ? `poster="${escapeHtml(pUrl)}"` : ""}
+        loop
+        playsinline
+        preload="${Math.abs(idx - resolvedStart) <= 1 ? "auto" : "metadata"}"
+        style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000;"
+      ></video>
+
+      <header style="position:absolute;top:0;left:0;right:0;z-index:4;display:flex;align-items:center;justify-content:space-between;padding:10px 14px;">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <button data-pv-close="1" type="button" aria-label="Back" class="vz-pv-shadow" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
+            ${renderIcon("back", 22)}
+          </button>
+          <div style="min-width:0;line-height:1.15;text-shadow:0 1px 6px rgba(0,0,0,0.9);">
+            <div style="display:flex;align-items:center;gap:6px;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              <span>${escapeHtml(authorLabel)}</span>
+              <span style="display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:999px;background:#2563eb;color:#fff;flex-shrink:0;">${renderIcon("check", 10)}</span>
+            </div>
+            <div style="font-size:11px;color:rgba(255,255,255,0.9);">${idx + 1} / ${Math.max(1, totalCount)} videos</div>
+          </div>
+        </div>
+        <button data-pv-more-top="1" type="button" aria-label="Options" class="vz-pv-shadow" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
+          ${renderIcon("more", 20)}
+        </button>
+      </header>
+
+      <aside style="position:absolute;right:12px;bottom:28px;z-index:4;display:flex;flex-direction:column;align-items:center;gap:15px;">
+        <button data-pv-avatar="1" type="button" aria-label="Creator profile" class="vz-pv-shadow" style="width:46px;height:46px;border-radius:999px;border:2px solid #fff;background:#1f2937;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;">
+          ${renderAvatarFallbackLetter(initial, 46)}
+          ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />` : ""}
+        </button>
+
+        <button data-pv-like="1" type="button" aria-label="Like video" class="vz-pv-shadow" style="display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
+          <span data-pv-like-icon="1" style="display:flex;color:${liked ? "#ef4444" : "#fff"};">
+            ${renderIcon("heart", 30)}
+          </span>
+          <span data-pv-like-count="1" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.9);">${formatFavoriteCount(likeCount)}</span>
+        </button>
+
+        <button data-pv-comment="1" type="button" aria-label="Comments" class="vz-pv-shadow" style="display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
+          <span style="display:flex;">${renderIcon("comment", 26)}</span>
+          <span data-pv-comment-count="1" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.9);">${formatFavoriteCount(commentCount)}</span>
+        </button>
+
+        <button data-pv-share="1" type="button" aria-label="Share video" class="vz-pv-shadow" style="display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:none;color:#fff;cursor:pointer;padding:0;">
+          <span style="display:flex;">${renderIcon("share", 24)}</span>
+          <span data-pv-share-count="1" style="font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.9);">${formatFavoriteCount(shareCount)}</span>
+        </button>
+
+        <button data-pv-more-rail="1" type="button" aria-label="More actions" class="vz-pv-shadow" style="background:none;border:none;color:#fff;cursor:pointer;padding:2px;">
+          ${renderIcon("more", 20)}
+        </button>
+
+        <div class="vz-pv-shadow" style="width:40px;height:40px;border-radius:999px;border:2px solid rgba(255,255,255,0.65);background:#18181b;overflow:hidden;animation:vzProfileSpin 6s linear infinite;">
+          ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />` : ""}
+        </div>
+      </aside>
+
+      <div style="position:absolute;left:16px;right:76px;bottom:28px;z-index:4;display:flex;flex-direction:column;gap:5px;pointer-events:none;text-shadow:0 1px 6px rgba(0,0,0,0.95);">
+        <div style="display:flex;align-items:center;gap:6px;font-size:16px;font-weight:700;">
+          <span>${escapeHtml(authorLabel)}</span>
+          <span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:999px;background:#2563eb;color:#fff;">${renderIcon("check", 11)}</span>
+        </div>
+        ${cap ? `<div style="font-size:13px;color:rgba(255,255,255,0.96);line-height:1.3;">${escapeHtml(cap)}</div>` : ""}
+        <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,0.92);">
+          ${renderIcon("music", 13)} <span>${escapeHtml(entry.soundTitle || "Original audio")}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:rgba(255,255,255,0.92);">
+          ${renderIcon("play", 12)} <span>${formatFavoriteCount(viewsCount)} views</span>
+        </div>
+      </div>
+    `;
+
+    const vid = /** @type {HTMLVideoElement | null} */ (slide.querySelector("[data-pv-video='1']"));
+    const likeIconEl = slide.querySelector("[data-pv-like-icon='1']");
+    const likeCountEl = slide.querySelector("[data-pv-like-count='1']");
+    const shareCountEl = slide.querySelector("[data-pv-share-count='1']");
+
+    const paintLike = () => {
+      if (likeIconEl) {
+        likeIconEl.innerHTML = renderIcon("heart", 30);
+        likeIconEl.setAttribute(
+          "style",
+          `display:flex;color:${liked ? "#ef4444" : "#fff"};fill:${liked ? "#ef4444" : "none"};`
+        );
+        const svg = likeIconEl.querySelector("svg path");
+        if (svg) svg.setAttribute("fill", liked ? "#ef4444" : "none");
+      }
+      if (likeCountEl) likeCountEl.textContent = formatFavoriteCount(likeCount);
+    };
+    paintLike();
+
+    vid?.addEventListener("click", () => {
+      if (vid.paused) vid.play().catch(() => {});
+      else vid.pause();
+    });
+
+    slide.querySelector("[data-pv-close='1']")?.addEventListener("click", closeAll);
+
+    slide.querySelector("[data-pv-like='1']")?.addEventListener("click", async () => {
+      if (likeBusy) return;
+      const uid = getUserUid(user, savedProfile);
+      const token = getUserToken(user, savedProfile);
+      if (!uid || !token) {
+        requestAuthPrompt("login");
+        return;
+      }
+
+      likeBusy = true;
+      try {
+        const result = await toggleProfileVideoLikeBackend(entry, { uid, token });
+        if (result && typeof result.liked === "boolean") {
+          liked = result.liked;
+          likeCount =
+            typeof result.likes === "number"
+              ? Math.max(0, result.likes)
+              : Math.max(0, likeCount + (liked ? 1 : -1));
+          paintLike();
+          onLikeSynced?.({ id: entry.id, kind: entry.kind || "video", liked, likes: likeCount });
         }
-        paintLike();
-        onLikeSynced?.({ id: item.id, kind: item.kind || "video", liked, likes: likeCount });
+      } catch (_) {
+      } finally {
+        likeBusy = false;
       }
-    } catch (_) {
-    } finally {
-      likeBusy = false;
-    }
-  });
+    });
 
-  modal.querySelector("#vz-pv-comment-btn")?.addEventListener("click", () => {
-    if (typeof onOpenComments === "function") {
-      onOpenComments(item);
-    } else {
-      window.dispatchEvent(new CustomEvent("vezlivo:open-comments", { detail: { item } }));
-    }
-  });
-
-  modal.querySelector("#vz-pv-share-btn")?.addEventListener("click", async () => {
-    const shareUrl = window.location.href;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: authorLabel, url: shareUrl });
-      } else if (navigator.clipboard) {
-        await navigator.clipboard.writeText(shareUrl);
+    slide.querySelector("[data-pv-comment='1']")?.addEventListener("click", () => {
+      if (typeof onOpenComments === "function") {
+        onOpenComments(entry);
+      } else {
+        window.dispatchEvent(new CustomEvent("vezlivo:open-comments", { detail: { item: entry } }));
       }
-      shareCount += 1;
-      if (shareCountEl) shareCountEl.textContent = formatFavoriteCount(shareCount);
-    } catch (_) {}
+    });
+
+    slide.querySelector("[data-pv-share='1']")?.addEventListener("click", async () => {
+      const shareUrl = window.location.href;
+      try {
+        if (navigator.share) {
+          await navigator.share({ title: authorLabel, url: shareUrl });
+        } else if (navigator.clipboard) {
+          await navigator.clipboard.writeText(shareUrl);
+        }
+        shareCount += 1;
+        if (shareCountEl) shareCountEl.textContent = formatFavoriteCount(shareCount);
+      } catch (_) {}
+    });
+
+    slide.querySelector("[data-pv-avatar='1']")?.addEventListener("click", () => {
+      const targetUid = entry.uid || entry.authorUid || "";
+      if (targetUid && typeof onOpenCreator === "function") {
+        closeAll();
+        onOpenCreator(targetUid);
+      }
+    });
+
+    const openMoreMenu = () => {
+      if (isOwner) {
+        window.dispatchEvent(new CustomEvent("vezlivo:owner-video-actions", { detail: { item: entry } }));
+      } else {
+        window.dispatchEvent(new CustomEvent("vezlivo:visitor-video-actions", { detail: { item: entry } }));
+      }
+    };
+    slide.querySelector("[data-pv-more-top='1']")?.addEventListener("click", openMoreMenu);
+    slide.querySelector("[data-pv-more-rail='1']")?.addEventListener("click", openMoreMenu);
+
+    track.appendChild(slide);
+    return { slide, vid, vUrl };
   });
 
-  modal.querySelector("#vz-pv-avatar-btn")?.addEventListener("click", () => {
-    const targetUid = item.uid || item.authorUid || "";
-    if (targetUid && typeof onOpenCreator === "function") {
-      close();
-      onOpenCreator(targetUid);
-    }
-  });
-
-  const openMoreMenu = () => {
-    if (isOwner) {
-      window.dispatchEvent(new CustomEvent("vezlivo:owner-video-actions", { detail: { item } }));
-    } else {
-      window.dispatchEvent(new CustomEvent("vezlivo:visitor-video-actions", { detail: { item } }));
-    }
-  };
-  modal.querySelector("#vz-profile-video-more-top")?.addEventListener("click", openMoreMenu);
-  modal.querySelector("#vz-profile-video-more-rail")?.addEventListener("click", openMoreMenu);
-
+  modal.appendChild(track);
   document.body.appendChild(modal);
+
+  const syncPlayback = (activeIdx) => {
+    slides.forEach(({ vid, vUrl }, idx) => {
+      if (!vid) return;
+      if (Math.abs(idx - activeIdx) <= 1 && vUrl && !vid.getAttribute("src")) {
+        vid.setAttribute("src", vUrl);
+      }
+      if (idx === activeIdx) {
+        vid.play().catch(() => {});
+      } else {
+        vid.pause();
+      }
+    });
+  };
+
+  requestAnimationFrame(() => {
+    const slideH = track.clientHeight || modal.clientHeight || 0;
+    if (slideH > 0 && resolvedStart > 0) {
+      track.scrollTop = resolvedStart * slideH;
+    }
+    syncPlayback(resolvedStart);
+  });
+
+  let scrollTimer = null;
+  track.addEventListener(
+    "scroll",
+    () => {
+      if (scrollTimer) clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => {
+        const slideH = track.clientHeight || 1;
+        const activeIdx = Math.max(
+          0,
+          Math.min(slides.length - 1, Math.round(track.scrollTop / slideH))
+        );
+        syncPlayback(activeIdx);
+      }, 90);
+    },
+    { passive: true }
+  );
 }
 
 function renderLoadingState(label = "Loading liked videos...") {
@@ -878,18 +967,21 @@ function wireVideoThumbnails(rootEl) {
 
 function wireProfileTileClicks(rootEl, items = [], modalContext = {}) {
   if (!rootEl) return;
-  const byId = new Map(items.map((it) => [String(it.id), it]));
+  const playable = items.filter((it) => Boolean(it?.videoUrl || it?.src));
+  const byId = new Map(playable.map((it, idx) => [String(it.id), { item: it, index: idx }]));
 
   rootEl.querySelectorAll(".vz-profile-tile").forEach((tile) => {
     tile.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
       const id = String(tile.getAttribute("data-id") || "");
-      const item = byId.get(id);
-      if (!item) return;
-      openProfileVideoModal(item, {
+      const found = byId.get(id);
+      if (!found) return;
+      openProfileVideoModal(found.item, {
         ...modalContext,
-        videoCount: items.length
+        items: playable,
+        startIndex: found.index,
+        videoCount: playable.length
       });
     });
   });
@@ -1112,16 +1204,31 @@ export function mountProfile(container, options = {}) {
     const actor = String(pendingActivityOpenItem.actor || "").trim();
     const fromActivity = Boolean(pendingActivityOpenItem.fromActivity);
 
-    const matched =
-      (targetId && items.find((it) => String(it.id) === targetId)) ||
-      (targetUrl && items.find((it) => String(it.videoUrl || it.src || "").trim() === targetUrl)) ||
-      (targetUrl ? { ...pendingActivityOpenItem, src: targetUrl, videoUrl: targetUrl } : null);
+    const matchedIdx =
+      (targetId ? items.findIndex((it) => String(it.id) === targetId) : -1) >= 0
+        ? items.findIndex((it) => String(it.id) === targetId)
+        : targetUrl
+          ? items.findIndex((it) => String(it.videoUrl || it.src || "").trim() === targetUrl)
+          : -1;
 
-    if (matched) {
+    const matched = matchedIdx >= 0 ? items[matchedIdx] : null;
+    const queue = matched
+      ? items.filter((it) => Boolean(it?.videoUrl || it?.src))
+      : targetUrl
+        ? [{ ...pendingActivityOpenItem, src: targetUrl, videoUrl: targetUrl }]
+        : [];
+
+    if (queue.length) {
       pendingActivityOpenItem = null;
-      openProfileVideoModal(matched, {
+      const startIndex = Math.max(
+        0,
+        queue.findIndex((it) => String(it.id) === String(matched?.id || targetId))
+      );
+      openProfileVideoModal(matched || queue[0], {
         ...modalContext,
-        videoCount: items.length,
+        items: queue,
+        startIndex,
+        videoCount: queue.length,
         fromActivity,
         actor
       });
