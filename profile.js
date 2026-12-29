@@ -184,13 +184,17 @@ function openProfileVideoModal(
   modal.id = "vz-profile-video-modal";
   modal.style.cssText = [
     "position:fixed",
-    "inset:0 0 64px 0",
+    "top:0",
+    "bottom:64px",
+    "left:50%",
+    "transform:translateX(-50%)",
+    "width:100%",
+    "max-width:560px",
+    "height:calc(100dvh - 64px)",
     "z-index:9990",
     "background:#000",
     "color:#fff",
-    "overflow:hidden",
-    "width:100vw",
-    "height:calc(100dvh - 64px)"
+    "overflow:hidden"
   ].join(";");
 
   modal.innerHTML = `
@@ -220,7 +224,7 @@ function openProfileVideoModal(
           <div style="font-size:12px;color:rgba(255,255,255,0.78);">${Number(videoCount || 0)} videos</div>
         </div>
       </div>
-      <button id="vz-profile-video-more-top" type="button" aria-label="Options" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;margin-right:76px;">
+      <button id="vz-profile-video-more-top" type="button" aria-label="Options" style="width:36px;height:36px;border-radius:999px;border:none;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
         ${renderIcon("more", 20)}
       </button>
     </header>
