@@ -1,4 +1,4 @@
-import { stopAllHomeVideos } from "./home.js";
+import { stopAllHomeVideos, applyExternalEngagementUpdate } from "./home.js";
 import { stopAllReelPlayback } from "./playback.js";
 import { mountSettings } from "./settings.js";
 import { openCreateModal } from "./create.js";
@@ -498,6 +498,7 @@ function openProfileVideoModal(
 
       likeBusy = true;
       try {
+        const kind = entry.kind || "video";
         const result = await toggleProfileVideoLikeBackend(entry, { uid, token });
         if (result && typeof result.liked === "boolean") {
           liked = result.liked;
@@ -508,7 +509,12 @@ function openProfileVideoModal(
           entry.liked = liked;
           entry.likes = likeCount;
           paintLike();
-          onLikeSynced?.({ id: entry.id, kind: entry.kind || "video", liked, likes: likeCount });
+          onLikeSynced?.({ id: entry.id, kind, liked, likes: likeCount });
+          window.dispatchEvent(
+            new CustomEvent("vezlivo:engagement-updated", {
+              detail: { kind, id: entry.id, liked, likes: likeCount }
+            })
+          );
         }
       } catch (_) {
       } finally {
@@ -535,6 +541,15 @@ function openProfileVideoModal(
         shareCount += 1;
         entry.shares = shareCount;
         if (shareCountEl) shareCountEl.textContent = formatFavoriteCount(shareCount);
+        window.dispatchEvent(
+          new CustomEvent("vezlivo:engagement-updated", {
+            detail: {
+              kind: entry.kind || "video",
+              id: entry.id,
+              shares: shareCount
+            }
+          })
+        );
       } catch (_) {}
     });
 
@@ -1412,11 +1427,35 @@ export function mountProfile(container, options = {}) {
     user,
     savedProfile,
     onOpenCreator: options.onOpenCreator || null,
-    onLikeSynced: ({ id, liked, likes }) => {
+    onLikeSynced: ({ id, kind = "video", liked, likes }) => {
+      const cleanId = String(id);
       savedClips = savedClips.map((c) =>
-        String(c.id) === String(id) ? { ...c, liked, likes } : c
+        String(c.id) === cleanId ? { ...c, liked, likes } : c
       );
       sessionState.clips = [...savedClips];
+
+      if (liked === false) {
+        sessionState.likedVideos = sessionState.likedVideos.filter(
+          (v) => String(v?.id) !== cleanId
+        );
+        likedVideosCache = [...sessionState.likedVideos];
+      } else if (liked === true) {
+        const existing = sessionState.clips.find((c) => String(c.id) === cleanId);
+        if (existing && !sessionState.likedVideos.some((v) => String(v?.id) === cleanId)) {
+          sessionState.likedVideos = [existing, ...sessionState.likedVideos];
+          likedVideosCache = [...sessionState.likedVideos];
+        }
+      }
+
+      try {
+        applyExternalEngagementUpdate({ kind, id: cleanId, liked, likes });
+      } catch (_) {}
+
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:engagement-updated", {
+          detail: { kind, id: cleanId, liked, likes }
+        })
+      );
     }
   };
 
