@@ -181,9 +181,28 @@ function daysSince(ts) {
   return Math.max(0, Math.floor((Date.now() - d) / 86400000));
 }
 
+function resolveUserUid(user) {
+  const stored = readStoredSession?.() || null;
+  return String(
+    user?.uid ||
+      stored?.uid ||
+      window.vezlivoSession?.uid ||
+      ""
+  ).trim();
+}
+
 function normalizeModerationRecord(raw, user) {
-  const strikes = Math.max(0, Number(raw?.strikes ?? user?.strikes ?? 0));
-  const maxStrikes = Math.max(1, Number(raw?.maxStrikes ?? MAX_STRIKES));
+  const previewRaw = window.__vzPreviewStrikes;
+  const previewStrikes =
+    typeof previewRaw === "number" && Number.isFinite(previewRaw)
+      ? Math.max(0, Math.min(MAX_STRIKES, Math.floor(previewRaw)))
+      : null;
+
+  const strikes =
+    previewStrikes !== null
+      ? previewStrikes
+      : Math.max(0, Number(raw?.strikes ?? user?.strikes ?? 0));
+  const maxStrikes = Math.max(1, Number(raw?.maxStrikes ?? raw?.max_strikes ?? MAX_STRIKES));
   const remainingBeforeBan = Math.max(0, maxStrikes - strikes);
   const mutedUntil = raw?.mutedUntil || raw?.muted_until || null;
   const banned = Boolean(raw?.banned || strikes >= maxStrikes);
@@ -192,6 +211,7 @@ function normalizeModerationRecord(raw, user) {
     raw?.lastIssueAt ||
     raw?.last_issue_at ||
     records[0]?.createdAt ||
+    records[0]?.created_at ||
     null;
 
   return {
@@ -207,37 +227,90 @@ function normalizeModerationRecord(raw, user) {
   };
 }
 
+function getSeverityPalette(strikes, banned) {
+  if (banned || strikes >= 5) {
+    return {
+      bg: "#fef2f2",
+      border: "#fecaca",
+      iconBg: "#fee2e2",
+      iconColor: "#dc2626",
+      titleColor: "#b91c1c",
+      bodyColor: "#7f1d1d",
+      barColor: "#dc2626",
+      badgeText: "Banned"
+    };
+  }
+  if (strikes >= 3) {
+    return {
+      bg: "#fff7ed",
+      border: "#fed7aa",
+      iconBg: "#ffedd5",
+      iconColor: "#ea580c",
+      titleColor: "#c2410c",
+      bodyColor: "#7c2d12",
+      barColor: "#f97316",
+      badgeText: "Suspended"
+    };
+  }
+  if (strikes >= 1) {
+    return {
+      bg: "#fefce8",
+      border: "#fde047",
+      iconBg: "#fef9c3",
+      iconColor: "#ca8a04",
+      titleColor: "#a16207",
+      bodyColor: "#713f12",
+      barColor: "#eab308",
+      badgeText: "Warning"
+    };
+  }
+  return {
+    bg: "#f0fdf4",
+    border: "#bbf7d0",
+    iconBg: "#dcfce7",
+    iconColor: "#16a34a",
+    titleColor: "#15803d",
+    bodyColor: "#166534",
+    barColor: "#16a34a",
+    badgeText: "Good"
+  };
+}
+
 function renderStrikeLadder(currentStrikes) {
   const levels = [
-    { n: 1, title: "1st Strike", label: "Warning", desc: "Warning & review rules." },
-    { n: 2, title: "2nd Strike", label: "Warning", desc: "Another violation risks mute." },
-    { n: 3, title: "3rd Strike", label: "Suspension", desc: "Temporary feature restriction." },
-    { n: 4, title: "4th Strike", label: "Suspension", desc: "Longer restriction window." },
-    { n: 5, title: "5th Strike", label: "Account Banned", desc: "Permanent removal if unappealed." }
+    { n: 1, label: "Warning", color: "#16a34a", soft: "#dcfce7" },
+    { n: 2, label: "Warning", color: "#eab308", soft: "#fef9c3" },
+    { n: 3, label: "Suspension", color: "#f97316", soft: "#ffedd5" },
+    { n: 4, label: "Suspension", color: "#ea580c", soft: "#ffedd5" },
+    { n: 5, label: "Account Banned", color: "#dc2626", soft: "#fee2e2" }
   ];
+
+  const clamped = Math.max(0, Math.min(MAX_STRIKES, Number(currentStrikes) || 0));
+  const fillPct = clamped <= 1 ? 0 : ((clamped - 1) / (MAX_STRIKES - 1)) * 100;
 
   return `
     <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:14px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
         <strong style="font-size:14px;color:#0f172a;">Strike Levels</strong>
         <a href="#reporting-moderation" data-jump-section="reporting-moderation" style="font-size:12px;color:#2563eb;text-decoration:none;font-weight:600;">Learn more</a>
       </div>
       <div style="position:relative;display:grid;grid-template-columns:repeat(5,1fr);gap:6px;text-align:center;">
-        <div style="position:absolute;top:15px;left:10%;right:10%;height:2px;background:#e2e8f0;z-index:0;"></div>
+        <div style="position:absolute;top:16px;left:10%;right:10%;height:4px;border-radius:999px;background:#e2e8f0;z-index:0;"></div>
+        <div style="position:absolute;top:16px;left:10%;width:calc(${fillPct}% * 0.8);height:4px;border-radius:999px;background:linear-gradient(90deg,#16a34a 0%,#eab308 35%,#f97316 70%,#dc2626 100%);z-index:1;transition:width 240ms ease;"></div>
         ${levels
           .map((lv) => {
-            const active = currentStrikes >= lv.n;
-            const ringColor = lv.n === 5 ? "#dc2626" : lv.n >= 3 ? "#ea580c" : "#16a34a";
+            const reached = clamped >= lv.n;
+            const isCurrent = clamped === lv.n;
             return `
-              <div style="position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:4px;">
-                <div style="width:30px;height:30px;border-radius:999px;background:${active ? ringColor : "#ffffff"};border:2px solid ${active ? ringColor : "#cbd5e1"};color:${active ? "#ffffff" : "#475569"};font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;">${lv.n}</div>
-                <div style="font-size:11px;font-weight:700;color:#0f172a;">${lv.label}</div>
+              <div style="position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:6px;">
+                <div style="width:32px;height:32px;border-radius:999px;background:${reached ? lv.color : lv.soft};border:2px solid ${lv.color};color:${reached ? "#ffffff" : lv.color};font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:${isCurrent ? `0 0 0 4px ${lv.soft}` : "none"};">${lv.n}</div>
+                <div style="font-size:11px;font-weight:${reached ? "800" : "600"};color:${reached ? "#0f172a" : "#64748b"};line-height:1.2;">${lv.label}</div>
               </div>
             `;
           })
           .join("")}
       </div>
-      <div style="margin-top:12px;font-size:12px;color:#64748b;">
+      <div style="margin-top:14px;padding-top:10px;border-top:1px solid #f1f5f9;font-size:12px;color:#64748b;">
         After ${MAX_STRIKES} strikes, your account faces permanent suspension unless an appeal succeeds.
       </div>
     </div>
@@ -247,45 +320,46 @@ function renderStrikeLadder(currentStrikes) {
 function renderSafetyStandardsCenter(mod, user, appealState) {
   const isClean = mod.strikes === 0 && !mod.mutedUntil && !mod.banned;
   const pct = Math.min(100, Math.round((mod.strikes / mod.maxStrikes) * 100));
+  const palette = getSeverityPalette(mod.strikes, mod.banned);
 
   const standingCard = isClean
     ? `
-      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:16px;padding:16px;">
+      <div style="background:${palette.bg};border:1px solid ${palette.border};border-radius:16px;padding:16px;">
         <div style="display:flex;gap:12px;align-items:flex-start;">
-          <div style="width:44px;height:44px;border-radius:999px;background:#dcfce7;color:#16a34a;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">🛡</div>
+          <div style="width:44px;height:44px;border-radius:999px;background:${palette.iconBg};color:${palette.iconColor};display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">🛡</div>
           <div>
-            <div style="font-size:16px;font-weight:800;color:#15803d;">Your account is in good standing</div>
-            <div style="font-size:13px;color:#166534;margin-top:3px;">You have no strikes on your account. Thank you for following Safety Standards.</div>
+            <div style="font-size:16px;font-weight:800;color:${palette.titleColor};">Your account is in good standing</div>
+            <div style="font-size:13px;color:${palette.bodyColor};margin-top:3px;">You have no strikes on your account. Thank you for following Safety Standards.</div>
           </div>
         </div>
-        <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ffffff;border:1px solid #dcfce7;font-size:12px;color:#166534;">
+        <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ffffff;border:1px solid ${palette.border};font-size:12px;color:${palette.bodyColor};">
           ✓ Keep it up! Continue to follow the rules.
         </div>
       </div>
     `
     : `
-      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:16px;padding:16px;">
+      <div style="background:${palette.bg};border:1px solid ${palette.border};border-radius:16px;padding:16px;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
           <div style="display:flex;gap:12px;align-items:flex-start;">
-            <div style="width:44px;height:44px;border-radius:999px;background:#fef3c7;color:#d97706;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">!</div>
+            <div style="width:44px;height:44px;border-radius:999px;background:${palette.iconBg};color:${palette.iconColor};display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">!</div>
             <div>
-              <div style="font-size:16px;font-weight:800;color:#b45309;">${mod.banned ? "Account Suspended / Banned" : "Account Warning"}</div>
-              <div style="font-size:13px;color:#78350f;margin-top:3px;">
+              <div style="font-size:16px;font-weight:800;color:${palette.titleColor};">${mod.banned ? "Account Suspended / Banned" : mod.strikes >= 3 ? "Account Suspended" : "Account Warning"}</div>
+              <div style="font-size:13px;color:${palette.bodyColor};margin-top:3px;">
                 You have ${mod.strikes} of ${mod.maxStrikes} strikes on your account.
                 ${mod.mutedUntil ? `Muted until ${escapeHtml(formatDateShort(mod.mutedUntil))}.` : ""}
               </div>
             </div>
           </div>
-          <button type="button" data-open-appeal-box="1" style="border:none;background:#fef3c7;color:#92400e;font-weight:700;font-size:12px;padding:6px 10px;border-radius:8px;cursor:pointer;flex-shrink:0;">Appeal</button>
+          <button type="button" data-open-appeal-box="1" style="border:none;background:${palette.iconBg};color:${palette.titleColor};font-weight:700;font-size:12px;padding:6px 10px;border-radius:8px;cursor:pointer;flex-shrink:0;">Appeal</button>
         </div>
         <div style="margin-top:12px;display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:#475569;">
           <span>${mod.strikes} of ${mod.maxStrikes} strikes</span>
           <span>${mod.remainingBeforeBan} strikes remaining before ban</span>
         </div>
         <div style="margin-top:6px;height:8px;border-radius:999px;background:#e2e8f0;overflow:hidden;">
-          <div style="width:${pct}%;height:100%;background:${mod.banned ? "#dc2626" : "#f59e0b"};"></div>
+          <div style="width:${pct}%;height:100%;background:${palette.barColor};"></div>
         </div>
-        <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ffffff;border:1px solid #fde68a;font-size:12px;color:#78350f;">
+        <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ffffff;border:1px solid ${palette.border};font-size:12px;color:${palette.bodyColor};">
           ${
             mod.mutedUntil
               ? `Restriction expires: ${escapeHtml(String(mod.mutedUntil))}`
@@ -301,16 +375,19 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
           const status = String(rec.status || "active").toLowerCase();
           const badgeBg = status === "expired" ? "#f1f5f9" : "#fef2f2";
           const badgeColor = status === "expired" ? "#475569" : "#dc2626";
+          const commentText = rec.commentText || rec.comment_text || "";
+          const createdAt = rec.createdAt || rec.created_at;
+          const expiresAt = rec.expiresAt || rec.expires_at;
           return `
             <div style="padding:12px 0;border-bottom:1px solid #f1f5f9;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                 <strong style="font-size:14px;color:#0f172a;">${escapeHtml(rec.reason || "Safety Violation")}</strong>
                 <span style="font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:${badgeBg};color:${badgeColor};">${escapeHtml(rec.status || "Active")}</span>
               </div>
-              ${rec.commentText ? `<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:#f8fafc;color:#334155;font-size:12px;">Reported comment: "${escapeHtml(rec.commentText)}"</div>` : ""}
+              ${commentText ? `<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:#f8fafc;color:#334155;font-size:12px;">Reported comment: "${escapeHtml(commentText)}"</div>` : ""}
               <div style="margin-top:6px;display:flex;justify-content:space-between;font-size:11px;color:#64748b;">
-                <span>${escapeHtml(formatDateShort(rec.createdAt))}</span>
-                <span>${rec.expiresAt ? `Clears ${escapeHtml(formatDateShort(rec.expiresAt))}` : "Permanent record unless appealed"}</span>
+                <span>${escapeHtml(formatDateShort(createdAt))}</span>
+                <span>${expiresAt ? `Clears ${escapeHtml(formatDateShort(expiresAt))}` : "Permanent record unless appealed"}</span>
               </div>
             </div>
           `;
@@ -318,9 +395,34 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
         .join("")
     : `<div style="font-size:13px;color:#64748b;padding:8px 0;">No violation records on file.</div>`;
 
+  const appealHistoryHtml = mod.appeals.length
+    ? `
+      <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:14px;">
+        <strong style="font-size:14px;color:#0f172a;display:block;margin-bottom:6px;">Appeal History</strong>
+        ${mod.appeals
+          .map((ap) => {
+            const st = String(ap.status || "pending").toLowerCase();
+            const bg = st === "approved" ? "#dcfce7" : st === "rejected" ? "#fee2e2" : "#fef9c3";
+            const fg = st === "approved" ? "#15803d" : st === "rejected" ? "#b91c1c" : "#a16207";
+            return `
+              <div style="padding:10px 0;border-bottom:1px solid #f1f5f9;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <span style="font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(ap.reason || "Appeal")}</span>
+                  <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:${bg};color:${fg};">${escapeHtml(ap.status || "pending")}</span>
+                </div>
+                ${ap.adminNote || ap.admin_note ? `<div style="font-size:12px;color:#475569;margin-top:4px;">Note: ${escapeHtml(ap.adminNote || ap.admin_note)}</div>` : ""}
+                <div style="font-size:11px;color:#64748b;margin-top:4px;">${escapeHtml(formatDateShort(ap.createdAt || ap.created_at))}</div>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    `
+    : "";
+
   const appealFormHtml = appealState.open
     ? `
-      <form id="vz-appeal-form" style="margin-top:12px;background:#ffffff;border:1px solid #cbd5e1;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px;">
+      <form id="vz-appeal-form" style="margin-top:4px;background:#ffffff;border:1px solid #cbd5e1;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px;">
         <div style="font-size:14px;font-weight:800;color:#0f172a;">Submit an Appeal</div>
         <div style="font-size:12px;color:#64748b;">Explain why the strike, mute, or ban was a mistake. Works even without an expiry time.</div>
         <textarea id="vz-appeal-reason" rows="3" required placeholder="Explain what happened or attach context..." style="width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:10px;font-size:13px;color:#0f172a;box-sizing:border-box;"></textarea>
@@ -361,7 +463,7 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
             <div style="font-size:11px;color:#64748b;">Days Since Issue</div>
           </div>
           <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;padding:12px;">
-            <div style="font-size:14px;font-weight:800;color:${isClean ? "#16a34a" : "#d97706"};">${mod.banned ? "Banned" : isClean ? "Good" : "Limited"}</div>
+            <div style="font-size:14px;font-weight:800;color:${palette.titleColor};">${palette.badgeText}</div>
             <div style="font-size:11px;color:#64748b;">Account Status</div>
           </div>
         </div>
@@ -375,6 +477,8 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
         </div>
 
         ${renderStrikeLadder(mod.strikes)}
+
+        ${appealHistoryHtml}
 
         <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
           <button type="button" data-jump-section="posting-content" style="width:100%;display:flex;justify-content:space-between;align-items:center;padding:14px;background:#fff;border:none;border-bottom:1px solid #f1f5f9;text-align:left;cursor:pointer;">
@@ -425,23 +529,29 @@ export function mountSettings(container, options = {}) {
   let appealState = { open: false, message: "" };
   let moderationFetchedForUid = "";
 
-  const fetchMyModeration = async (user) => {
-    const uid = String(user?.uid || "").trim();
+  const fetchMyModeration = async (user, force = false) => {
+    const uid = resolveUserUid(user);
     const token = String(getStoredAuthToken?.() || user?.token || "").trim();
     const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
-    if (!uid || !token || !base || moderationFetchedForUid === uid) return;
+    if (!uid || !token || !base) return;
+    if (!force && moderationFetchedForUid === uid) return;
     moderationFetchedForUid = uid;
     try {
       const res = await fetch(`${base}/me/moderation`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        moderationFetchedForUid = "";
+        return;
+      }
       const data = await res.json().catch(() => null);
       if (data?.ok) {
         sessionModeration = data;
         if (activeSubView === "safety" && container.isConnected) render();
       }
-    } catch (_) {}
+    } catch (_) {
+      moderationFetchedForUid = "";
+    }
   };
 
   const renderSubView = (pref, user) => {
@@ -467,7 +577,7 @@ export function mountSettings(container, options = {}) {
           <div style="position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:#ffffff;border-bottom:1px solid #e2e8f0;">
             <button id="vz-sub-back" type="button" style="background:none;border:none;color:#0f172a;font-size:24px;cursor:pointer;padding:2px 6px;">‹</button>
             <h2 style="margin:0;font-size:18px;font-weight:800;color:#0f172a;">Safety Standards</h2>
-            <div style="width:32px;height:32px;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;">${escapeHtml(initial)}</div>
+            <button id="vz-safety-refresh" type="button" title="Refresh record" style="width:32px;height:32px;border-radius:999px;background:#dbeafe;border:none;color:#1d4ed8;font-weight:700;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;">${escapeHtml(initial)}</button>
           </div>
           ${renderSafetyStandardsCenter(mod, user, appealState)}
         </section>
@@ -478,6 +588,10 @@ export function mountSettings(container, options = {}) {
         appealState = { open: false, message: "" };
         statusMessage = "";
         render();
+      });
+
+      container.querySelector("#vz-safety-refresh")?.addEventListener("click", () => {
+        void fetchMyModeration(user, true);
       });
 
       const safetySearch = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-safety-search"));
@@ -536,6 +650,7 @@ export function mountSettings(container, options = {}) {
               render();
               return;
             }
+            void fetchMyModeration(user, true);
           }
           appealState = {
             open: true,
@@ -611,7 +726,7 @@ export function mountSettings(container, options = {}) {
       bodyHtml = `
         <div style="font-size:13px;color:#cfc7e6;line-height:1.6;">
           <div><strong>Email:</strong> ${escapeHtml(user?.email || "Not signed in")}</div>
-          <div><strong>Account ID:</strong> ${escapeHtml(user?.uid || "—")}</div>
+          <div><strong>Account ID:</strong> ${escapeHtml(resolveUserUid(user) || "—")}</div>
           <div><strong>Environment:</strong> ${isNativeApp() ? "Native Mobile" : "Web"}</div>
         </div>
       `;
