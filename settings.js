@@ -1,4 +1,8 @@
 import { isNativeApp, logoutAccount, readStoredSession } from "./platform.js";
+import {
+  VEZLIVO_SAFETY_STANDARDS,
+  renderSafetyStandardsHTML
+} from "./safety-standard.js";
 
 const OWNER_EMAIL = "greatgoodluckp@gmail.com";
 
@@ -168,13 +172,14 @@ export function mountSettings(container, options = {}) {
 
   if (options.counts) sessionCounts = { ...sessionCounts, ...countsOr(options.counts) };
 
-  let activeSubView = null; // null | "security" | "privacy" | "blocked" | "notifications" | "history" | "help" | "about"
+  let activeSubView = null; // null | "security" | "privacy" | "safety" | "blocked" | "notifications" | "history" | "help" | "about"
   let statusMessage = "";
 
   const renderSubView = (pref, user) => {
     const titleMap = {
       security: "Account Security",
       privacy: "Privacy Settings",
+      safety: "Safety Standards",
       blocked: "Blocked Users",
       notifications: "Notifications",
       history: "Watch History",
@@ -238,6 +243,18 @@ export function mountSettings(container, options = {}) {
           </select>
         </div>
       `;
+    } else if (activeSubView === "safety") {
+      bodyHtml = `
+        <input
+          id="vz-safety-search"
+          type="search"
+          placeholder="Search rules (strikes, appeals, spam...)"
+          style="width:100%;height:40px;margin-bottom:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#fff;padding:0 12px;"
+        />
+        <div id="vz-safety-doc" style="max-height:62dvh;overflow-y:auto;padding-right:4px;font-size:13px;line-height:1.55;color:#e6e0f5;">
+          ${renderSafetyStandardsHTML(VEZLIVO_SAFETY_STANDARDS)}
+        </div>
+      `;
     } else if (activeSubView === "security") {
       bodyHtml = `
         <div style="font-size:13px;color:#cfc7e6;line-height:1.6;">
@@ -272,6 +289,16 @@ export function mountSettings(container, options = {}) {
         </div>
       </section>
     `;
+
+    const safetySearch = container.querySelector("#vz-safety-search");
+    const safetyDoc = container.querySelector("#vz-safety-doc");
+    safetySearch?.addEventListener("input", () => {
+      const q = safetySearch.value.trim().toLowerCase();
+      safetyDoc?.querySelectorAll(".vs-section").forEach((sec) => {
+        const match = !q || sec.textContent.toLowerCase().includes(q);
+        sec.style.display = match ? "" : "none";
+      });
+    });
 
     container.querySelector("#vz-sub-back")?.addEventListener("click", () => {
       activeSubView = null;
@@ -388,7 +415,8 @@ export function mountSettings(container, options = {}) {
 
         ${renderSection(
           "Privacy & Safety",
-          renderRow({ dataAction: "privacy", icon: "🔒", title: "Privacy Settings", subtitle: "Control who can see your content" }) +
+          renderRow({ dataAction: "safety", icon: "📜", title: "Safety Standards", subtitle: "Rules, strikes, mutes & appeals" }) +
+            renderRow({ dataAction: "privacy", icon: "🔒", title: "Privacy Settings", subtitle: "Control who can see your content" }) +
             renderRow({ dataAction: "blocked", icon: "🚫", title: "Blocked Users", subtitle: "Manage blocked accounts", value: pref.blockedUsers.length ? String(pref.blockedUsers.length) : "" }) +
             renderRow({ dataAction: "privacy", icon: "💬", title: "Comments & Messages", subtitle: "Who can comment and message you" })
         )}
