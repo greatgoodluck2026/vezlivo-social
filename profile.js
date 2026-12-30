@@ -668,26 +668,46 @@ function openProfileVideoModal(
       }
     });
 
-    slide.querySelector("[data-pv-comment='1']")?.addEventListener("click", (e) => {
+    const commentBtn = slide.querySelector("[data-pv-comment='1']");
+    let lastCommentTriggerAt = 0;
+
+    const triggerComments = (e) => {
       e.preventDefault();
       e.stopPropagation();
+      const now = Date.now();
+      if (now - lastCommentTriggerAt < 350) return;
+      lastCommentTriggerAt = now;
+
       const onCountChange = (nextCount) => {
         commentCount = Math.max(0, Number(nextCount || 0));
         if (commentCountEl) commentCountEl.textContent = formatFavoriteCount(commentCount);
       };
 
-      if (typeof onOpenComments === "function") {
-        onOpenComments(entry);
-      } else if (typeof window.vezlivoOpenComments === "function") {
-        window.vezlivoOpenComments({ item: entry, source: "profile" });
-      } else if (window.vezlivoComments && typeof window.vezlivoComments.open === "function") {
-        window.vezlivoComments.open({ item: entry, source: "profile" });
-      } else {
-        window.dispatchEvent(
-          new CustomEvent("vezlivo:open-comments", {
-            detail: { item: entry, source: "profile" }
-          })
-        );
+      let handledByHost = false;
+      try {
+        if (typeof onOpenComments === "function") {
+          onOpenComments(entry);
+          handledByHost = true;
+        } else if (typeof window.vezlivoOpenComments === "function") {
+          window.vezlivoOpenComments({ item: entry, source: "profile" });
+          handledByHost = true;
+        } else if (window.vezlivoComments && typeof window.vezlivoComments.open === "function") {
+          window.vezlivoComments.open({ item: entry, source: "profile" });
+          handledByHost = true;
+        } else {
+          window.dispatchEvent(
+            new CustomEvent("vezlivo:open-comments", {
+              detail: { item: entry, source: "profile" }
+            })
+          );
+        }
+      } catch (_) {
+        handledByHost = false;
+      }
+
+      if (!handledByHost) {
+        openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange });
+        return;
       }
 
       setTimeout(() => {
@@ -695,7 +715,10 @@ function openProfileVideoModal(
           openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange });
         }
       }, 250);
-    });
+    };
+
+    commentBtn?.addEventListener("pointerdown", triggerComments, { passive: false });
+    commentBtn?.addEventListener("click", triggerComments);
 
     slide.querySelector("[data-pv-share='1']")?.addEventListener("click", async () => {
       const shareUrl = window.location.href;
