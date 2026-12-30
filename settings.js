@@ -39,6 +39,7 @@ let sessionCounts = { posts: 0, clips: 0, inbox: 0 };
 let sessionModeration = null;
 let sessionRestrictedVideos = [];
 let sessionAppealedVideoIds = new Set();
+let hasAuthoritativeBackendRestrictedList = false;
 
 function isOwnerUser(user) {
   const email = String(
@@ -105,7 +106,10 @@ function normalizeRestrictedVideosList(videos = []) {
       v.restricted === undefined
         ? true
         : Boolean(v.restricted) || status === "restricted" || status === "removed_by_mod";
-    if (!isRestricted) continue;
+    if (!isRestricted) {
+      map.delete(id);
+      continue;
+    }
     const existing = map.get(id);
     const reason =
       getRestrictedVideoReason(v) ||
@@ -134,14 +138,31 @@ function normalizeRestrictedVideosList(videos = []) {
   return Array.from(map.values());
 }
 
-export function setSettingsRestrictedVideos(videos = []) {
+export function setSettingsRestrictedVideos(videos = [], { authoritative = false } = {}) {
   const incoming = normalizeRestrictedVideosList(videos);
   const uid = getActiveUidForStorage();
-  const persisted = readPersistedRestrictedVideos(uid);
+
+  if (authoritative) {
+    hasAuthoritativeBackendRestrictedList = true;
+    sessionRestrictedVideos = incoming;
+    writePersistedRestrictedVideos(incoming, uid);
+    return;
+  }
+
+  const persisted = hasAuthoritativeBackendRestrictedList
+    ? []
+    : readPersistedRestrictedVideos(uid);
 
   const merged = normalizeRestrictedVideosList([...incoming, ...persisted]);
   sessionRestrictedVideos = merged;
   writePersistedRestrictedVideos(merged, uid);
+}
+
+export function clearRestrictedVideoById(videoId) {
+  const cleanId = String(videoId || "").trim();
+  if (!cleanId) return;
+  sessionRestrictedVideos = sessionRestrictedVideos.filter((v) => String(v.id) !== cleanId);
+  writePersistedRestrictedVideos(sessionRestrictedVideos, getActiveUidForStorage());
 }
 
 export function setSettingsSessionState({ user, settings, counts, moderation, restrictedVideos } = {}) {
@@ -161,13 +182,13 @@ export function setSettingsSessionState({ user, settings, counts, moderation, re
   }
   if (moderation && typeof moderation === "object") {
     sessionModeration = moderation;
-    const modVideos = moderation.restrictedVideos || moderation.restricted_videos;
-    if (Array.isArray(modVideos) && modVideos.length) {
-      setSettingsRestrictedVideos(modVideos);
+    const modVideos = moderation.restrictedVideos ?? moderation.restricted_videos;
+    if (Array.isArray(modVideos)) {
+      setSettingsRestrictedVideos(modVideos, { authoritative: true });
     }
   }
   if (Array.isArray(restrictedVideos)) {
-    setSettingsRestrictedVideos(restrictedVideos);
+    setSettingsRestrictedVideos(restrictedVideos, { authoritative: true });
   }
 }
 
@@ -336,6 +357,7 @@ function normalizeModerationRecord(raw, user) {
     null;
 
   const appeals = Array.isArray(raw?.appeals) ? raw.appeals : [];
+  sessionAppealedVideoIds = new Set();
   for (const ap of appeals) {
     const tType = String(ap?.targetType ?? ap?.target_type ?? "").toLowerCase();
     const tId = String(ap?.targetId ?? ap?.target_id ?? "").trim();
@@ -455,7 +477,7 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
   const palette = getSeverityPalette(mod.strikes, mod.banned);
 
   const restrictedVideos = normalizeRestrictedVideosList(
-    sessionRestrictedVideos.length
+    hasAuthoritativeBackendRestrictedList || sessionRestrictedVideos.length
       ? sessionRestrictedVideos
       : readPersistedRestrictedVideos(resolveUserUid(user))
   );
@@ -720,8 +742,8 @@ export function mountSettings(container, options = {}) {
 
   if (options.counts) sessionCounts = { ...sessionCounts, ...countsOr(options.counts) };
   if (Array.isArray(options.restrictedVideos)) {
-    setSettingsRestrictedVideos(options.restrictedVideos);
-  } else if (!sessionRestrictedVideos.length) {
+    setSettingsRestrictedVideos(options.restrictedVideos, { authoritative: true });
+  } else if (!sessionRestrictedVideos.length && !hasAuthoritativeBackendRestrictedList) {
     sessionRestrictedVideos = readPersistedRestrictedVideos(resolveUserUid(sessionUser));
   }
 
@@ -813,9 +835,9 @@ export function mountSettings(container, options = {}) {
       const data = await res.json().catch(() => null);
       if (data?.ok) {
         sessionModeration = data;
-        const modVideos = data.restrictedVideos || data.restricted_videos;
-        if (Array.isArray(modVideos) && modVideos.length) {
-          setSettingsRestrictedVideos(modVideos);
+        const modVideos = data.restrictedVideos ?? data.restricted_videos;
+        if (Array.isArray(modVideos)) {
+          setSettingsRestrictedVideos(modVideos, { authoritative: true });
         }
         if (activeSubView === "safety" && container.isConnected) render();
       }
@@ -903,6 +925,7 @@ export function mountSettings(container, options = {}) {
       container.querySelector(`[data-appeal-note="${CSS.escape(appealId)}"]`)
     );
     const note = String(noteInput?.value || "").trim();
+    const appealRecord = adminAppeals.find((a) => String(a.id) === String(appealId));
 
     adminStatus = "";
     adminError = "";
@@ -921,6 +944,18 @@ export function mountSettings(container, options = {}) {
         render();
         return;
       }
+
+      const targetType = String(appealRecord?.targetType ?? appealRecord?.target_type ?? "").toLowerCase();
+      const targetId = String(appealRecord?.targetId ?? appealRecord?.target_id ?? "").trim();
+      if (decision === "approved" && targetType === "video" && targetId) {
+        clearRestrictedVideoById(targetId);
+        window.dispatchEvent(
+          new CustomEvent("vezlivo:content-deleted", {
+            detail: { kind: "video", id: targetId, mode: "restored", restricted: false }
+          })
+        );
+      }
+
       adminStatus = `Appeal ${decision}.`;
       await fetchAdminQueue(user);
     } catch (_) {
@@ -1700,6 +1735,7 @@ export function mountSettings(container, options = {}) {
       await logoutAccount();
       writePersistedRestrictedVideos([], uid);
       clearAdminEvidenceBlobs();
+      hasAuthoritativeBackendRestrictedList = false;
       sessionUser = null;
       sessionModeration = null;
       sessionRestrictedVideos = [];
@@ -1720,13 +1756,13 @@ export function mountSettings(container, options = {}) {
     if (detail.user) sessionUser = detail.user;
     if (detail.moderation) {
       sessionModeration = detail.moderation;
-      const modVideos = detail.moderation.restrictedVideos || detail.moderation.restricted_videos;
-      if (Array.isArray(modVideos) && modVideos.length) {
-        setSettingsRestrictedVideos(modVideos);
+      const modVideos = detail.moderation.restrictedVideos ?? detail.moderation.restricted_videos;
+      if (Array.isArray(modVideos)) {
+        setSettingsRestrictedVideos(modVideos, { authoritative: true });
       }
     }
     if (Array.isArray(detail.restrictedVideos)) {
-      setSettingsRestrictedVideos(detail.restrictedVideos);
+      setSettingsRestrictedVideos(detail.restrictedVideos, { authoritative: true });
     }
     if (detail.user?.settings && typeof detail.user.settings === "object") {
       sessionSettings = { ...DEFAULT_SETTINGS, ...sessionSettings, ...detail.user.settings };
@@ -1737,7 +1773,7 @@ export function mountSettings(container, options = {}) {
   const onRestrictedVideosEvent = (event) => {
     const videos = event?.detail?.videos;
     if (Array.isArray(videos)) {
-      setSettingsRestrictedVideos(videos);
+      setSettingsRestrictedVideos(videos, { authoritative: true });
       if (activeSubView === "safety" && container.isConnected) render();
     }
   };
