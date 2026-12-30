@@ -98,6 +98,10 @@ function ensureSheetDom() {
   root.id = "vz-profile-comments-sheet";
   root.className = "vz-pcom-backdrop hidden";
   root.setAttribute("aria-hidden", "true");
+  root.style.position = "fixed";
+  root.style.left = "0";
+  root.style.right = "0";
+  root.style.zIndex = "10050";
   root.innerHTML = `
     <div class="vz-pcom-panel" role="dialog" aria-label="Comments">
       <div class="vz-pcom-header">
@@ -282,8 +286,10 @@ export function openProfileCommentsSheet(item = {}, { onCountChange = null } = {
   };
 
   const root = ensureSheetDom();
+  root._cleanupVv?.();
   root.classList.remove("hidden");
   root.setAttribute("aria-hidden", "false");
+  document.body?.classList?.add("comments-open");
   syncSheetViewport(root);
   renderSheet();
 
@@ -308,8 +314,10 @@ export function closeProfileCommentsSheet() {
   const root = document.getElementById("vz-profile-comments-sheet");
   if (!root) return;
   root._cleanupVv?.();
+  root._cleanupVv = null;
   root.classList.add("hidden");
   root.setAttribute("aria-hidden", "true");
+  document.body?.classList?.remove("comments-open");
   activeState = null;
 }
 
@@ -349,6 +357,7 @@ function isInsideProfileSurface(el) {
 if (typeof window !== "undefined" && !window.__vzProfileCommentsBound) {
   window.__vzProfileCommentsBound = true;
   window.openProfileCommentsSheet = openProfileCommentsSheet;
+  window.closeProfileCommentsSheet = closeProfileCommentsSheet;
 
   const onOpenEvent = (event) => {
     const detail = event?.detail || {};
@@ -392,4 +401,3 @@ if (typeof window !== "undefined" && !window.__vzProfileCommentsBound) {
 
   window.addEventListener("vezlivo:account-logged-out", closeProfileCommentsSheet);
 }
-
