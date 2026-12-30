@@ -10,6 +10,8 @@ const SESSION_STORAGE_KEYS = [
 ];
 
 const AVATAR_VAULT_KEY = "vezlivo_avatar_vault_v1";
+const VIDEOS_CACHE_TTL_MS = 30000;
+const videosCache = new Map();
 
 export function isNativeApp() {
   return Boolean(
@@ -36,6 +38,10 @@ export function appendCacheBuster(url, version = Date.now()) {
     const sep = clean.includes("?") ? "&" : "?";
     return `${clean}${sep}v=${encodeURIComponent(String(version))}`;
   }
+}
+
+export function invalidateVideosCache() {
+  videosCache.clear();
 }
 
 function readAvatarVault() {
@@ -78,7 +84,10 @@ export function readVaultedAvatar(identity = {}) {
   return { avatarUrl: "", avatarKey: "", avatarUpdatedAt: "" };
 }
 
-export function saveVaultedAvatar(identity = {}, { avatarUrl = "", avatarKey = "", avatarUpdatedAt = "" } = {}) {
+export function saveVaultedAvatar(
+  identity = {},
+  { avatarUrl = "", avatarKey = "", avatarUpdatedAt = "" } = {}
+) {
   if (typeof window === "undefined") return;
   const cleanUrl = String(avatarUrl || "").trim();
   const cleanKey = String(avatarKey || "").trim();
@@ -148,7 +157,10 @@ export function extractAvatarUrl(payload) {
 export function createTimeoutController(timeoutMs = 25000) {
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   const timer = controller
-    ? setTimeout(() => controller.abort(new Error("Connection timed out — tap Save to retry.")), timeoutMs)
+    ? setTimeout(
+        () => controller.abort(new Error("Connection timed out — tap Save to retry.")),
+        timeoutMs
+      )
     : null;
   return {
     signal: controller ? controller.signal : undefined,
@@ -158,7 +170,11 @@ export function createTimeoutController(timeoutMs = 25000) {
   };
 }
 
-function normalizeNetworkError(err, fallback = "Connection timed out — tap Save to retry.", context = "") {
+function normalizeNetworkError(
+  err,
+  fallback = "Connection timed out — tap Save to retry.",
+  context = ""
+) {
   const prefix = context ? `${context}: ` : "";
   if (!err) return new Error(`${prefix}${fallback}`);
   const msg = String(err?.message || err || "");
@@ -210,11 +226,15 @@ export function readStoredSession() {
         if (parsed && typeof parsed === "object") {
           const user = parsed.user && typeof parsed.user === "object" ? parsed.user : {};
           const profile = parsed.profile && typeof parsed.profile === "object" ? parsed.profile : {};
-          const uid = String(user.uid || user.id || profile.uid || parsed.uid || parsed.id || "").trim();
+          const uid = String(
+            user.uid || user.id || profile.uid || parsed.uid || parsed.id || ""
+          ).trim();
           const token = String(
             parsed.token || user.token || parsed.authToken || user.authToken || ""
           ).trim();
-          const email = String(user.email || profile.email || parsed.email || "").trim().toLowerCase();
+          const email = String(user.email || profile.email || parsed.email || "")
+            .trim()
+            .toLowerCase();
           const handle = String(user.handle || profile.handle || parsed.handle || "").trim();
           if (uid || token || email) {
             const vaulted = readVaultedAvatar({ uid, email, handle });
@@ -260,9 +280,7 @@ export function writeStoredSession(session = {}) {
   const uid = String(
     session.uid || session.user?.uid || session.profile?.uid || existing.uid || ""
   ).trim();
-  const email = String(
-    session.email || session.user?.email || existing.email || ""
-  )
+  const email = String(session.email || session.user?.email || existing.email || "")
     .trim()
     .toLowerCase();
   const handle = String(
@@ -341,11 +359,18 @@ export function clearStoredSession() {
   } catch (_) {}
 }
 
-export async function backendRequest(path, { method = "GET", body, uid, token, timeoutMs = 25000 } = {}) {
+export async function backendRequest(
+  path,
+  { method = "GET", body, uid, token, timeoutMs = 25000 } = {}
+) {
   const baseUrl = getBackendUrl();
   const normalizedPath = String(path || "").startsWith("/") ? path : `/${path}`;
   const targetUrl = `${baseUrl}${normalizedPath}`;
-  const headers = { "Content-Type": "application/json" };
+  const headers = {};
+
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
 
   const stored = readStoredSession();
   const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
@@ -467,12 +492,25 @@ export async function hydrateAccountSession({ uid, token, timeoutMs = 25000 } = 
 
     writeStoredSession(merged);
     return merged;
-  } catch (_) {
+  } catch (err) {
+    if (err?.status === 401 || err?.status === 403) {
+      clearStoredSession();
+      window.dispatchEvent(new CustomEvent("vezlivo:account-logged-out"));
+      return null;
+    }
     return stored;
   }
 }
 
-export async function registerEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 25000 } = {}) {
+export async function registerEmailAccount({
+  email,
+  password,
+  name,
+  handle,
+  avatarKey,
+  secondaryAvatarKey,
+  timeoutMs = 25000
+} = {}) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   const vaulted = readVaultedAvatar({ email: cleanEmail, handle });
   const effectiveAvatarKey = avatarKey || vaulted.avatarKey || undefined;
@@ -498,7 +536,15 @@ export async function registerEmailAccount({ email, password, name, handle, avat
   return { ...data, session: hydrated };
 }
 
-export async function loginEmailAccount({ email, password, name, handle, avatarKey, secondaryAvatarKey, timeoutMs = 25000 } = {}) {
+export async function loginEmailAccount({
+  email,
+  password,
+  name,
+  handle,
+  avatarKey,
+  secondaryAvatarKey,
+  timeoutMs = 25000
+} = {}) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   const vaulted = readVaultedAvatar({ email: cleanEmail, handle });
   const effectiveAvatarKey = avatarKey || vaulted.avatarKey || undefined;
@@ -588,6 +634,7 @@ export async function logoutAccount({ token, timeoutMs = 10000 } = {}) {
       timeoutMs
     });
   } catch (_) {}
+  invalidateVideosCache();
   clearStoredSession();
 }
 
@@ -668,6 +715,7 @@ export async function uploadAvatarFile(file, { uid, token, timeoutMs = 60000 } =
       avatarUrl: rawUrl || avatarUrl,
       avatarUpdatedAt: version
     });
+    invalidateVideosCache();
 
     return {
       ...data,
@@ -754,6 +802,7 @@ export async function uploadVideoFile(
 
     if (presignRes?.uploadUrl && presignRes?.videoUrl) {
       await xhrPut(presignRes.uploadUrl, { "Content-Type": contentType });
+      invalidateVideosCache();
       if (typeof onProgress === "function") onProgress(100);
       return {
         ok: true,
@@ -776,12 +825,10 @@ export async function uploadVideoFile(
   if (data.ok === false || !data?.videoUrl) {
     throw new Error(data.error || "Video upload failed");
   }
+  invalidateVideosCache();
   if (typeof onProgress === "function") onProgress(100);
   return data;
 }
-
-const VIDEOS_CACHE_TTL_MS = 30000;
-const videosCache = new Map();
 
 export async function fetchVideosBackend({
   uid,
@@ -847,6 +894,7 @@ export async function updateProfileBackend(patch, { uid, token, timeoutMs = 2500
     extractAvatarUrl(patch) ||
     stored?.avatarUrl ||
     (avatarKey ? buildAvatarUrlFromKey(avatarKey) : "");
+  const updatedAt = data.updatedAt || patch?.avatarUpdatedAt || Date.now();
 
   writeStoredSession({
     ...returnedProfile,
@@ -858,8 +906,9 @@ export async function updateProfileBackend(patch, { uid, token, timeoutMs = 2500
     avatarKey,
     avatar: avatarUrl,
     avatarUrl,
-    avatarUpdatedAt: data.updatedAt || Date.now()
+    avatarUpdatedAt: updatedAt
   });
+  invalidateVideosCache();
 
   return data;
 }
