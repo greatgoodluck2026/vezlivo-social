@@ -413,7 +413,7 @@ function showComposerNotice(panel, message) {
     notice = document.createElement("div");
     notice.className = "vz-comment-notice";
     notice.style.cssText =
-      "font-size:12px;color:#fca5a5;background:#3b1219;border:1px solid #7f1d1d;border-radius:8px;padding:6px 10px;margin-bottom:6px;";
+      "font-size:12px;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:6px 10px;margin-bottom:6px;";
     composer.prepend(notice);
   }
   notice.textContent = message;
@@ -440,34 +440,43 @@ function openCommentActionSheet(panel, rowEl) {
   const viewerUid = getViewerUid();
   const canDelete =
     Boolean(viewerUid) && (viewerUid === authorUid || viewerUid === ownerUid);
-  const canReport =
-    Boolean(viewerUid) && viewerUid !== authorUid && viewerUid !== ownerUid;
+  const canReport = !viewerUid || (viewerUid !== authorUid && viewerUid !== ownerUid);
 
   const backdrop = document.createElement("div");
   backdrop.id = "vz-comment-action-sheet";
   backdrop.style.cssText =
-    "position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,0.55);display:flex;align-items:flex-end;";
+    "position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,0.45);display:flex;align-items:flex-end;";
 
   const sheet = document.createElement("div");
   sheet.style.cssText =
-    "width:100%;background:#141418;color:#fff;border-radius:16px 16px 0 0;padding:14px;display:flex;flex-direction:column;gap:8px;";
+    "width:100%;background:#ffffff;color:#111827;border-radius:18px 18px 0 0;padding:14px 14px 20px;display:flex;flex-direction:column;gap:8px;box-shadow:0 -10px 30px rgba(0,0,0,0.18);";
 
   sheet.innerHTML = `
-    <div style="font-size:12px;color:#a1a1aa;">${escapeHtml(authorName)}</div>
-    <div style="font-size:14px;margin-bottom:6px;">${escapeHtml(commentText)}</div>
-    <button type="button" data-act="reply" style="padding:12px;border-radius:10px;background:#23232a;color:#fff;border:0;text-align:left;">Reply</button>
-    <button type="button" data-act="copy" style="padding:12px;border-radius:10px;background:#23232a;color:#fff;border:0;text-align:left;">Copy comment</button>
+    <div style="width:38px;height:4px;border-radius:999px;background:#d1d5db;margin:0 auto 4px;"></div>
+    <div style="font-size:12px;font-weight:600;color:#6b7280;">${escapeHtml(authorName)}</div>
+    <div style="font-size:14px;color:#111827;margin-bottom:6px;word-break:break-word;">${escapeHtml(commentText)}</div>
+    <button type="button" data-act="reply" style="padding:12px 14px;border-radius:12px;background:#f3f4f6;color:#111827;border:0;text-align:left;font-weight:500;">Reply</button>
+    <button type="button" data-act="copy" style="padding:12px 14px;border-radius:12px;background:#f3f4f6;color:#111827;border:0;text-align:left;font-weight:500;">Copy comment</button>
     ${
       canDelete
-        ? `<button type="button" data-act="delete" style="padding:12px;border-radius:10px;background:#3b1219;color:#ff6b81;border:0;text-align:left;font-weight:700;">Delete comment</button>`
+        ? `<button type="button" data-act="delete" style="padding:12px 14px;border-radius:12px;background:#fef2f2;color:#dc2626;border:1px solid #fecaca;text-align:left;font-weight:700;">Delete comment</button>`
         : ""
     }
     ${
       canReport
-        ? `<button type="button" data-act="report" style="padding:12px;border-radius:10px;background:#2b2111;color:#fbbf24;border:0;text-align:left;font-weight:700;">Report comment</button>`
+        ? `<button type="button" data-act="report" style="padding:12px 14px;border-radius:12px;background:#fffbeb;color:#b45309;border:1px solid #fde68a;text-align:left;font-weight:700;">Report comment</button>`
         : ""
     }
-    <button type="button" data-act="cancel" style="padding:12px;border-radius:10px;background:#1d1d22;color:#d4d4d8;border:0;margin-top:4px;">Cancel</button>
+    <div data-report-box style="display:none;flex-direction:column;gap:8px;padding:10px;border-radius:12px;background:#f9fafb;border:1px solid #e5e7eb;">
+      <div style="font-size:12px;font-weight:600;color:#374151;">Select report reason</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        <button type="button" data-reason="harassment" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#111827;border:1px solid #d1d5db;font-size:12px;">Harassment</button>
+        <button type="button" data-reason="spam" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#111827;border:1px solid #d1d5db;font-size:12px;">Spam</button>
+        <button type="button" data-reason="hate" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#111827;border:1px solid #d1d5db;font-size:12px;">Hate</button>
+        <button type="button" data-reason="other" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#111827;border:1px solid #d1d5db;font-size:12px;">Other</button>
+      </div>
+    </div>
+    <button type="button" data-act="cancel" style="padding:12px 14px;border-radius:12px;background:#e5e7eb;color:#111827;border:0;margin-top:4px;font-weight:600;">Cancel</button>
   `;
 
   const closeSheet = () => backdrop.remove();
@@ -476,9 +485,37 @@ function openCommentActionSheet(panel, rowEl) {
   });
 
   sheet.addEventListener("click", async (e) => {
-    const btn = /** @type {HTMLElement | null} */ (
-      e.target instanceof Element ? e.target.closest("[data-act]") : null
-    );
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    const reasonBtn = /** @type {HTMLElement | null} */ (target.closest("[data-reason]"));
+    if (reasonBtn) {
+      const reason = String(reasonBtn.getAttribute("data-reason") || "other");
+      sheet.querySelectorAll("[data-reason]").forEach((el) => el.setAttribute("disabled", "true"));
+      try {
+        const res = await reportCommentById({
+          kind,
+          itemId,
+          commentId,
+          reportedUid: authorUid,
+          reason
+        });
+        showComposerNotice(
+          panel,
+          res?.duplicate
+            ? "You already reported this comment."
+            : res?.message || "Comment reported for moderation review."
+        );
+        closeSheet();
+      } catch (err) {
+        sheet.querySelectorAll("[data-reason]").forEach((el) => el.removeAttribute("disabled"));
+        showComposerNotice(panel, err?.message || "Failed to report comment.");
+        closeSheet();
+      }
+      return;
+    }
+
+    const btn = /** @type {HTMLElement | null} */ (target.closest("[data-act]"));
     if (!btn) return;
     const act = btn.getAttribute("data-act");
 
@@ -521,33 +558,16 @@ function openCommentActionSheet(panel, rowEl) {
     }
 
     if (act === "report") {
-      const reason =
-        window.prompt("Reason (harassment, spam, hate, other):", "harassment") || "";
-      if (!reason.trim()) return;
-      btn.setAttribute("disabled", "true");
-      try {
-        const res = await reportCommentById({
-          kind,
-          itemId,
-          commentId,
-          reportedUid: authorUid,
-          reason: reason.trim()
-        });
-        showComposerNotice(
-          panel,
-          res?.message || "Comment reported for moderation review."
-        );
-        closeSheet();
-      } catch (err) {
-        btn.removeAttribute("disabled");
-        showComposerNotice(panel, err?.message || "Failed to report comment.");
-        closeSheet();
+      const box = /** @type {HTMLElement | null} */ (sheet.querySelector("[data-report-box]"));
+      if (box) {
+        box.style.display = box.style.display === "flex" ? "none" : "flex";
       }
     }
   });
 
   backdrop.appendChild(sheet);
-  document.body.appendChild(backdrop);
+  const host = panel.querySelector(".vz-comments-sheet") || panel;
+  host.appendChild(backdrop);
 }
 
 export function formatCommentCount(num) {
