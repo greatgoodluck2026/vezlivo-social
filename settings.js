@@ -96,8 +96,6 @@ export function setSettingsRestrictedVideos(videos = []) {
   const uid = getActiveUidForStorage();
   const persisted = readPersistedRestrictedVideos(uid);
 
-  // Keep persisted restricted videos unless explicitly replaced with a non-empty list
-  // or cleared on logout; merge by id so refresh never drops them.
   const merged = normalizeRestrictedVideosList([...incoming, ...persisted]);
   sessionRestrictedVideos = merged;
   writePersistedRestrictedVideos(merged, uid);
@@ -547,21 +545,23 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
 
   const appealFormHtml = appealState.open
     ? `
-      <form id="vz-appeal-form" style="margin-top:4px;background:#ffffff;border:1px solid #cbd5e1;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px;">
+      <form id="vz-appeal-form" style="order:-1;margin-top:0;background:#ffffff;border:1.5px solid #94a3b8;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px;box-shadow:0 8px 24px rgba(15,23,42,0.08);">
         <div style="font-size:14px;font-weight:800;color:#0f172a;">${
           appealState.targetType === "video" && appealState.targetId
             ? `Appeal Restricted Video (${escapeHtml(appealState.targetId)})`
             : "Submit an Appeal"
         }</div>
-        <div style="font-size:12px;color:#64748b;">Explain why the video restriction or account action was a mistake.</div>
-        <textarea id="vz-appeal-reason" rows="3" required placeholder="Explain what happened or attach context..." style="width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:10px;font-size:13px;color:#0f172a;box-sizing:border-box;"></textarea>
-        <label style="font-size:12px;font-weight:600;color:#334155;">
-          Screenshot / Evidence (optional)
-          <input id="vz-appeal-image" type="file" accept="image/*" style="display:block;margin-top:6px;font-size:12px;" />
-        </label>
+        <div style="font-size:12px;color:#475569;">Explain why the video restriction or account action was a mistake.</div>
+        <textarea id="vz-appeal-reason" rows="4" required placeholder="Explain what happened or attach context..." style="width:100%;border:1px solid #cbd5e1;border-radius:12px;padding:12px;font-size:14px;line-height:1.45;color:#0f172a;background:#ffffff;box-sizing:border-box;outline:none;"></textarea>
+        <div style="border:1px solid #cbd5e1;border-radius:12px;padding:10px 12px;background:#f8fafc;">
+          <label style="font-size:12px;font-weight:600;color:#334155;display:block;">
+            Screenshot / Evidence (optional)
+            <input id="vz-appeal-image" type="file" accept="image/*" style="display:block;margin-top:6px;font-size:12px;color:#0f172a;" />
+          </label>
+        </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button type="button" id="vz-appeal-cancel" style="border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer;">Cancel</button>
-          <button type="submit" id="vz-appeal-submit" style="border:none;background:#0f172a;color:#fff;border-radius:10px;padding:8px 16px;font-weight:700;cursor:pointer;">Send Appeal</button>
+          <button type="button" id="vz-appeal-cancel" style="border:1px solid #cbd5e1;background:#ffffff;color:#334155;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer;">Cancel</button>
+          <button type="submit" id="vz-appeal-submit" style="border:none;background:#0f172a;color:#ffffff;border-radius:10px;padding:8px 16px;font-weight:700;cursor:pointer;">Send Appeal</button>
         </div>
         ${appealState.message ? `<div style="font-size:12px;color:#15803d;font-weight:600;">${escapeHtml(appealState.message)}</div>` : ""}
       </form>
@@ -580,6 +580,8 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
       </div>
 
       <div style="padding:14px;display:flex;flex-direction:column;gap:14px;">
+        ${appealFormHtml}
+
         ${standingCard}
 
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
@@ -634,8 +636,6 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
             <span style="color:#94a3b8;">›</span>
           </button>
         </div>
-
-        ${appealFormHtml}
 
         <div id="vz-safety-doc" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:16px;font-size:14px;line-height:1.6;color:#0f172a;">
           ${renderSafetyStandardsHTML(VEZLIVO_SAFETY_STANDARDS)}
@@ -723,6 +723,15 @@ export function mountSettings(container, options = {}) {
         </section>
       `;
 
+      const focusAppealForm = () => {
+        requestAnimationFrame(() => {
+          const form = /** @type {HTMLElement | null} */ (container.querySelector("#vz-appeal-form"));
+          const textarea = /** @type {HTMLTextAreaElement | null} */ (container.querySelector("#vz-appeal-reason"));
+          form?.scrollIntoView({ behavior: "instant", block: "start" });
+          textarea?.focus({ preventScroll: true });
+        });
+      };
+
       container.querySelector("#vz-sub-back")?.addEventListener("click", () => {
         activeSubView = null;
         appealState = { open: false, message: "", targetType: "account", targetId: "", targetLabel: "" };
@@ -756,6 +765,7 @@ export function mountSettings(container, options = {}) {
         btn.addEventListener("click", () => {
           appealState = { open: true, message: "", targetType: "account", targetId: "", targetLabel: "" };
           render();
+          focusAppealForm();
         });
       });
 
@@ -771,6 +781,7 @@ export function mountSettings(container, options = {}) {
             targetLabel
           };
           render();
+          focusAppealForm();
         });
       });
 
