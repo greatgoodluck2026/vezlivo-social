@@ -276,10 +276,12 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
 
   const overlay = document.createElement("div");
   overlay.id = "vz-profile-comments-sheet";
+  overlay.className = "vz-comments-backdrop open";
+  overlay.dataset.commentsBackdrop = "1";
   overlay.style.cssText = [
     "position:fixed",
     "inset:0",
-    "z-index:10020",
+    "z-index:10050",
     "background:rgba(0,0,0,0.6)",
     "display:flex",
     "align-items:flex-end",
@@ -672,7 +674,6 @@ function openProfileVideoModal(
     let lastCommentTriggerAt = 0;
 
     const triggerComments = (e) => {
-      e.preventDefault();
       e.stopPropagation();
       const now = Date.now();
       if (now - lastCommentTriggerAt < 350) return;
@@ -694,30 +695,32 @@ function openProfileVideoModal(
         } else if (window.vezlivoComments && typeof window.vezlivoComments.open === "function") {
           window.vezlivoComments.open({ item: entry, source: "profile" });
           handledByHost = true;
-        } else {
-          window.dispatchEvent(
-            new CustomEvent("vezlivo:open-comments", {
-              detail: { item: entry, source: "profile" }
-            })
-          );
         }
       } catch (_) {
         handledByHost = false;
       }
 
-      if (!handledByHost) {
-        openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange });
+      if (handledByHost) {
+        setTimeout(() => {
+          if (!closed && !isCommentsDrawerOpen()) {
+            openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange });
+          }
+        }, 250);
         return;
       }
 
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:open-comments", {
+          detail: { item: entry, source: "profile" }
+        })
+      );
       setTimeout(() => {
         if (!closed && !isCommentsDrawerOpen()) {
           openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange });
         }
-      }, 250);
+      }, 120);
     };
 
-    commentBtn?.addEventListener("pointerdown", triggerComments, { passive: false });
     commentBtn?.addEventListener("click", triggerComments);
 
     slide.querySelector("[data-pv-share='1']")?.addEventListener("click", async () => {
