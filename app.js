@@ -2,6 +2,7 @@ import { runSplash } from "./splash.js";
 import { mountHome, stopAllHomeVideos } from "./home.js";
 import { killAllAudioAndVideo, stopAllReelPlayback } from "./playback.js";
 import { mountDiscover } from "./discover.js";
+import "./profileComments.js";
 import { mountProfile } from "./profile.js";
 import { mountPublicProfile } from "./public-profile.js";
 import {
