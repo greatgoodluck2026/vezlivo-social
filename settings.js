@@ -205,6 +205,11 @@ function normalizeModerationRecord(raw, user) {
   const maxStrikes = Math.max(1, Number(raw?.maxStrikes ?? raw?.max_strikes ?? MAX_STRIKES));
   const remainingBeforeBan = Math.max(0, maxStrikes - strikes);
   const mutedUntil = raw?.mutedUntil || raw?.muted_until || null;
+  const mutedUntilMs = mutedUntil ? new Date(mutedUntil).getTime() : 0;
+  const isMuted =
+    typeof raw?.isMuted === "boolean"
+      ? raw.isMuted
+      : Boolean(mutedUntilMs && mutedUntilMs > Date.now());
   const banned = Boolean(raw?.banned || strikes >= maxStrikes);
   const records = Array.isArray(raw?.records) ? raw.records : [];
   const lastIssueAt =
@@ -219,6 +224,7 @@ function normalizeModerationRecord(raw, user) {
     maxStrikes,
     remainingBeforeBan,
     mutedUntil,
+    isMuted,
     banned,
     banReason: raw?.banReason || raw?.ban_reason || "",
     daysSinceIssue: lastIssueAt ? daysSince(lastIssueAt) : 0,
@@ -318,7 +324,7 @@ function renderStrikeLadder(currentStrikes) {
 }
 
 function renderSafetyStandardsCenter(mod, user, appealState) {
-  const isClean = mod.strikes === 0 && !mod.mutedUntil && !mod.banned;
+  const isClean = mod.strikes === 0 && !mod.isMuted && !mod.banned;
   const pct = Math.min(100, Math.round((mod.strikes / mod.maxStrikes) * 100));
   const palette = getSeverityPalette(mod.strikes, mod.banned);
 
@@ -346,7 +352,7 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
               <div style="font-size:16px;font-weight:800;color:${palette.titleColor};">${mod.banned ? "Account Suspended / Banned" : mod.strikes >= 3 ? "Account Suspended" : "Account Warning"}</div>
               <div style="font-size:13px;color:${palette.bodyColor};margin-top:3px;">
                 You have ${mod.strikes} of ${mod.maxStrikes} strikes on your account.
-                ${mod.mutedUntil ? `Muted until ${escapeHtml(formatDateShort(mod.mutedUntil))}.` : ""}
+                ${mod.isMuted && mod.mutedUntil ? `Muted until ${escapeHtml(formatDateShort(mod.mutedUntil))}.` : ""}
               </div>
             </div>
           </div>
@@ -361,9 +367,9 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
         </div>
         <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ffffff;border:1px solid ${palette.border};font-size:12px;color:${palette.bodyColor};">
           ${
-            mod.mutedUntil
+            mod.isMuted && mod.mutedUntil
               ? `Restriction expires: ${escapeHtml(String(mod.mutedUntil))}`
-              : "No expiry timer shown — you can still submit an appeal with evidence below."
+              : "No active mute timer — you can still submit an appeal with evidence below."
           }
         </div>
       </div>
@@ -649,6 +655,13 @@ export function mountSettings(container, options = {}) {
               appealState = { open: true, message: "Could not submit appeal right now." };
               render();
               return;
+            }
+            const created = await res.json().catch(() => null);
+            if (created?.appeal) {
+              sessionModeration = {
+                ...(sessionModeration || {}),
+                appeals: [created.appeal, ...(sessionModeration?.appeals || [])]
+              };
             }
             void fetchMyModeration(user, true);
           }
