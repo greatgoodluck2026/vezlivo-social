@@ -80,6 +80,9 @@ function resolveItemCommentCount(item, fallbackKind = "video") {
   const kind = item?.kind === "post" ? "post" : fallbackKind;
   const id = item?.id ?? item?.itemId ?? "";
   const cached = getCachedCommentCount(kind, id);
+  if (cached !== undefined) {
+    return Math.max(0, Number(cached || 0));
+  }
   const direct =
     typeof item?.commentsCount === "number"
       ? item.commentsCount
@@ -88,9 +91,6 @@ function resolveItemCommentCount(item, fallbackKind = "video") {
         : Array.isArray(item?.commentsList)
           ? item.commentsList.length
           : 0;
-  if (cached !== undefined) {
-    return Math.max(cached, Number(direct || 0));
-  }
   return Math.max(0, Number(direct || 0));
 }
 
@@ -342,7 +342,7 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
     user?.name || savedProfile?.name || sessionState.user?.name || "Member";
   const kind = entry.kind === "post" ? "post" : "video";
   const itemId = String(entry.id || "");
-  let currentCount = Math.max(comments.length, resolveItemCommentCount(entry, kind));
+  let currentCount = resolveItemCommentCount(entry, kind);
 
   const overlay = document.createElement("div");
   overlay.id = "vz-profile-comments-sheet";
@@ -679,6 +679,11 @@ function openProfileVideoModal(
 
     if (typeof detail.commentsCount === "number") {
       const nextCount = setCachedCommentCount(targetKind, targetId, detail.commentsCount);
+      queue.forEach((entry) => {
+        if (String(entry?.id ?? "") === targetId) {
+          entry.commentsCount = nextCount;
+        }
+      });
       track.querySelectorAll("section[data-pv-index]").forEach((section) => {
         if (String(section.dataset.pvItemId || "") !== targetId) return;
         const countEl = section.querySelector("[data-pv-comment-count='1']");
@@ -687,6 +692,12 @@ function openProfileVideoModal(
     }
 
     if (typeof detail.likes === "number" || typeof detail.liked === "boolean") {
+      queue.forEach((entry) => {
+        if (String(entry?.id ?? "") === targetId) {
+          if (typeof detail.liked === "boolean") entry.liked = detail.liked;
+          if (typeof detail.likes === "number") entry.likes = detail.likes;
+        }
+      });
       track.querySelectorAll("section[data-pv-index]").forEach((section) => {
         if (String(section.dataset.pvItemId || "") !== targetId) return;
         const likeCountEl = section.querySelector("[data-pv-like-count='1']");
@@ -890,6 +901,11 @@ function openProfileVideoModal(
       const now = Date.now();
       if (now - lastCommentTriggerAt < 350) return;
       lastCommentTriggerAt = now;
+
+      const latestCount = resolveItemCommentCount(entry, entryKind);
+      commentCount = latestCount;
+      entry.commentsCount = latestCount;
+      if (commentCountEl) commentCountEl.textContent = formatFavoriteCount(commentCount);
 
       const onCountChange = (nextCount) => {
         commentCount = setCachedCommentCount(entryKind, entry.id, nextCount);
@@ -1834,25 +1850,30 @@ export function mountProfile(container, options = {}) {
 
   const openCommentsFromProfileModal = (entry, onCountChange = null) => {
     if (!entry) return;
+    const payload = {
+      ...entry,
+      ownerUid: entry.ownerUid || entry.uid || entry.authorUid || activeUid,
+      viewerUid: activeUid
+    };
     if (typeof window.openProfileCommentsSheet === "function") {
-      window.openProfileCommentsSheet(entry, { onCountChange });
+      window.openProfileCommentsSheet(payload, { onCountChange });
       return;
     }
     if (typeof options.onOpenComments === "function") {
-      options.onOpenComments(entry, onCountChange);
+      options.onOpenComments(payload, onCountChange);
       return;
     }
     if (typeof window.vezlivoOpenComments === "function") {
-      window.vezlivoOpenComments({ item: entry, source: "profile", onCountChange });
+      window.vezlivoOpenComments({ item: payload, source: "profile", onCountChange });
       return;
     }
     if (window.vezlivoComments && typeof window.vezlivoComments.open === "function") {
-      window.vezlivoComments.open({ item: entry, source: "profile", onCountChange });
+      window.vezlivoComments.open({ item: payload, source: "profile", onCountChange });
       return;
     }
     window.dispatchEvent(
       new CustomEvent("vezlivo:open-comments", {
-        detail: { item: entry, source: "profile", onCountChange }
+        detail: { item: payload, source: "profile", onCountChange }
       })
     );
   };
