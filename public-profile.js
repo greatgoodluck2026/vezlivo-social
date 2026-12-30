@@ -857,6 +857,18 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
     });
   };
 
+  const bindMore = () => {
+    container.querySelectorAll("[data-public-more]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openProfileMoreSheet({
+          profile: currentProfile,
+          apiBase,
+          token
+        });
+      });
+    });
+  };
+
   const renderAndBind = () => {
     container.innerHTML = renderPublicProfileHtml(currentProfile, currentVideos, taggedVideos, {
       isFollowing,
@@ -874,26 +886,7 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
     );
 
     bindBack();
-
-    container.querySelectorAll("[data-public-more]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        window.dispatchEvent(
-          new CustomEvent("vezlivo:public-profile-more", {
-            detail: { profile: currentProfile }
-          })
-        );
-      });
-    });
-
-    container.querySelectorAll("[data-public-more]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        openProfileMoreSheet({
-          profile: currentProfile,
-          apiBase,
-          token
-        });
-      });
-    });
+    bindMore();
 
     container.querySelector("[data-public-follow]")?.addEventListener("click", () => {
       isFollowing = !isFollowing;
@@ -943,6 +936,7 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
 
   container.innerHTML = renderLoadingHtml(currentProfile);
   bindBack();
+  bindMore();
 
   if (!apiBase) {
     renderAndBind();
