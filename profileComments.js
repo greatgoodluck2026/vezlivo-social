@@ -13,6 +13,7 @@ let activeState = null; // { kind, id, ownerUid, comments, count, replyTo, onCou
 let activeMenuTarget = null; // { comment, isReply }
 let inflight = false;
 let deleteInflight = false;
+let reportInflight = false;
 const voteInflight = new Set();
 
 function escapeHtml(val) {
@@ -108,6 +109,7 @@ function ensureCommentStyles() {
       display: none;
     }
     #vz-profile-comments-sheet .vz-pcom-panel {
+      position: relative;
       width: 100%;
       height: 100%;
       max-width: none;
@@ -312,6 +314,21 @@ function ensureCommentStyles() {
       flex-direction: column;
       gap: 8px;
     }
+    #vz-profile-comments-sheet .vz-pcom-notice {
+      margin: 0 16px 8px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    #vz-profile-comments-sheet .vz-pcom-notice--error {
+      background: #fef2f2;
+      color: #b91c1c;
+      border-color: #fecaca;
+    }
     #vz-profile-comments-sheet .vz-pcom-reply-bar {
       display: flex;
       align-items: center;
@@ -378,10 +395,10 @@ function ensureCommentStyles() {
       justify-content: center;
     }
     #vz-pcom-action-sheet.vz-pcom-menu-backdrop {
-      position: fixed;
+      position: absolute;
       inset: 0;
       z-index: 10100;
-      background: rgba(15, 23, 42, 0.45);
+      background: rgba(15, 23, 42, 0.42);
       display: flex;
       align-items: flex-end;
       justify-content: center;
@@ -434,9 +451,50 @@ function ensureCommentStyles() {
     #vz-pcom-action-sheet .vz-pcom-menu-btn:active {
       background: #e2e8f0;
     }
+    #vz-pcom-action-sheet .vz-pcom-menu-btn--warn {
+      color: #b45309;
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+    }
     #vz-pcom-action-sheet .vz-pcom-menu-btn--danger {
       color: #dc2626;
       background: #fef2f2;
+      border: 1px solid #fecaca;
+    }
+    #vz-pcom-action-sheet .vz-pcom-report-box {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+    }
+    #vz-pcom-action-sheet .vz-pcom-report-box.is-open {
+      display: flex;
+    }
+    #vz-pcom-action-sheet .vz-pcom-report-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #334155;
+    }
+    #vz-pcom-action-sheet .vz-pcom-report-reasons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    #vz-pcom-action-sheet .vz-pcom-reason-btn {
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #vz-pcom-action-sheet .vz-pcom-reason-btn:active {
+      background: #fef3c7;
     }
     #vz-pcom-action-sheet .vz-pcom-menu-cancel {
       margin-top: 4px;
@@ -447,6 +505,22 @@ function ensureCommentStyles() {
     }
   `;
   if (!existing) document.head.appendChild(style);
+}
+
+function showSheetNotice(message, isError = false) {
+  const root = document.getElementById("vz-profile-comments-sheet");
+  if (!root || !message) return;
+  const replyBar = root.querySelector(".vz-pcom-reply-bar");
+  if (!replyBar) return;
+
+  let notice = root.querySelector(".vz-pcom-notice");
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.className = "vz-pcom-notice";
+    replyBar.parentNode?.insertBefore(notice, replyBar);
+  }
+  notice.className = `vz-pcom-notice${isError ? " vz-pcom-notice--error" : ""}`;
+  notice.textContent = message;
 }
 
 function normalizeComment(raw, actor) {
@@ -495,6 +569,14 @@ function canDeleteComment(comment, ownerUid) {
   const authorUid = String(comment?.authorUid || comment?.uid || "").trim();
   const postOwnerUid = String(ownerUid || activeState?.ownerUid || "").trim();
   return Boolean((authorUid && actor.uid === authorUid) || (postOwnerUid && actor.uid === postOwnerUid));
+}
+
+function canReportComment(comment, ownerUid) {
+  const actor = resolveActor();
+  const authorUid = String(comment?.authorUid || comment?.uid || "").trim();
+  const postOwnerUid = String(ownerUid || activeState?.ownerUid || "").trim();
+  if (!actor.uid) return true;
+  return actor.uid !== authorUid && actor.uid !== postOwnerUid;
 }
 
 function findCommentById(list, commentId) {
@@ -662,6 +744,34 @@ async function syncCommentVote(commentId, vote) {
   }
 }
 
+async function reportCommentOnBackend(comment, reason) {
+  const base = apiBase();
+  if (!base || !comment?.id || !activeState) return { ok: false, error: "Backend unavailable." };
+  try {
+    const res = await fetch(`${base}/comments/${encodeURIComponent(comment.id)}/report`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        kind: activeState.kind,
+        itemId: activeState.id,
+        reportedUid: comment.authorUid || comment.uid || "",
+        reason
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      return { ok: false, error: data.error || "Could not report comment." };
+    }
+    return {
+      ok: true,
+      duplicate: Boolean(data.duplicate),
+      message: data.message || "Comment reported for moderation review."
+    };
+  } catch (_) {
+    return { ok: false, error: "Network error — could not report comment." };
+  }
+}
+
 async function deleteCommentOnBackend(commentId) {
   const base = apiBase();
   if (!base || !commentId || !activeState) return { ok: false };
@@ -709,6 +819,7 @@ async function deleteCommentOnBackend(commentId) {
 
 function ensureActionMenuDom() {
   ensureCommentStyles();
+  const sheetHost = document.querySelector("#vz-profile-comments-sheet .vz-pcom-panel") || document.body;
   let menu = document.getElementById("vz-pcom-action-sheet");
   if (menu) return menu;
 
@@ -725,27 +836,73 @@ function ensureActionMenuDom() {
       <button type="button" class="vz-pcom-menu-btn" data-menu-action="reply">Reply</button>
       <button type="button" class="vz-pcom-menu-btn" data-menu-action="reply-video">Reply with video</button>
       <button type="button" class="vz-pcom-menu-btn" data-menu-action="copy">Copy comment</button>
+      <button type="button" class="vz-pcom-menu-btn vz-pcom-menu-btn--warn hidden" data-menu-action="report">Report comment</button>
+      <div class="vz-pcom-report-box" data-report-box="1">
+        <div class="vz-pcom-report-title">Select report reason</div>
+        <div class="vz-pcom-report-reasons">
+          <button type="button" class="vz-pcom-reason-btn" data-report-reason="harassment">Harassment</button>
+          <button type="button" class="vz-pcom-reason-btn" data-report-reason="spam">Spam</button>
+          <button type="button" class="vz-pcom-reason-btn" data-report-reason="hate">Hate</button>
+          <button type="button" class="vz-pcom-reason-btn" data-report-reason="other">Other</button>
+        </div>
+      </div>
       <button type="button" class="vz-pcom-menu-btn vz-pcom-menu-btn--danger hidden" data-menu-action="delete">Delete comment</button>
       <button type="button" class="vz-pcom-menu-btn vz-pcom-menu-cancel" data-menu-action="cancel">Cancel</button>
     </div>
   `;
 
-  document.body.appendChild(menu);
+  sheetHost.appendChild(menu);
 
   menu.addEventListener("click", (e) => {
     if (e.target === menu) closeActionMenu();
   });
 
   menu.addEventListener("click", async (e) => {
-    const btn = e.target instanceof Element ? e.target.closest("[data-menu-action]") : null;
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    const reasonBtn = target.closest("[data-report-reason]");
+    if (reasonBtn) {
+      if (reportInflight || !activeMenuTarget || !activeState) return;
+      const reason = String(reasonBtn.getAttribute("data-report-reason") || "other");
+      const comment = activeMenuTarget.comment;
+      reportInflight = true;
+      menu.querySelectorAll("[data-report-reason]").forEach((el) => el.setAttribute("disabled", "true"));
+      try {
+        const result = await reportCommentOnBackend(comment, reason);
+        closeActionMenu();
+        if (result.ok) {
+          showSheetNotice(
+            result.duplicate
+              ? "You already reported this comment."
+              : result.message || "Comment reported for moderation review.",
+            false
+          );
+        } else {
+          showSheetNotice(result.error || "Could not report comment.", true);
+        }
+      } finally {
+        reportInflight = false;
+        menu.querySelectorAll("[data-report-reason]").forEach((el) => el.removeAttribute("disabled"));
+      }
+      return;
+    }
+
+    const btn = target.closest("[data-menu-action]");
     const action = btn?.getAttribute("data-menu-action");
     if (!action) return;
 
-    const target = activeMenuTarget;
-    closeActionMenu();
-    if (!target || !activeState) return;
+    if (action === "report") {
+      const box = menu.querySelector("[data-report-box='1']");
+      box?.classList.toggle("is-open");
+      return;
+    }
 
-    const comment = target.comment;
+    const targetComment = activeMenuTarget;
+    closeActionMenu();
+    if (!targetComment || !activeState) return;
+
+    const comment = targetComment.comment;
     if (action === "cancel") return;
 
     if (action === "reply") {
@@ -828,6 +985,8 @@ function openActionMenu(comment, isReply = false) {
   const menu = ensureActionMenuDom();
   const authorEl = menu.querySelector("[data-menu-author='1']");
   const quoteEl = menu.querySelector("[data-menu-quote='1']");
+  const reportBtn = menu.querySelector("[data-menu-action='report']");
+  const reportBox = menu.querySelector("[data-report-box='1']");
   const deleteBtn = menu.querySelector("[data-menu-action='delete']");
 
   if (authorEl) {
@@ -836,9 +995,14 @@ function openActionMenu(comment, isReply = false) {
   if (quoteEl) {
     quoteEl.textContent = comment.text || "";
   }
+  if (reportBox) {
+    reportBox.classList.remove("is-open");
+  }
+  if (reportBtn) {
+    reportBtn.classList.toggle("hidden", !canReportComment(comment, activeState.ownerUid));
+  }
   if (deleteBtn) {
-    const allowed = canDeleteComment(comment, activeState.ownerUid);
-    deleteBtn.classList.toggle("hidden", !allowed);
+    deleteBtn.classList.toggle("hidden", !canDeleteComment(comment, activeState.ownerUid));
   }
 
   menu.classList.remove("hidden");
@@ -848,6 +1012,7 @@ function openActionMenu(comment, isReply = false) {
 function closeActionMenu() {
   const menu = document.getElementById("vz-pcom-action-sheet");
   if (!menu) return;
+  menu.querySelector("[data-report-box='1']")?.classList.remove("is-open");
   menu.classList.add("hidden");
   menu.setAttribute("aria-hidden", "true");
   activeMenuTarget = null;
@@ -855,9 +1020,11 @@ function closeActionMenu() {
 
 function ensureSheetDom() {
   ensureCommentStyles();
-  ensureActionMenuDom();
   let root = document.getElementById("vz-profile-comments-sheet");
-  if (root) return root;
+  if (root) {
+    ensureActionMenuDom();
+    return root;
+  }
 
   root = document.createElement("div");
   root.id = "vz-profile-comments-sheet";
@@ -888,6 +1055,7 @@ function ensureSheetDom() {
   `;
 
   document.body.appendChild(root);
+  ensureActionMenuDom();
 
   root.querySelector(".vz-pcom-cancel")?.addEventListener("click", closeProfileCommentsSheet);
   root.querySelector(".vz-pcom-close")?.addEventListener("click", closeProfileCommentsSheet);
@@ -1121,6 +1289,7 @@ function ensureSheetDom() {
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok || !data.comment) {
         if (input && !input.value) input.value = text;
+        showSheetNotice(data?.error || "Could not post comment.", true);
         return;
       }
 
@@ -1251,11 +1420,12 @@ export function openProfileCommentsSheet(item = {}, { onCountChange = null } = {
   };
 
   const root = ensureSheetDom();
+  root.querySelector(".vz-pcom-notice")?.remove();
   const panel = /** @type {HTMLElement | null} */ (root.querySelector(".vz-pcom-panel"));
   root._cleanupVv?.();
   root.classList.remove("hidden");
   root.setAttribute("aria-hidden", "false");
-  document.body?.classList?.add("comments-open");
+  document.body?.classList.add("comments-open");
   syncSheetViewport(root);
 
   if (panel) {
@@ -1291,6 +1461,7 @@ export function closeProfileCommentsSheet() {
   if (!root) return;
   root._cleanupVv?.();
   root._cleanupVv = null;
+  root.querySelector(".vz-pcom-notice")?.remove();
   root.classList.add("hidden");
   root.setAttribute("aria-hidden", "true");
   document.body?.classList?.remove("comments-open");
