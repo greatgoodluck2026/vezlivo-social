@@ -43,6 +43,15 @@ const FEED_TABS = ["Following", "Community", "For You"];
 const DEFAULT_TEXT_REEL_BG =
   "linear-gradient(155deg, #2563eb 0%, #0284c7 55%, #0f172a 100%)";
 
+const REPORT_REASONS = [
+  { value: "spam", label: "Spam or misleading" },
+  { value: "harassment", label: "Harassment or hate speech" },
+  { value: "nudity", label: "Nudity or sexual content" },
+  { value: "violence", label: "Violence or dangerous acts" },
+  { value: "misinformation", label: "False information" },
+  { value: "other", label: "Other" }
+];
+
 /** @type {any[]} */
 let posts = [];
 /** @type {any[]} */
@@ -765,7 +774,49 @@ function buildShareUrl(item) {
   return baseUrl;
 }
 
-function openShareSheetModal({ item, kind, currentUser, onIncrementShare, onDeleteItem }) {
+async function submitContentReport({ targetType, item, reason, details }) {
+  const baseUrl = getBackendBaseSafe();
+  if (!baseUrl) {
+    throw new Error("Backend URL is not configured.");
+  }
+  const token = getAuthTokenSafe();
+  if (!token) {
+    throw new Error("Please sign in to submit a report.");
+  }
+
+  const targetId = String(item?.id ?? "").trim();
+  const targetOwnerUid = normalizeUid(item?.uid || item?.authorUid || item?.userId) || null;
+
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/reports`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({
+      targetType,
+      targetId,
+      targetOwnerUid,
+      reason,
+      details: details || null
+    })
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.ok === false) {
+    throw new Error(data?.error || `Report failed (${res.status})`);
+  }
+  return data;
+}
+
+function openShareSheetModal({
+  item,
+  kind,
+  currentUser,
+  onIncrementShare,
+  onDeleteItem,
+  onReportItem
+}) {
   stopAllHomeVideos();
   document.getElementById("vz-share-sheet-backdrop")?.remove();
 
@@ -774,6 +825,7 @@ function openShareSheetModal({ item, kind, currentUser, onIncrementShare, onDele
   ).trim();
   const shareUrl = buildShareUrl(item);
   const allowDelete = canUserDeleteItem(item, currentUser);
+  const showReport = !allowDelete && typeof onReportItem === "function";
   const itemLabel = kind === "video" ? "video" : "post";
 
   const backdrop = document.createElement("div");
@@ -797,6 +849,25 @@ function openShareSheetModal({ item, kind, currentUser, onIncrementShare, onDele
       <button type="button" id="vz-share-copy" style="width:100%;background:rgba(255,255,255,0.08);color:#f9fafb;border:1px solid rgba(255,255,255,0.14);border-radius:12px;padding:11px 12px;font-weight:600;font-size:14px;cursor:pointer;margin-bottom:10px;">
         Copy Link
       </button>
+
+      ${
+        showReport
+          ? `<button type="button" id="vz-share-report-btn" style="width:100%;background:rgba(245,158,11,0.14);color:#fde68a;border:1px solid rgba(245,158,11,0.4);border-radius:12px;padding:11px 12px;font-weight:700;font-size:14px;cursor:pointer;margin-bottom:10px;">
+               Report ${kind === "video" ? "Video" : "Post"}
+             </button>
+             <div id="vz-report-box" style="display:none;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.14);border-radius:12px;padding:12px;margin-bottom:10px;">
+               <div style="font-size:13px;font-weight:700;margin-bottom:8px;">Why are you reporting this ${itemLabel}?</div>
+               <select id="vz-report-reason" style="width:100%;background:#0f131a;color:#f9fafb;border:1px solid rgba(255,255,255,0.18);border-radius:10px;padding:9px 10px;font-size:13px;margin-bottom:8px;">
+                 ${REPORT_REASONS.map((r) => `<option value="${r.value}">${r.label}</option>`).join("")}
+               </select>
+               <textarea id="vz-report-details" rows="2" maxlength="500" placeholder="Optional details..." style="width:100%;box-sizing:border-box;background:#0f131a;color:#f9fafb;border:1px solid rgba(255,255,255,0.18);border-radius:10px;padding:9px 10px;font-size:13px;margin-bottom:8px;resize:vertical;"></textarea>
+               <div style="display:flex;gap:8px;">
+                 <button type="button" id="vz-report-cancel-btn" style="flex:1;background:#374151;color:#fff;border:none;border-radius:10px;padding:9px 10px;font-weight:600;font-size:13px;cursor:pointer;">Cancel</button>
+                 <button type="button" id="vz-report-submit-btn" style="flex:1;background:#d97706;color:#fff;border:none;border-radius:10px;padding:9px 10px;font-weight:700;font-size:13px;cursor:pointer;">Submit Report</button>
+               </div>
+             </div>`
+          : ""
+      }
 
       ${
         allowDelete
@@ -869,6 +940,71 @@ function openShareSheetModal({ item, kind, currentUser, onIncrementShare, onDele
       if (statusEl) statusEl.textContent = shareUrl;
     }
   });
+
+  const reportBtn = /** @type {HTMLButtonElement | null} */ (
+    backdrop.querySelector("#vz-share-report-btn")
+  );
+  const reportBox = /** @type {HTMLElement | null} */ (backdrop.querySelector("#vz-report-box"));
+  const reportCancelBtn = /** @type {HTMLButtonElement | null} */ (
+    backdrop.querySelector("#vz-report-cancel-btn")
+  );
+  const reportSubmitBtn = /** @type {HTMLButtonElement | null} */ (
+    backdrop.querySelector("#vz-report-submit-btn")
+  );
+  const reportReasonEl = /** @type {HTMLSelectElement | null} */ (
+    backdrop.querySelector("#vz-report-reason")
+  );
+  const reportDetailsEl = /** @type {HTMLTextAreaElement | null} */ (
+    backdrop.querySelector("#vz-report-details")
+  );
+
+  if (reportBtn && reportBox) {
+    reportBtn.addEventListener("click", () => {
+      reportBtn.style.display = "none";
+      reportBox.style.display = "block";
+    });
+  }
+
+  if (reportCancelBtn && reportBtn && reportBox) {
+    reportCancelBtn.addEventListener("click", () => {
+      reportBox.style.display = "none";
+      reportBtn.style.display = "block";
+    });
+  }
+
+  if (reportSubmitBtn && typeof onReportItem === "function") {
+    reportSubmitBtn.addEventListener("click", async () => {
+      reportSubmitBtn.disabled = true;
+      if (reportCancelBtn) reportCancelBtn.disabled = true;
+      reportSubmitBtn.textContent = "Submitting...";
+      try {
+        const result = await onReportItem({
+          reason: reportReasonEl?.value || "other",
+          details: reportDetailsEl?.value?.trim() || ""
+        });
+        if (statusEl) {
+          statusEl.style.color = "#86efac";
+          statusEl.textContent = result?.message || "Report submitted for review.";
+        }
+        reportBox?.remove();
+        if (reportBtn) {
+          reportBtn.disabled = true;
+          reportBtn.textContent = "Reported";
+          reportBtn.style.display = "block";
+        }
+        closeTimer = setTimeout(closeSheet, 1100);
+      } catch (err) {
+        reportSubmitBtn.disabled = false;
+        if (reportCancelBtn) reportCancelBtn.disabled = false;
+        reportSubmitBtn.textContent = "Submit Report";
+        if (statusEl) {
+          statusEl.style.color = "#fca5a5";
+          statusEl.textContent =
+            err instanceof Error ? err.message : `Could not report ${itemLabel}.`;
+        }
+      }
+    });
+  }
 
   const deleteBtn = /** @type {HTMLButtonElement | null} */ (backdrop.querySelector("#vz-share-delete-btn"));
   const confirmBox = /** @type {HTMLElement | null} */ (backdrop.querySelector("#vz-delete-confirm-box"));
@@ -1657,7 +1793,7 @@ function renderHomeExperience(
                 ${item.time ? `<div class="post-meta">${escapeHtml(item.time)}</div>` : ""}
               </div>
             </div>
-            <span class="post-more">•••</span>
+            <button type="button" class="post-more" data-id="${escapeHtml(item.id)}" aria-label="More options" style="background:none;border:none;color:inherit;cursor:pointer;font-size:18px;line-height:1;padding:4px 6px;">•••</button>
           </div>
 
           ${postBodyText ? `<p class="post-body">${escapeHtml(postBodyText)}</p>` : ""}
@@ -1685,7 +1821,7 @@ function renderHomeExperience(
 
   listEl
     .querySelectorAll(
-      ".reel-right-rail, .reel-right-rail button, .like-btn, .favorite-btn, .comment-toggle-btn, .share-btn, .reel-avatar-wrap, .reel-author, .post-user, .vz-comment-avatar, .vz-comment-user"
+      ".reel-right-rail, .reel-right-rail button, .like-btn, .favorite-btn, .comment-toggle-btn, .share-btn, .post-more, .reel-avatar-wrap, .reel-author, .post-user, .vz-comment-avatar, .vz-comment-user"
     )
     .forEach((el) => {
       ["pointerdown", "pointerup", "touchstart"].forEach((evt) => {
@@ -1922,44 +2058,63 @@ function renderHomeExperience(
     });
   });
 
+  const openActionsForItem = (kind, id) => {
+    const currentItem = findItem(kind, id);
+    if (!currentItem) return;
+
+    openShareSheetModal({
+      item: currentItem,
+      kind,
+      currentUser: currentUserObj,
+      onIncrementShare: () => {
+        mutateItem(kind, id, (item) => ({ ...item, shares: Number(item.shares || 0) + 1 }));
+        const next = findItem(kind, id);
+        updateCardDomInPlace(listEl, kind, id, next);
+        if (next) {
+          emitEngagementSync({ kind, id, shares: Number(next.shares || 0) });
+        }
+      },
+      onReportItem: ({ reason, details }) =>
+        submitContentReport({
+          targetType: kind,
+          item: currentItem,
+          reason,
+          details
+        }),
+      onDeleteItem: async () => {
+        if (kind === "video") {
+          clips = clips.filter((c) => String(c.id) !== String(id));
+        } else {
+          posts = posts.filter((p) => String(p.id) !== String(id));
+        }
+        if (isHomeStillActive()) {
+          renderHomeExperience(
+            listEl,
+            query,
+            isHomeStillActive,
+            isObserverActive,
+            onObserversReady
+          );
+        }
+      }
+    });
+  };
+
   listEl.querySelectorAll(".share-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const id = btn.getAttribute("data-id");
       const rawKind = btn.getAttribute("data-kind");
       const kind = rawKind === "video" ? "video" : "post";
-      const currentItem = findItem(kind, id);
-      if (!currentItem) return;
+      openActionsForItem(kind, id);
+    });
+  });
 
-      openShareSheetModal({
-        item: currentItem,
-        kind,
-        currentUser: activeUser || savedProfile,
-        onIncrementShare: () => {
-          mutateItem(kind, id, (item) => ({ ...item, shares: Number(item.shares || 0) + 1 }));
-          const next = findItem(kind, id);
-          updateCardDomInPlace(listEl, kind, id, next);
-          if (next) {
-            emitEngagementSync({ kind, id, shares: Number(next.shares || 0) });
-          }
-        },
-        onDeleteItem: async () => {
-          if (kind === "video") {
-            clips = clips.filter((c) => String(c.id) !== String(id));
-          } else {
-            posts = posts.filter((p) => String(p.id) !== String(id));
-          }
-          if (isHomeStillActive()) {
-            renderHomeExperience(
-              listEl,
-              query,
-              isHomeStillActive,
-              isObserverActive,
-              onObserversReady
-            );
-          }
-        }
-      });
+  listEl.querySelectorAll(".post-more").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = btn.getAttribute("data-id") || btn.closest(".post-card")?.getAttribute("data-id");
+      openActionsForItem("post", id);
     });
   });
 }
