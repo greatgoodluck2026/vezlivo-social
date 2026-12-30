@@ -7,7 +7,8 @@ import {
 const OWNER_EMAIL = "greatgoodluckp@gmail.com";
 const MAX_STRIKES = 5;
 const RESTRICTED_VIDEOS_STORAGE_PREFIX = "vz_restricted_videos_v1:";
-const DEFAULT_RESTRICTION_REASON = "Restricted by moderator";
+const DEFAULT_RESTRICTION_REASON =
+  "This video is restricted because it violates our safety standards.";
 
 const DEFAULT_SETTINGS = {
   darkMode: true,
@@ -99,7 +100,11 @@ function normalizeRestrictedVideosList(videos = []) {
     if (!v || typeof v !== "object") continue;
     const id = String(v.id ?? v.videoId ?? v.video_id ?? "").trim();
     if (!id) continue;
-    const isRestricted = v.restricted === undefined ? true : Boolean(v.restricted);
+    const status = String(v.status || v.moderationStatus || "").toLowerCase();
+    const isRestricted =
+      v.restricted === undefined
+        ? true
+        : Boolean(v.restricted) || status === "restricted" || status === "removed_by_mod";
     if (!isRestricted) continue;
     const existing = map.get(id);
     const reason =
@@ -120,6 +125,8 @@ function normalizeRestrictedVideosList(videos = []) {
       reason,
       moderationReason: reason,
       restrictedReason: reason,
+      status: "restricted",
+      moderationStatus: "restricted",
       restrictedAt,
       restricted: true
     });
@@ -701,6 +708,11 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
 export function mountSettings(container, options = {}) {
   if (!container) return;
 
+  if (typeof container.__vzSettingsCleanup === "function") {
+    container.__vzSettingsCleanup();
+    container.__vzSettingsCleanup = null;
+  }
+
   const { onAuthChange, onBack } = options;
   const stored = readStoredSession?.() || null;
   if (options.user !== undefined) sessionUser = options.user;
@@ -719,14 +731,13 @@ export function mountSettings(container, options = {}) {
   let appealPreviewUrl = "";
   let moderationFetchedForUid = "";
 
-  // Admin Moderation Console state (owner-only)
-  let adminTab = "appeals"; // "appeals" | "reports"
+  let adminTab = "appeals";
   let adminLoading = false;
   let adminError = "";
   let adminStatus = "";
   let adminAppeals = [];
   let adminReports = [];
-  const adminEvidenceBlobUrls = new Map(); // appealId -> blobUrl
+  const adminEvidenceBlobUrls = new Map();
   let adminLightboxUrl = "";
 
   const clearAdminEvidenceBlobs = () => {
@@ -1639,9 +1650,11 @@ export function mountSettings(container, options = {}) {
     `;
 
     container.querySelector("#settings-back-btn")?.addEventListener("click", () => {
+      cleanupSettings();
       if (typeof onBack === "function") onBack();
     });
     container.querySelector("#settings-profile-card")?.addEventListener("click", () => {
+      cleanupSettings();
       if (typeof onBack === "function") onBack();
     });
     container.querySelector("#settings-buy-coins-btn")?.addEventListener("click", () => {
@@ -1661,6 +1674,7 @@ export function mountSettings(container, options = {}) {
       btn.addEventListener("click", () => {
         const action = btn.getAttribute("data-settings-action");
         if (action === "edit_profile" || action === "your_videos") {
+          cleanupSettings();
           if (typeof onBack === "function") onBack();
           return;
         }
@@ -1740,6 +1754,20 @@ export function mountSettings(container, options = {}) {
   window.addEventListener("vezlivo:restricted-videos", onRestrictedVideosEvent);
   window.addEventListener("vezlivo:appeal-updated", onAppealUpdated);
   window.visualViewport?.addEventListener("resize", syncViewportKeyboardGuard);
+
+  let cleaned = false;
+  function cleanupSettings() {
+    if (cleaned) return;
+    cleaned = true;
+    resetAppealPreview();
+    clearAdminEvidenceBlobs();
+    setBottomNavHiddenForKeyboard(false);
+    window.removeEventListener("vezlivo:account-hydrated", onHydrated);
+    window.removeEventListener("vezlivo:restricted-videos", onRestrictedVideosEvent);
+    window.removeEventListener("vezlivo:appeal-updated", onAppealUpdated);
+    window.visualViewport?.removeEventListener("resize", syncViewportKeyboardGuard);
+  }
+  container.__vzSettingsCleanup = cleanupSettings;
 }
 
 function countsOr(counts) {
