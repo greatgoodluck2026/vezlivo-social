@@ -6,6 +6,7 @@ import {
 
 const OWNER_EMAIL = "greatgoodluckp@gmail.com";
 const MAX_STRIKES = 5;
+const RESTRICTED_VIDEOS_STORAGE_PREFIX = "vz_restricted_videos_v1:";
 
 const DEFAULT_SETTINGS = {
   darkMode: true,
@@ -37,10 +38,69 @@ let sessionModeration = null;
 let sessionRestrictedVideos = [];
 let sessionAppealedVideoIds = new Set();
 
+function getActiveUidForStorage() {
+  const stored = readStoredSession?.() || null;
+  return String(
+    sessionUser?.uid ||
+      stored?.uid ||
+      window.vezlivoSession?.uid ||
+      "anonymous"
+  ).trim();
+}
+
+function readPersistedRestrictedVideos(uid = "") {
+  if (typeof localStorage === "undefined") return [];
+  const key = `${RESTRICTED_VIDEOS_STORAGE_PREFIX}${uid || getActiveUidForStorage()}`;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v) => v && v.id) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function writePersistedRestrictedVideos(videos = [], uid = "") {
+  if (typeof localStorage === "undefined") return;
+  const key = `${RESTRICTED_VIDEOS_STORAGE_PREFIX}${uid || getActiveUidForStorage()}`;
+  try {
+    if (!videos.length) {
+      localStorage.removeItem(key);
+      return;
+    }
+    localStorage.setItem(key, JSON.stringify(videos));
+  } catch (_) {}
+}
+
+function normalizeRestrictedVideosList(videos = []) {
+  const map = new Map();
+  for (const v of Array.isArray(videos) ? videos : []) {
+    if (!v || typeof v !== "object") continue;
+    const id = String(v.id ?? v.videoId ?? v.video_id ?? "").trim();
+    if (!id) continue;
+    const isRestricted = v.restricted === undefined ? true : Boolean(v.restricted);
+    if (!isRestricted) continue;
+    map.set(id, {
+      id,
+      caption: v.caption || v.title || "",
+      title: v.title || v.caption || `Video ${id}`,
+      restricted: true
+    });
+  }
+  return Array.from(map.values());
+}
+
 export function setSettingsRestrictedVideos(videos = []) {
-  sessionRestrictedVideos = Array.isArray(videos)
-    ? videos.filter((v) => v && (v.restricted || v.id))
-    : [];
+  const incoming = normalizeRestrictedVideosList(videos);
+  const uid = getActiveUidForStorage();
+  const persisted = readPersistedRestrictedVideos(uid);
+
+  // Keep persisted restricted videos unless explicitly replaced with a non-empty list
+  // or cleared on logout; merge by id so refresh never drops them.
+  const merged = normalizeRestrictedVideosList([...incoming, ...persisted]);
+  sessionRestrictedVideos = merged;
+  writePersistedRestrictedVideos(merged, uid);
 }
 
 export function setSettingsSessionState({ user, settings, counts, moderation, restrictedVideos } = {}) {
@@ -60,6 +120,10 @@ export function setSettingsSessionState({ user, settings, counts, moderation, re
   }
   if (moderation && typeof moderation === "object") {
     sessionModeration = moderation;
+    const modVideos = moderation.restrictedVideos || moderation.restricted_videos;
+    if (Array.isArray(modVideos) && modVideos.length) {
+      setSettingsRestrictedVideos(modVideos);
+    }
   }
   if (Array.isArray(restrictedVideos)) {
     setSettingsRestrictedVideos(restrictedVideos);
@@ -209,6 +273,7 @@ function normalizeModerationRecord(raw, user) {
       ? Math.max(0, Math.min(MAX_STRIKES, Math.floor(previewRaw)))
       : null;
 
+  // Video restrictions do NOT count as account strikes.
   const strikes =
     previewStrikes !== null
       ? previewStrikes
@@ -230,6 +295,16 @@ function normalizeModerationRecord(raw, user) {
     records[0]?.created_at ||
     null;
 
+  const appeals = Array.isArray(raw?.appeals) ? raw.appeals : [];
+  for (const ap of appeals) {
+    const tType = String(ap?.targetType ?? ap?.target_type ?? "").toLowerCase();
+    const tId = String(ap?.targetId ?? ap?.target_id ?? "").trim();
+    const st = String(ap?.status || "pending").toLowerCase();
+    if (tType === "video" && tId && (st === "pending" || st === "approved")) {
+      sessionAppealedVideoIds.add(tId);
+    }
+  }
+
   return {
     strikes,
     maxStrikes,
@@ -240,7 +315,7 @@ function normalizeModerationRecord(raw, user) {
     banReason: raw?.banReason || raw?.ban_reason || "",
     daysSinceIssue: lastIssueAt ? daysSince(lastIssueAt) : 0,
     records,
-    appeals: Array.isArray(raw?.appeals) ? raw.appeals : []
+    appeals
   };
 }
 
@@ -328,7 +403,7 @@ function renderStrikeLadder(currentStrikes) {
           .join("")}
       </div>
       <div style="margin-top:14px;padding-top:10px;border-top:1px solid #f1f5f9;font-size:12px;color:#64748b;">
-        After ${MAX_STRIKES} strikes, your account faces permanent suspension unless an appeal succeeds.
+        Video restrictions do not count as strikes. After ${MAX_STRIKES} account strikes, your account faces permanent suspension unless an appeal succeeds.
       </div>
     </div>
   `;
@@ -339,6 +414,10 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
   const pct = Math.min(100, Math.round((mod.strikes / mod.maxStrikes) * 100));
   const palette = getSeverityPalette(mod.strikes, mod.banned);
 
+  const restrictedVideos = sessionRestrictedVideos.length
+    ? sessionRestrictedVideos
+    : readPersistedRestrictedVideos(resolveUserUid(user));
+
   const standingCard = isClean
     ? `
       <div style="background:${palette.bg};border:1px solid ${palette.border};border-radius:16px;padding:16px;">
@@ -346,7 +425,7 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
           <div style="width:44px;height:44px;border-radius:999px;background:${palette.iconBg};color:${palette.iconColor};display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">🛡</div>
           <div>
             <div style="font-size:16px;font-weight:800;color:${palette.titleColor};">Your account is in good standing</div>
-            <div style="font-size:13px;color:${palette.bodyColor};margin-top:3px;">You have no strikes on your account. Thank you for following Safety Standards.</div>
+            <div style="font-size:13px;color:${palette.bodyColor};margin-top:3px;">You have no strikes on your account. Video restrictions are handled separately and do not add strikes.</div>
           </div>
         </div>
         <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ffffff;border:1px solid ${palette.border};font-size:12px;color:${palette.bodyColor};">
@@ -376,13 +455,6 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
         <div style="margin-top:6px;height:8px;border-radius:999px;background:#e2e8f0;overflow:hidden;">
           <div style="width:${pct}%;height:100%;background:${palette.barColor};"></div>
         </div>
-        <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ffffff;border:1px solid ${palette.border};font-size:12px;color:${palette.bodyColor};">
-          ${
-            mod.isMuted && mod.mutedUntil
-              ? `Restriction expires: ${escapeHtml(String(mod.mutedUntil))}`
-              : "No active mute timer — you can still submit an appeal with evidence below."
-          }
-        </div>
       </div>
     `;
 
@@ -410,16 +482,17 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
           `;
         })
         .join("")
-    : `<div style="font-size:13px;color:#64748b;padding:8px 0;">No violation records on file.</div>`;
+    : `<div style="font-size:13px;color:#64748b;padding:8px 0;">No strike records on file.</div>`;
 
-  const restrictedCardsHtml = sessionRestrictedVideos.length
+  const restrictedCardsHtml = restrictedVideos.length
     ? `
       <div style="background:#ffffff;border:1px solid #fecaca;border-radius:16px;padding:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
           <strong style="font-size:14px;color:#991b1b;">Restricted Videos</strong>
-          <span style="font-size:12px;color:#b91c1c;font-weight:700;">${sessionRestrictedVideos.length}</span>
+          <span style="font-size:12px;color:#b91c1c;font-weight:700;">${restrictedVideos.length}</span>
         </div>
-        ${sessionRestrictedVideos
+        <div style="font-size:11px;color:#64748b;margin-bottom:6px;">Video restriction warning — does not count as an account strike.</div>
+        ${restrictedVideos
           .map((vid) => {
             const id = String(vid.id || "");
             const title = vid.caption || vid.title || `Video ${id}`;
@@ -427,8 +500,8 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
             return `
               <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #fee2e2;">
                 <div style="min-width:0;">
-                  <div style="font-size:13px;font-weight:700;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(title)}</div>
-                  <div style="font-size:11px;color:#64748b;">ID: ${escapeHtml(id)}</div>
+                  <div style="font-size:13px;font-weight:700;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Video ${escapeHtml(id)}</div>
+                  <div style="font-size:11px;color:#64748b;">ID: ${escapeHtml(id)}${title && title !== `Video ${id}` ? ` • ${escapeHtml(title)}` : ""}</div>
                 </div>
                 <button
                   type="button"
@@ -453,10 +526,9 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
             const st = String(ap.status || "pending").toLowerCase();
             const bg = st === "approved" ? "#dcfce7" : st === "rejected" ? "#fee2e2" : "#fef9c3";
             const fg = st === "approved" ? "#15803d" : st === "rejected" ? "#b91c1c" : "#a16207";
-            const targetTag =
-              ap.targetType === "video" && ap.targetId
-                ? ` [Video ${escapeHtml(ap.targetId)}]`
-                : "";
+            const tType = String(ap.targetType ?? ap.target_type ?? "").toLowerCase();
+            const tId = String(ap.targetId ?? ap.target_id ?? "").trim();
+            const targetTag = tType === "video" && tId ? ` [Video ${escapeHtml(tId)}]` : "";
             return `
               <div style="padding:10px 0;border-bottom:1px solid #f1f5f9;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
@@ -478,10 +550,10 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
       <form id="vz-appeal-form" style="margin-top:4px;background:#ffffff;border:1px solid #cbd5e1;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px;">
         <div style="font-size:14px;font-weight:800;color:#0f172a;">${
           appealState.targetType === "video" && appealState.targetId
-            ? `Appeal Restricted Video (${escapeHtml(appealState.targetLabel || appealState.targetId)})`
+            ? `Appeal Restricted Video (${escapeHtml(appealState.targetId)})`
             : "Submit an Appeal"
         }</div>
-        <div style="font-size:12px;color:#64748b;">Explain why the strike, mute, ban, or video restriction was a mistake. Works even without an expiry time.</div>
+        <div style="font-size:12px;color:#64748b;">Explain why the video restriction or account action was a mistake.</div>
         <textarea id="vz-appeal-reason" rows="3" required placeholder="Explain what happened or attach context..." style="width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:10px;font-size:13px;color:#0f172a;box-sizing:border-box;"></textarea>
         <label style="font-size:12px;font-weight:600;color:#334155;">
           Screenshot / Evidence (optional)
@@ -584,6 +656,8 @@ export function mountSettings(container, options = {}) {
   if (options.counts) sessionCounts = { ...sessionCounts, ...countsOr(options.counts) };
   if (Array.isArray(options.restrictedVideos)) {
     setSettingsRestrictedVideos(options.restrictedVideos);
+  } else if (!sessionRestrictedVideos.length) {
+    sessionRestrictedVideos = readPersistedRestrictedVideos(resolveUserUid(sessionUser));
   }
 
   let activeSubView = null;
@@ -609,6 +683,10 @@ export function mountSettings(container, options = {}) {
       const data = await res.json().catch(() => null);
       if (data?.ok) {
         sessionModeration = data;
+        const modVideos = data.restrictedVideos || data.restricted_videos;
+        if (Array.isArray(modVideos) && modVideos.length) {
+          setSettingsRestrictedVideos(modVideos);
+        }
         if (activeSubView === "safety" && container.isConnected) render();
       }
     } catch (_) {
@@ -687,7 +765,7 @@ export function mountSettings(container, options = {}) {
           const targetLabel = btn.getAttribute("data-appeal-video-title") || targetId;
           appealState = {
             open: true,
-            message: `Appealing restricted video: ${targetLabel}`,
+            message: `Appealing restricted video: ${targetId}`,
             targetType: "video",
             targetId,
             targetLabel
@@ -1078,7 +1156,9 @@ export function mountSettings(container, options = {}) {
       });
     });
     container.querySelector("#settings-logout-btn")?.addEventListener("click", async () => {
+      const uid = resolveUserUid(sessionUser);
       await logoutAccount();
+      writePersistedRestrictedVideos([], uid);
       sessionUser = null;
       sessionModeration = null;
       sessionRestrictedVideos = [];
@@ -1107,6 +1187,14 @@ export function mountSettings(container, options = {}) {
     render();
   };
 
+  const onRestrictedVideosEvent = (event) => {
+    const videos = event?.detail?.videos;
+    if (Array.isArray(videos)) {
+      setSettingsRestrictedVideos(videos);
+      if (activeSubView === "safety" && container.isConnected) render();
+    }
+  };
+
   const onAppealUpdated = (event) => {
     const detail = event?.detail || {};
     if (detail.targetType === "video" && detail.targetId) {
@@ -1116,6 +1204,7 @@ export function mountSettings(container, options = {}) {
   };
 
   window.addEventListener("vezlivo:account-hydrated", onHydrated);
+  window.addEventListener("vezlivo:restricted-videos", onRestrictedVideosEvent);
   window.addEventListener("vezlivo:appeal-updated", onAppealUpdated);
 }
 
