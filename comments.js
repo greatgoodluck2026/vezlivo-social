@@ -140,6 +140,10 @@ function resolveActorProfile(fallbackUser) {
   return { uid, name, avatar };
 }
 
+function getViewerUid() {
+  return resolveActorProfile(latestCommentBinding.options?.currentUser).uid;
+}
+
 function resolveComposerPlaceholder(ownerUid, fallbackUser) {
   const actor = resolveActorProfile(fallbackUser);
   const cleanOwnerUid = String(ownerUid || "").trim();
@@ -282,7 +286,7 @@ function authHeaders() {
   return headers;
 }
 
-function emitCommentsCountSync(kind, id, count) {
+function emitCommentsCountSync(kind, id, count, deletedCommentId = "") {
   const cleanKind = kind === "post" ? "post" : "video";
   const cleanId = String(id || "").trim();
   if (!cleanId) return;
@@ -296,6 +300,7 @@ function emitCommentsCountSync(kind, id, count) {
             kind: cleanKind,
             id: cleanId,
             commentsCount: nextCount,
+            ...(deletedCommentId ? { deletedCommentId: String(deletedCommentId) } : {}),
             source: "comments"
           }
         })
@@ -323,6 +328,226 @@ async function notifyCommentLike({ kind, itemId, commentId, commentAuthorUid, li
   } catch (error) {
     console.error("Vezlivo comment like notification error:", error);
   }
+}
+
+function removeCommentTree(comments = [], targetId) {
+  const target = String(targetId || "").trim();
+  if (!target) return { next: comments, removed: 0 };
+
+  const toRemove = new Set([target]);
+  let added = true;
+  while (added) {
+    added = false;
+    for (const c of comments) {
+      const id = String(c?.id || "");
+      const parentId = String(c?.parentId || "");
+      if (id && parentId && toRemove.has(parentId) && !toRemove.has(id)) {
+        toRemove.add(id);
+        added = true;
+      }
+    }
+  }
+
+  const next = comments.filter((c) => !toRemove.has(String(c?.id || "")));
+  return { next, removed: comments.length - next.length };
+}
+
+async function deleteCommentById({ kind, itemId, commentId }) {
+  const base = apiBase();
+  if (!base || !itemId || !commentId) return;
+
+  const key = `${kind}:${itemId}`;
+  const cached = commentCache.get(key);
+  const prevComments = cached?.comments || [];
+  const prevCount =
+    typeof cached?.count === "number" ? cached.count : prevComments.length;
+
+  const res = await fetch(`${base}/comments/${encodeURIComponent(commentId)}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+    body: JSON.stringify({ kind, itemId })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || "Could not delete comment");
+  }
+
+  const { next, removed } = removeCommentTree(prevComments, commentId);
+  const nextCount =
+    typeof data.count === "number"
+      ? Math.max(0, data.count)
+      : Math.max(0, prevCount - Math.max(1, removed));
+
+  syncPanelAndBadge(kind, itemId, next, nextCount);
+  emitCommentsCountSync(kind, itemId, nextCount, commentId);
+
+  latestCommentBinding.mutateItem?.(kind, itemId, (item) => ({
+    ...item,
+    commentsCount: nextCount,
+    commentsList: next
+  }));
+}
+
+async function reportCommentById({ kind, itemId, commentId, reportedUid, reason }) {
+  const base = apiBase();
+  if (!base || !commentId) return;
+
+  const res = await fetch(`${base}/comments/${encodeURIComponent(commentId)}/report`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify({ kind, itemId, reportedUid, reason })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || "Could not report comment");
+  }
+  return data;
+}
+
+function showComposerNotice(panel, message) {
+  if (!panel || !message) return;
+  const composer = panel.querySelector(".vz-comments-composer");
+  if (!composer) return;
+  let notice = composer.querySelector(".vz-comment-notice");
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.className = "vz-comment-notice";
+    notice.style.cssText =
+      "font-size:12px;color:#fca5a5;background:#3b1219;border:1px solid #7f1d1d;border-radius:8px;padding:6px 10px;margin-bottom:6px;";
+    composer.prepend(notice);
+  }
+  notice.textContent = message;
+}
+
+function clearComposerNotice(panel) {
+  panel?.querySelector(".vz-comment-notice")?.remove();
+}
+
+function openCommentActionSheet(panel, rowEl) {
+  if (!panel || !rowEl) return;
+  document.getElementById("vz-comment-action-sheet")?.remove();
+
+  const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
+  const itemId = String(panel.getAttribute("data-id") || "").trim();
+  const ownerUid = String(panel.getAttribute("data-owner-uid") || "").trim();
+  const commentId = String(rowEl.getAttribute("data-comment-id") || "").trim();
+  const authorUid = String(rowEl.getAttribute("data-author-uid") || "").trim();
+  const authorName =
+    rowEl.querySelector(".vz-comment-user")?.textContent?.trim() || "Member";
+  const commentText =
+    rowEl.querySelector(".vz-comment-text")?.textContent?.trim() || "";
+
+  const viewerUid = getViewerUid();
+  const canDelete =
+    Boolean(viewerUid) && (viewerUid === authorUid || viewerUid === ownerUid);
+  const canReport =
+    Boolean(viewerUid) && viewerUid !== authorUid && viewerUid !== ownerUid;
+
+  const backdrop = document.createElement("div");
+  backdrop.id = "vz-comment-action-sheet";
+  backdrop.style.cssText =
+    "position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,0.55);display:flex;align-items:flex-end;";
+
+  const sheet = document.createElement("div");
+  sheet.style.cssText =
+    "width:100%;background:#141418;color:#fff;border-radius:16px 16px 0 0;padding:14px;display:flex;flex-direction:column;gap:8px;";
+
+  sheet.innerHTML = `
+    <div style="font-size:12px;color:#a1a1aa;">${escapeHtml(authorName)}</div>
+    <div style="font-size:14px;margin-bottom:6px;">${escapeHtml(commentText)}</div>
+    <button type="button" data-act="reply" style="padding:12px;border-radius:10px;background:#23232a;color:#fff;border:0;text-align:left;">Reply</button>
+    <button type="button" data-act="copy" style="padding:12px;border-radius:10px;background:#23232a;color:#fff;border:0;text-align:left;">Copy comment</button>
+    ${
+      canDelete
+        ? `<button type="button" data-act="delete" style="padding:12px;border-radius:10px;background:#3b1219;color:#ff6b81;border:0;text-align:left;font-weight:700;">Delete comment</button>`
+        : ""
+    }
+    ${
+      canReport
+        ? `<button type="button" data-act="report" style="padding:12px;border-radius:10px;background:#2b2111;color:#fbbf24;border:0;text-align:left;font-weight:700;">Report comment</button>`
+        : ""
+    }
+    <button type="button" data-act="cancel" style="padding:12px;border-radius:10px;background:#1d1d22;color:#d4d4d8;border:0;margin-top:4px;">Cancel</button>
+  `;
+
+  const closeSheet = () => backdrop.remove();
+  backdrop.addEventListener("click", (e) => {
+    if (e.target === backdrop) closeSheet();
+  });
+
+  sheet.addEventListener("click", async (e) => {
+    const btn = /** @type {HTMLElement | null} */ (
+      e.target instanceof Element ? e.target.closest("[data-act]") : null
+    );
+    if (!btn) return;
+    const act = btn.getAttribute("data-act");
+
+    if (act === "cancel") {
+      closeSheet();
+      return;
+    }
+
+    if (act === "reply") {
+      activeReplyTarget.set(`${kind}:${itemId}`, {
+        id: commentId,
+        authorName,
+        authorUid
+      });
+      syncReplyBanner(panel);
+      /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"))?.focus();
+      closeSheet();
+      return;
+    }
+
+    if (act === "copy") {
+      try {
+        await navigator.clipboard?.writeText(commentText);
+      } catch (_) {}
+      closeSheet();
+      return;
+    }
+
+    if (act === "delete") {
+      btn.setAttribute("disabled", "true");
+      try {
+        await deleteCommentById({ kind, itemId, commentId });
+        closeSheet();
+      } catch (err) {
+        btn.removeAttribute("disabled");
+        showComposerNotice(panel, err?.message || "Failed to delete comment.");
+        closeSheet();
+      }
+      return;
+    }
+
+    if (act === "report") {
+      const reason =
+        window.prompt("Reason (harassment, spam, hate, other):", "harassment") || "";
+      if (!reason.trim()) return;
+      btn.setAttribute("disabled", "true");
+      try {
+        const res = await reportCommentById({
+          kind,
+          itemId,
+          commentId,
+          reportedUid: authorUid,
+          reason: reason.trim()
+        });
+        showComposerNotice(
+          panel,
+          res?.message || "Comment reported for moderation review."
+        );
+        closeSheet();
+      } catch (err) {
+        btn.removeAttribute("disabled");
+        showComposerNotice(panel, err?.message || "Failed to report comment.");
+        closeSheet();
+      }
+    }
+  });
+
+  backdrop.appendChild(sheet);
+  document.body.appendChild(backdrop);
 }
 
 export function formatCommentCount(num) {
@@ -1008,6 +1233,7 @@ async function submitComment(button) {
 
   inflightCommentSubmits.add(submitKey);
   recentCommentSubmits.set(dedupeKey, now);
+  clearComposerNotice(panel);
   if (input) input.value = "";
   syncSendButtonState(panel);
 
@@ -1042,6 +1268,11 @@ async function submitComment(button) {
     if (!response.ok || !data?.ok || !data.comment) {
       recentCommentSubmits.delete(dedupeKey);
       if (input && !input.value) input.value = text;
+      const errMsg =
+        data?.code === "COMMENT_MUTED"
+          ? data.error || "Your account is temporarily muted from commenting."
+          : data?.error || "Could not post comment.";
+      showComposerNotice(panel, errMsg);
       window.dispatchEvent(
         new CustomEvent("vezlivo:comments-error", {
           detail: { kind, itemId: id, status: response.status, error: data?.error || "post_failed" }
@@ -1103,6 +1334,7 @@ async function submitComment(button) {
   } catch (error) {
     recentCommentSubmits.delete(dedupeKey);
     if (input && !input.value) input.value = text;
+    showComposerNotice(panel, "Network error — please try again.");
     console.error("Vezlivo comment submission error:", error);
     window.dispatchEvent(
       new CustomEvent("vezlivo:comments-error", {
@@ -1266,6 +1498,84 @@ function handleGlobalCommentClick(event) {
   }
 }
 
+function bindCommentLongPress() {
+  if (typeof window === "undefined" || window.__vzCommentLongPressBound) return;
+  window.__vzCommentLongPressBound = true;
+
+  let pressTimer = null;
+  let startX = 0;
+  let startY = 0;
+  let activeRow = null;
+  let activePanel = null;
+  let suppressNextClick = false;
+
+  const clearPress = () => {
+    if (pressTimer) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+    activeRow = null;
+    activePanel = null;
+  };
+
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.button !== undefined && event.button !== 0) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      if (target.closest(".vz-comment-reply-btn, .vz-vote-btn, .vz-replies-toggle")) return;
+
+      const row = /** @type {HTMLElement | null} */ (target.closest(".vz-comment-row"));
+      const panel = /** @type {HTMLElement | null} */ (row?.closest(".vz-comments-backdrop"));
+      if (!row || !panel) return;
+
+      clearPress();
+      startX = event.clientX;
+      startY = event.clientY;
+      activeRow = row;
+      activePanel = panel;
+
+      pressTimer = setTimeout(() => {
+        const firedRow = activeRow;
+        const firedPanel = activePanel;
+        clearPress();
+        if (firedRow && firedPanel) {
+          suppressNextClick = true;
+          openCommentActionSheet(firedPanel, firedRow);
+        }
+      }, 480);
+    },
+    true
+  );
+
+  document.addEventListener(
+    "pointermove",
+    (event) => {
+      if (!pressTimer) return;
+      if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) {
+        clearPress();
+      }
+    },
+    true
+  );
+
+  document.addEventListener("pointerup", clearPress, true);
+  document.addEventListener("pointercancel", clearPress, true);
+
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (!suppressNextClick) return;
+      suppressNextClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+    },
+    true
+  );
+}
+
 function ensureHomeCommentsCleanupBound() {
   if (typeof window === "undefined" || window.__vzHomeCommentsCleanupBound) return;
   window.__vzHomeCommentsCleanupBound = true;
@@ -1286,6 +1596,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
   if (!rootEl) return;
   latestCommentBinding = { rootEl, mutateItem, onAfterComment, options };
   ensureHomeCommentsCleanupBound();
+  bindCommentLongPress();
 
   if (!window.__vzCommentsGlobalBound) {
     window.__vzCommentsGlobalBound = true;
