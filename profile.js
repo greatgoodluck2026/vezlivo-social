@@ -1428,10 +1428,32 @@ export function mountProfile(container, options = {}) {
 
   const allMyItems = buildMyItems(myClips, myPosts);
 
+  const openCommentsFromProfileModal = (entry) => {
+    if (!entry) return;
+    if (typeof options.onOpenComments === "function") {
+      options.onOpenComments(entry);
+      return;
+    }
+    if (typeof window.vezlivoOpenComments === "function") {
+      window.vezlivoOpenComments({ item: entry, source: "profile" });
+      return;
+    }
+    if (window.vezlivoComments && typeof window.vezlivoComments.open === "function") {
+      window.vezlivoComments.open({ item: entry, source: "profile" });
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent("vezlivo:open-comments", {
+        detail: { item: entry, source: "profile" }
+      })
+    );
+  };
+
   const modalContext = {
     isOwner: isOwnProfile,
     user,
     savedProfile,
+    onOpenComments: openCommentsFromProfileModal,
     onOpenCreator: options.onOpenCreator || null,
     onLikeSynced: ({ id, kind = "video", liked, likes }) => {
       const cleanId = String(id);
