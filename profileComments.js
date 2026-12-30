@@ -6,9 +6,13 @@ import {
 } from "./platform.js";
 
 const QUICK_EMOJIS = ["🥰", "😂", "😄", "😳", "😏", "😅"];
+const LONG_PRESS_MS = 480;
+const MOVE_CANCEL_PX = 10;
 
 let activeState = null; // { kind, id, ownerUid, comments, count, replyTo, onCountChange }
+let activeMenuTarget = null; // { comment, isReply }
 let inflight = false;
+let deleteInflight = false;
 const voteInflight = new Set();
 
 function escapeHtml(val) {
@@ -186,7 +190,15 @@ function ensureCommentStyles() {
       display: flex;
       gap: 12px;
       align-items: flex-start;
-      padding: 12px 0;
+      padding: 12px 8px;
+      border-radius: 12px;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      transition: background-color 140ms ease;
+    }
+    #vz-profile-comments-sheet .vz-pcom-row.is-pressed {
+      background: #f1f5f9;
     }
     #vz-profile-comments-sheet .vz-pcom-avatar {
       position: relative;
@@ -365,6 +377,74 @@ function ensureCommentStyles() {
       align-items: center;
       justify-content: center;
     }
+    #vz-pcom-action-sheet.vz-pcom-menu-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 10100;
+      background: rgba(15, 23, 42, 0.45);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+    }
+    #vz-pcom-action-sheet.hidden {
+      display: none;
+    }
+    #vz-pcom-action-sheet .vz-pcom-menu-card {
+      width: 100%;
+      max-width: 560px;
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 20px 20px 0 0;
+      padding: 10px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+      box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.18);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    #vz-pcom-action-sheet .vz-pcom-menu-preview {
+      padding: 8px 12px 12px;
+      border-bottom: 1px solid #e2e8f0;
+      margin-bottom: 4px;
+    }
+    #vz-pcom-action-sheet .vz-pcom-menu-author {
+      font-size: 12px;
+      font-weight: 700;
+      color: #64748b;
+    }
+    #vz-pcom-action-sheet .vz-pcom-menu-quote {
+      font-size: 14px;
+      color: #0f172a;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #vz-pcom-action-sheet .vz-pcom-menu-btn {
+      width: 100%;
+      border: none;
+      background: #f8fafc;
+      color: #0f172a;
+      font-size: 15px;
+      font-weight: 600;
+      padding: 13px 14px;
+      border-radius: 12px;
+      text-align: left;
+      cursor: pointer;
+    }
+    #vz-pcom-action-sheet .vz-pcom-menu-btn:active {
+      background: #e2e8f0;
+    }
+    #vz-pcom-action-sheet .vz-pcom-menu-btn--danger {
+      color: #dc2626;
+      background: #fef2f2;
+    }
+    #vz-pcom-action-sheet .vz-pcom-menu-cancel {
+      margin-top: 4px;
+      background: #e2e8f0;
+      color: #0f172a;
+      text-align: center;
+      font-weight: 700;
+    }
   `;
   if (!existing) document.head.appendChild(style);
 }
@@ -409,6 +489,58 @@ function normalizeComment(raw, actor) {
   };
 }
 
+function canDeleteComment(comment, ownerUid) {
+  const actor = resolveActor();
+  if (!actor.uid) return false;
+  const authorUid = String(comment?.authorUid || comment?.uid || "").trim();
+  const postOwnerUid = String(ownerUid || activeState?.ownerUid || "").trim();
+  return Boolean((authorUid && actor.uid === authorUid) || (postOwnerUid && actor.uid === postOwnerUid));
+}
+
+function findCommentById(list, commentId) {
+  if (!Array.isArray(list)) return null;
+  for (const item of list) {
+    if (String(item.id) === String(commentId)) return item;
+    if (Array.isArray(item.replies) && item.replies.length) {
+      const found = findCommentById(item.replies, commentId);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function countTreeNodes(list) {
+  if (!Array.isArray(list)) return 0;
+  let total = 0;
+  for (const item of list) {
+    total += 1;
+    if (Array.isArray(item.replies) && item.replies.length) {
+      total += countTreeNodes(item.replies);
+    }
+  }
+  return total;
+}
+
+function removeCommentById(list, commentId) {
+  if (!Array.isArray(list)) return { next: [], removedCount: 0 };
+  const next = [];
+  let removedCount = 0;
+  for (const item of list) {
+    if (String(item.id) === String(commentId)) {
+      removedCount += 1 + countTreeNodes(item.replies || []);
+      continue;
+    }
+    if (Array.isArray(item.replies) && item.replies.length) {
+      const childRes = removeCommentById(item.replies, commentId);
+      removedCount += childRes.removedCount;
+      next.push({ ...item, replies: childRes.next });
+    } else {
+      next.push(item);
+    }
+  }
+  return { next, removedCount };
+}
+
 function renderSingleComment(c, ownerUid, isReply = false) {
   const author = String(c.authorName || c.author || "Member").trim() || "Member";
   const authorUid = String(c.authorUid || c.uid || "").trim();
@@ -419,7 +551,7 @@ function renderSingleComment(c, ownerUid, isReply = false) {
   const replies = Array.isArray(c.replies) ? c.replies : [];
 
   return `
-    <div class="vz-pcom-row" data-id="${escapeHtml(c.id || "")}">
+    <div class="vz-pcom-row" data-id="${escapeHtml(c.id || "")}" data-is-reply="${isReply ? "1" : "0"}">
       <div class="vz-pcom-avatar ${isReply ? "vz-pcom-avatar--sm" : ""}">
         <span>${escapeHtml(author.slice(0, 2).toUpperCase())}</span>
         ${
@@ -530,8 +662,200 @@ async function syncCommentVote(commentId, vote) {
   }
 }
 
+async function deleteCommentOnBackend(commentId) {
+  const base = apiBase();
+  if (!base || !commentId || !activeState) return { ok: false };
+
+  const qs = new URLSearchParams({
+    kind: activeState.kind,
+    itemId: String(activeState.id),
+    ownerUid: String(activeState.ownerUid || "")
+  });
+
+  try {
+    const res = await fetch(`${base}/comments/${encodeURIComponent(commentId)}?${qs.toString()}`, {
+      method: "DELETE",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        kind: activeState.kind,
+        itemId: activeState.id,
+        ownerUid: activeState.ownerUid || ""
+      })
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { ok: true, count: typeof data?.count === "number" ? data.count : undefined };
+    }
+    if (res.status === 404 || res.status === 405) {
+      const fallback = await fetch(`${base}/comments/${encodeURIComponent(commentId)}/delete`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          kind: activeState.kind,
+          itemId: activeState.id,
+          ownerUid: activeState.ownerUid || ""
+        })
+      });
+      if (fallback.ok) {
+        const data = await fallback.json().catch(() => ({}));
+        return { ok: true, count: typeof data?.count === "number" ? data.count : undefined };
+      }
+    }
+    return { ok: false, status: res.status };
+  } catch (_) {
+    return { ok: false };
+  }
+}
+
+function ensureActionMenuDom() {
+  ensureCommentStyles();
+  let menu = document.getElementById("vz-pcom-action-sheet");
+  if (menu) return menu;
+
+  menu = document.createElement("div");
+  menu.id = "vz-pcom-action-sheet";
+  menu.className = "vz-pcom-menu-backdrop hidden";
+  menu.setAttribute("aria-hidden", "true");
+  menu.innerHTML = `
+    <div class="vz-pcom-menu-card" role="dialog" aria-label="Comment options">
+      <div class="vz-pcom-menu-preview">
+        <div class="vz-pcom-menu-author" data-menu-author="1"></div>
+        <div class="vz-pcom-menu-quote" data-menu-quote="1"></div>
+      </div>
+      <button type="button" class="vz-pcom-menu-btn" data-menu-action="reply">Reply</button>
+      <button type="button" class="vz-pcom-menu-btn" data-menu-action="reply-video">Reply with video</button>
+      <button type="button" class="vz-pcom-menu-btn" data-menu-action="copy">Copy comment</button>
+      <button type="button" class="vz-pcom-menu-btn vz-pcom-menu-btn--danger hidden" data-menu-action="delete">Delete comment</button>
+      <button type="button" class="vz-pcom-menu-btn vz-pcom-menu-cancel" data-menu-action="cancel">Cancel</button>
+    </div>
+  `;
+
+  document.body.appendChild(menu);
+
+  menu.addEventListener("click", (e) => {
+    if (e.target === menu) closeActionMenu();
+  });
+
+  menu.addEventListener("click", async (e) => {
+    const btn = e.target instanceof Element ? e.target.closest("[data-menu-action]") : null;
+    const action = btn?.getAttribute("data-menu-action");
+    if (!action) return;
+
+    const target = activeMenuTarget;
+    closeActionMenu();
+    if (!target || !activeState) return;
+
+    const comment = target.comment;
+    if (action === "cancel") return;
+
+    if (action === "reply") {
+      activeState.replyTo = {
+        id: comment.id,
+        authorName: comment.authorName || comment.author || "Member",
+        authorUid: comment.authorUid || comment.uid || ""
+      };
+      renderSheet();
+      document.querySelector("#vz-profile-comments-sheet .vz-pcom-input")?.focus();
+      return;
+    }
+
+    if (action === "reply-video") {
+      const detail = {
+        kind: activeState.kind,
+        itemId: activeState.id,
+        ownerUid: activeState.ownerUid,
+        replyToComment: comment
+      };
+      if (typeof window.vezlivoReplyWithVideo === "function") {
+        window.vezlivoReplyWithVideo(detail);
+      }
+      window.dispatchEvent(new CustomEvent("vezlivo:reply-with-video", { detail }));
+      return;
+    }
+
+    if (action === "copy") {
+      const text = String(comment.text || "");
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+        }
+      } catch (_) {}
+      return;
+    }
+
+    if (action === "delete") {
+      if (deleteInflight) return;
+      deleteInflight = true;
+      try {
+        const result = await deleteCommentOnBackend(comment.id);
+        if (!result?.ok) return;
+
+        const { next, removedCount } = removeCommentById(activeState.comments, comment.id);
+        activeState.comments = next;
+        if (activeState.replyTo && String(activeState.replyTo.id) === String(comment.id)) {
+          activeState.replyTo = null;
+        }
+        activeState.count =
+          typeof result.count === "number"
+            ? Math.max(0, result.count)
+            : Math.max(0, activeState.count - Math.max(1, removedCount));
+
+        activeState.onCountChange?.(activeState.count);
+        window.dispatchEvent(
+          new CustomEvent("vezlivo:engagement-updated", {
+            detail: {
+              kind: activeState.kind,
+              id: activeState.id,
+              commentsCount: activeState.count,
+              deletedCommentId: comment.id,
+              source: "profile-comments"
+            }
+          })
+        );
+        renderSheet();
+      } finally {
+        deleteInflight = false;
+      }
+    }
+  });
+
+  return menu;
+}
+
+function openActionMenu(comment, isReply = false) {
+  if (!comment || !activeState) return;
+  activeMenuTarget = { comment, isReply };
+  const menu = ensureActionMenuDom();
+  const authorEl = menu.querySelector("[data-menu-author='1']");
+  const quoteEl = menu.querySelector("[data-menu-quote='1']");
+  const deleteBtn = menu.querySelector("[data-menu-action='delete']");
+
+  if (authorEl) {
+    authorEl.textContent = comment.authorName || comment.author || "Member";
+  }
+  if (quoteEl) {
+    quoteEl.textContent = comment.text || "";
+  }
+  if (deleteBtn) {
+    const allowed = canDeleteComment(comment, activeState.ownerUid);
+    deleteBtn.classList.toggle("hidden", !allowed);
+  }
+
+  menu.classList.remove("hidden");
+  menu.setAttribute("aria-hidden", "false");
+}
+
+function closeActionMenu() {
+  const menu = document.getElementById("vz-pcom-action-sheet");
+  if (!menu) return;
+  menu.classList.add("hidden");
+  menu.setAttribute("aria-hidden", "true");
+  activeMenuTarget = null;
+}
+
 function ensureSheetDom() {
   ensureCommentStyles();
+  ensureActionMenuDom();
   let root = document.getElementById("vz-profile-comments-sheet");
   if (root) return root;
 
@@ -611,7 +935,82 @@ function ensureSheetDom() {
   header?.addEventListener("pointercancel", finishDrag);
 
   const listEl = root.querySelector(".vz-pcom-list");
+  let pressTimer = null;
+  let pressStartX = 0;
+  let pressStartY = 0;
+  let pressedRow = null;
+  let suppressNextClick = false;
+
+  const clearPress = () => {
+    if (pressTimer) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+    if (pressedRow) {
+      pressedRow.classList.remove("is-pressed");
+      pressedRow = null;
+    }
+  };
+
+  listEl?.addEventListener("pointerdown", (e) => {
+    if (!activeState) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || target.closest("button")) return;
+    const row = /** @type {HTMLElement | null} */ (target.closest(".vz-pcom-row"));
+    if (!row) return;
+    const cid = row.getAttribute("data-id") || "";
+    if (!cid) return;
+
+    clearPress();
+    pressStartX = e.clientX;
+    pressStartY = e.clientY;
+    pressedRow = row;
+    row.classList.add("is-pressed");
+
+    pressTimer = setTimeout(() => {
+      pressTimer = null;
+      suppressNextClick = true;
+      const comment = findCommentById(activeState?.comments || [], cid);
+      const isReply = row.getAttribute("data-is-reply") === "1";
+      clearPress();
+      if (comment) openActionMenu(comment, isReply);
+    }, LONG_PRESS_MS);
+  });
+
+  listEl?.addEventListener("pointermove", (e) => {
+    if (!pressTimer) return;
+    const dx = Math.abs(e.clientX - pressStartX);
+    const dy = Math.abs(e.clientY - pressStartY);
+    if (dx > MOVE_CANCEL_PX || dy > MOVE_CANCEL_PX) {
+      clearPress();
+    }
+  });
+
+  listEl?.addEventListener("pointerup", clearPress);
+  listEl?.addEventListener("pointercancel", clearPress);
+
+  listEl?.addEventListener("contextmenu", (e) => {
+    if (!activeState) return;
+    const target = e.target instanceof Element ? e.target : null;
+    const row = target?.closest(".vz-pcom-row");
+    const cid = row?.getAttribute("data-id") || "";
+    if (!cid) return;
+    const comment = findCommentById(activeState.comments, cid);
+    if (!comment) return;
+    e.preventDefault();
+    clearPress();
+    suppressNextClick = true;
+    openActionMenu(comment, row?.getAttribute("data-is-reply") === "1");
+  });
+
   listEl?.addEventListener("click", async (e) => {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+
     const target = e.target instanceof Element ? e.target : null;
     if (!target || !activeState) return;
 
@@ -887,6 +1286,7 @@ export function openProfileCommentsSheet(item = {}, { onCountChange = null } = {
 }
 
 export function closeProfileCommentsSheet() {
+  closeActionMenu();
   const root = document.getElementById("vz-profile-comments-sheet");
   if (!root) return;
   root._cleanupVv?.();
