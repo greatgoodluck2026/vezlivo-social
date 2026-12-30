@@ -553,11 +553,24 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
         }</div>
         <div style="font-size:12px;color:#475569;">Explain why the video restriction or account action was a mistake.</div>
         <textarea id="vz-appeal-reason" rows="4" required placeholder="Explain what happened or attach context..." style="width:100%;border:1px solid #cbd5e1;border-radius:12px;padding:12px;font-size:14px;line-height:1.45;color:#0f172a;background:#ffffff;box-sizing:border-box;outline:none;"></textarea>
-        <div style="border:1px solid #cbd5e1;border-radius:12px;padding:10px 12px;background:#f8fafc;">
+        <div style="border:1px solid #cbd5e1;border-radius:12px;padding:10px 12px;background:#f8fafc;color:#0f172a;">
           <label style="font-size:12px;font-weight:600;color:#334155;display:block;">
             Screenshot / Evidence (optional)
-            <input id="vz-appeal-image" type="file" accept="image/*" style="display:block;margin-top:6px;font-size:12px;color:#0f172a;" />
+            <input id="vz-appeal-image" type="file" accept="image/*" style="display:block;width:100%;margin-top:6px;padding:8px;border-radius:10px;border:1px solid #cbd5e1;background:#ffffff;font-size:12px;color:#0f172a;box-sizing:border-box;" />
           </label>
+          <div id="vz-appeal-preview-wrap" style="display:none;margin-top:10px;">
+            <div style="position:relative;border:1.5px dashed #3b82f6;border-radius:12px;padding:8px;background:#ffffff;">
+              <span style="position:absolute;top:-5px;left:-5px;width:11px;height:11px;border-radius:999px;background:#2563eb;border:2px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.2);"></span>
+              <span style="position:absolute;top:-5px;right:-5px;width:11px;height:11px;border-radius:999px;background:#2563eb;border:2px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.2);"></span>
+              <span style="position:absolute;bottom:-5px;left:-5px;width:11px;height:11px;border-radius:999px;background:#2563eb;border:2px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.2);"></span>
+              <span style="position:absolute;bottom:-5px;right:-5px;width:11px;height:11px;border-radius:999px;background:#2563eb;border:2px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.2);"></span>
+              <img id="vz-appeal-preview-img" alt="Selected evidence preview" style="display:block;width:100%;max-height:220px;object-fit:contain;border-radius:8px;background:#f1f5f9;" />
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;">
+              <span id="vz-appeal-preview-name" style="font-size:11px;color:#475569;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+              <button type="button" id="vz-appeal-clear-img" style="border:1px solid #cbd5e1;background:#ffffff;color:#b91c1c;border-radius:8px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0;">Remove</button>
+            </div>
+          </div>
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;">
           <button type="button" id="vz-appeal-cancel" style="border:1px solid #cbd5e1;background:#ffffff;color:#334155;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer;">Cancel</button>
@@ -663,7 +676,55 @@ export function mountSettings(container, options = {}) {
   let activeSubView = null;
   let statusMessage = "";
   let appealState = { open: false, message: "", targetType: "account", targetId: "", targetLabel: "" };
+  let appealPreviewUrl = "";
   let moderationFetchedForUid = "";
+
+  const setBottomNavHiddenForKeyboard = (hidden) => {
+    const selectors = [
+      "#vz-bottom-nav",
+      ".vz-bottom-nav",
+      ".bottom-nav",
+      "nav[data-bottom-nav]",
+      "[data-role='bottom-nav']"
+    ];
+    for (const sel of selectors) {
+      document.querySelectorAll(sel).forEach((el) => {
+        const node = /** @type {HTMLElement} */ (el);
+        if (hidden) {
+          if (!node.dataset.vzPrevDisplay) node.dataset.vzPrevDisplay = node.style.display || "";
+          node.style.display = "none";
+        } else if ("vzPrevDisplay" in node.dataset) {
+          node.style.display = node.dataset.vzPrevDisplay;
+          delete node.dataset.vzPrevDisplay;
+        }
+      });
+    }
+    window.dispatchEvent(
+      new CustomEvent("vezlivo:keyboard-visibility", { detail: { open: Boolean(hidden) } })
+    );
+  };
+
+  const resetAppealPreview = (fileEl = null) => {
+    if (appealPreviewUrl && appealPreviewUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(appealPreviewUrl);
+    }
+    appealPreviewUrl = "";
+    if (fileEl) fileEl.value = "";
+    const wrap = /** @type {HTMLElement | null} */ (container.querySelector("#vz-appeal-preview-wrap"));
+    const img = /** @type {HTMLImageElement | null} */ (container.querySelector("#vz-appeal-preview-img"));
+    const nameEl = /** @type {HTMLElement | null} */ (container.querySelector("#vz-appeal-preview-name"));
+    if (img) img.removeAttribute("src");
+    if (nameEl) nameEl.textContent = "";
+    if (wrap) wrap.style.display = "none";
+  };
+
+  const syncViewportKeyboardGuard = () => {
+    const form = container.querySelector("#vz-appeal-form");
+    const hasFormFocus = Boolean(form && form.contains(document.activeElement));
+    const vv = window.visualViewport;
+    const viewportShrunk = Boolean(vv && window.innerHeight - vv.height > 120);
+    setBottomNavHiddenForKeyboard(hasFormFocus || viewportShrunk);
+  };
 
   const fetchMyModeration = async (user, force = false) => {
     const uid = resolveUserUid(user);
@@ -729,10 +790,13 @@ export function mountSettings(container, options = {}) {
           const textarea = /** @type {HTMLTextAreaElement | null} */ (container.querySelector("#vz-appeal-reason"));
           form?.scrollIntoView({ behavior: "instant", block: "start" });
           textarea?.focus({ preventScroll: true });
+          syncViewportKeyboardGuard();
         });
       };
 
       container.querySelector("#vz-sub-back")?.addEventListener("click", () => {
+        resetAppealPreview();
+        setBottomNavHiddenForKeyboard(false);
         activeSubView = null;
         appealState = { open: false, message: "", targetType: "account", targetId: "", targetLabel: "" };
         statusMessage = "";
@@ -763,6 +827,7 @@ export function mountSettings(container, options = {}) {
 
       container.querySelectorAll("[data-open-appeal-box]").forEach((btn) => {
         btn.addEventListener("click", () => {
+          resetAppealPreview();
           appealState = { open: true, message: "", targetType: "account", targetId: "", targetLabel: "" };
           render();
           focusAppealForm();
@@ -773,6 +838,7 @@ export function mountSettings(container, options = {}) {
         btn.addEventListener("click", () => {
           const targetId = btn.getAttribute("data-appeal-video-id") || "";
           const targetLabel = btn.getAttribute("data-appeal-video-title") || targetId;
+          resetAppealPreview();
           appealState = {
             open: true,
             message: `Appealing restricted video: ${targetId}`,
@@ -785,15 +851,49 @@ export function mountSettings(container, options = {}) {
         });
       });
 
+      const appealForm = /** @type {HTMLFormElement | null} */ (container.querySelector("#vz-appeal-form"));
+      const fileEl = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-appeal-image"));
+
+      fileEl?.addEventListener("change", () => {
+        const file = fileEl.files?.[0] || null;
+        if (!file) {
+          resetAppealPreview(fileEl);
+          return;
+        }
+        if (appealPreviewUrl && appealPreviewUrl.startsWith("blob:")) {
+          URL.revokeObjectURL(appealPreviewUrl);
+        }
+        appealPreviewUrl = URL.createObjectURL(file);
+        const wrap = /** @type {HTMLElement | null} */ (container.querySelector("#vz-appeal-preview-wrap"));
+        const img = /** @type {HTMLImageElement | null} */ (container.querySelector("#vz-appeal-preview-img"));
+        const nameEl = /** @type {HTMLElement | null} */ (container.querySelector("#vz-appeal-preview-name"));
+        if (img) img.src = appealPreviewUrl;
+        if (nameEl) nameEl.textContent = file.name;
+        if (wrap) wrap.style.display = "block";
+      });
+
+      container.querySelector("#vz-appeal-clear-img")?.addEventListener("click", () => {
+        resetAppealPreview(fileEl);
+      });
+
+      appealForm?.addEventListener("focusin", () => {
+        setBottomNavHiddenForKeyboard(true);
+      });
+
+      appealForm?.addEventListener("focusout", () => {
+        requestAnimationFrame(() => syncViewportKeyboardGuard());
+      });
+
       container.querySelector("#vz-appeal-cancel")?.addEventListener("click", () => {
+        resetAppealPreview(fileEl);
+        setBottomNavHiddenForKeyboard(false);
         appealState = { open: false, message: "", targetType: "account", targetId: "", targetLabel: "" };
         render();
       });
 
-      container.querySelector("#vz-appeal-form")?.addEventListener("submit", async (e) => {
+      appealForm?.addEventListener("submit", async (e) => {
         e.preventDefault();
         const reasonEl = /** @type {HTMLTextAreaElement | null} */ (container.querySelector("#vz-appeal-reason"));
-        const fileEl = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-appeal-image"));
         const reason = String(reasonEl?.value || "").trim();
         if (!reason) return;
 
@@ -844,6 +944,8 @@ export function mountSettings(container, options = {}) {
             }
             void fetchMyModeration(user, true);
           }
+          resetAppealPreview(fileEl);
+          setBottomNavHiddenForKeyboard(false);
           appealState = {
             ...appealState,
             open: true,
@@ -859,6 +961,7 @@ export function mountSettings(container, options = {}) {
       return;
     }
 
+    setBottomNavHiddenForKeyboard(false);
     let bodyHtml = "";
     if (activeSubView === "blocked") {
       bodyHtml = `
@@ -1006,6 +1109,7 @@ export function mountSettings(container, options = {}) {
       return;
     }
 
+    setBottomNavHiddenForKeyboard(false);
     const displayName = user?.name || "Member";
     const rawHandle = String(user?.handle || user?.email?.split("@")[0] || "member").replace(/^@+/, "");
     const avatarUrl = getUserAvatarUrl(user);
@@ -1217,6 +1321,7 @@ export function mountSettings(container, options = {}) {
   window.addEventListener("vezlivo:account-hydrated", onHydrated);
   window.addEventListener("vezlivo:restricted-videos", onRestrictedVideosEvent);
   window.addEventListener("vezlivo:appeal-updated", onAppealUpdated);
+  window.visualViewport?.addEventListener("resize", syncViewportKeyboardGuard);
 }
 
 function countsOr(counts) {
