@@ -38,6 +38,18 @@ let sessionModeration = null;
 let sessionRestrictedVideos = [];
 let sessionAppealedVideoIds = new Set();
 
+function isOwnerUser(user) {
+  const email = String(
+    user?.email ||
+      readStoredSession?.()?.email ||
+      window.vezlivoSession?.email ||
+      ""
+  )
+    .trim()
+    .toLowerCase();
+  return Boolean(email && email === OWNER_EMAIL.toLowerCase());
+}
+
 function getActiveUidForStorage() {
   const stored = readStoredSession?.() || null;
   return String(
@@ -271,7 +283,6 @@ function normalizeModerationRecord(raw, user) {
       ? Math.max(0, Math.min(MAX_STRIKES, Math.floor(previewRaw)))
       : null;
 
-  // Video restrictions do NOT count as account strikes.
   const strikes =
     previewStrikes !== null
       ? previewStrikes
@@ -679,6 +690,24 @@ export function mountSettings(container, options = {}) {
   let appealPreviewUrl = "";
   let moderationFetchedForUid = "";
 
+  // Admin Moderation Console state (owner-only)
+  let adminTab = "appeals"; // "appeals" | "reports"
+  let adminLoading = false;
+  let adminError = "";
+  let adminStatus = "";
+  let adminAppeals = [];
+  let adminReports = [];
+  const adminEvidenceBlobUrls = new Map(); // appealId -> blobUrl
+  let adminLightboxUrl = "";
+
+  const clearAdminEvidenceBlobs = () => {
+    for (const url of adminEvidenceBlobUrls.values()) {
+      if (url && url.startsWith("blob:")) URL.revokeObjectURL(url);
+    }
+    adminEvidenceBlobUrls.clear();
+    adminLightboxUrl = "";
+  };
+
   const setBottomNavHiddenForKeyboard = (hidden) => {
     const selectors = [
       "#vz-bottom-nav",
@@ -755,7 +784,350 @@ export function mountSettings(container, options = {}) {
     }
   };
 
+  const loadAdminEvidenceImage = async (appealId, user) => {
+    const id = String(appealId || "").trim();
+    if (!id || adminEvidenceBlobUrls.has(id)) return;
+    const token = String(getStoredAuthToken?.() || user?.token || "").trim();
+    const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+    if (!token || !base) return;
+
+    try {
+      const res = await fetch(`${base}/admin/appeals/${encodeURIComponent(id)}/evidence`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      adminEvidenceBlobUrls.set(id, blobUrl);
+      const img = /** @type {HTMLImageElement | null} */ (
+        container.querySelector(`[data-admin-evidence-img="${CSS.escape(id)}"]`)
+      );
+      if (img && container.isConnected) {
+        img.src = blobUrl;
+        img.style.display = "block";
+      }
+    } catch (_) {}
+  };
+
+  const fetchAdminQueue = async (user) => {
+    if (!isOwnerUser(user)) {
+      adminError = "Admin access is restricted to the owner account.";
+      render();
+      return;
+    }
+    const token = String(getStoredAuthToken?.() || user?.token || "").trim();
+    const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+    if (!token || !base) {
+      adminError = "Missing backend URL or auth token.";
+      render();
+      return;
+    }
+
+    adminLoading = true;
+    adminError = "";
+    render();
+
+    try {
+      const res = await fetch(`${base}/admin/moderation-queue`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        adminError = data?.error || `Failed to load queue (${res.status}).`;
+        adminLoading = false;
+        render();
+        return;
+      }
+      adminAppeals = Array.isArray(data.appeals) ? data.appeals : [];
+      adminReports = Array.isArray(data.reports) ? data.reports : [];
+      adminLoading = false;
+      render();
+
+      for (const ap of adminAppeals) {
+        const key = ap.evidenceKey ?? ap.evidence_key;
+        if (key && ap.id) void loadAdminEvidenceImage(ap.id, user);
+      }
+    } catch (_) {
+      adminError = "Network error loading moderation queue.";
+      adminLoading = false;
+      render();
+    }
+  };
+
+  const submitAppealDecision = async (appealId, decision, user) => {
+    const token = String(getStoredAuthToken?.() || user?.token || "").trim();
+    const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+    if (!token || !base || !appealId) return;
+
+    const noteInput = /** @type {HTMLInputElement | null} */ (
+      container.querySelector(`[data-appeal-note="${CSS.escape(appealId)}"]`)
+    );
+    const note = String(noteInput?.value || "").trim();
+
+    adminStatus = "";
+    adminError = "";
+    try {
+      const res = await fetch(`${base}/admin/appeals/${encodeURIComponent(appealId)}/decision`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ decision, note })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        adminError = data?.error || `Decision failed (${res.status}).`;
+        render();
+        return;
+      }
+      adminStatus = `Appeal ${decision}.`;
+      await fetchAdminQueue(user);
+    } catch (_) {
+      adminError = "Network error submitting appeal decision.";
+      render();
+    }
+  };
+
+  const submitReportDecision = async (reportId, action, user) => {
+    const token = String(getStoredAuthToken?.() || user?.token || "").trim();
+    const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+    if (!token || !base || !reportId) return;
+
+    const noteInput = /** @type {HTMLInputElement | null} */ (
+      container.querySelector(`[data-report-note="${CSS.escape(reportId)}"]`)
+    );
+    const note = String(noteInput?.value || "").trim();
+
+    adminStatus = "";
+    adminError = "";
+    try {
+      const res = await fetch(`${base}/admin/reports/${encodeURIComponent(reportId)}/decision`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ action, note })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        adminError = data?.error || `Report action failed (${res.status}).`;
+        render();
+        return;
+      }
+      adminStatus = `Report updated (${action}).`;
+      await fetchAdminQueue(user);
+    } catch (_) {
+      adminError = "Network error submitting report decision.";
+      render();
+    }
+  };
+
+  const renderAdminConsole = (user) => {
+    if (!isOwnerUser(user)) {
+      return `
+        <section style="min-height:100dvh;background:#050409;color:#fff;padding:16px;font-family:system-ui,-apple-system,sans-serif;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+            <button id="vz-admin-back" type="button" style="background:none;border:none;color:#fff;font-size:24px;cursor:pointer;">‹</button>
+            <h2 style="margin:0;font-size:18px;font-weight:800;">Admin Console</h2>
+            <span style="width:28px;"></span>
+          </div>
+          <div style="padding:16px;border-radius:14px;background:#1b1018;border:1px solid rgba(251,113,133,0.35);color:#fda4af;">
+            Access denied. This screen is only available to the owner account.
+          </div>
+        </section>
+      `;
+    }
+
+    const appealsHtml = adminAppeals.length
+      ? adminAppeals
+          .map((ap) => {
+            const id = String(ap.id || "");
+            const status = String(ap.status || "pending").toLowerCase();
+            const evidenceKey = ap.evidenceKey ?? ap.evidence_key ?? "";
+            const blobUrl = adminEvidenceBlobUrls.get(id) || "";
+            const targetType = ap.targetType ?? ap.target_type ?? "account";
+            const targetId = ap.targetId ?? ap.target_id ?? "";
+            return `
+              <div style="background:#0d0b14;border:1px solid rgba(255,255,255,0.1);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <strong style="font-size:14px;color:#fff;">${escapeHtml(targetType)}${targetId ? ` • ${escapeHtml(targetId)}` : ""}</strong>
+                  <span style="font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(168,85,247,0.2);color:#e9d5ff;">${escapeHtml(status)}</span>
+                </div>
+                <div style="font-size:12px;color:#9e95b8;">User: ${escapeHtml(ap.uid || "—")} • ${escapeHtml(formatDateShort(ap.createdAt ?? ap.created_at))}</div>
+                <div style="font-size:13px;color:#f5f3ff;background:rgba(255,255,255,0.04);padding:10px;border-radius:10px;">${escapeHtml(ap.reason || "")}</div>
+                ${
+                  evidenceKey
+                    ? `
+                      <div>
+                        <div style="font-size:11px;color:#b8b0cc;margin-bottom:6px;">Evidence: ${escapeHtml(evidenceKey)}</div>
+                        <img
+                          data-admin-evidence-img="${escapeHtml(id)}"
+                          data-admin-open-lightbox="${escapeHtml(id)}"
+                          ${blobUrl ? `src="${escapeHtml(blobUrl)}"` : ""}
+                          alt="Appeal evidence"
+                          style="display:${blobUrl ? "block" : "none"};width:100%;max-height:240px;object-fit:contain;border-radius:12px;background:#161322;border:1px solid rgba(255,255,255,0.12);cursor:zoom-in;"
+                        />
+                      </div>
+                    `
+                    : `<div style="font-size:11px;color:#7c7296;">No screenshot attached.</div>`
+                }
+                <input
+                  type="text"
+                  data-appeal-note="${escapeHtml(id)}"
+                  placeholder="Optional admin note..."
+                  value="${escapeHtml(ap.adminNote ?? ap.admin_note ?? "")}"
+                  style="height:38px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#151220;color:#fff;padding:0 10px;font-size:13px;"
+                />
+                <div style="display:flex;gap:8px;justify-content:flex-end;">
+                  <button type="button" data-appeal-decision="${escapeHtml(id)}" data-decision="rejected"
+                    style="border:1px solid rgba(251,113,133,0.4);background:rgba(251,113,133,0.14);color:#fda4af;border-radius:10px;padding:8px 14px;font-weight:700;cursor:pointer;">Reject</button>
+                  <button type="button" data-appeal-decision="${escapeHtml(id)}" data-decision="approved"
+                    style="border:none;background:#16a34a;color:#fff;border-radius:10px;padding:8px 14px;font-weight:700;cursor:pointer;">Approve</button>
+                </div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div style="color:#9e95b8;font-size:13px;padding:12px 0;">No appeals in queue.</div>`;
+
+    const reportsHtml = adminReports.length
+      ? adminReports
+          .map((rep) => {
+            const id = String(rep.id || "");
+            const status = String(rep.status || "pending").toLowerCase();
+            const targetType = rep.targetType ?? rep.target_type ?? "account";
+            const targetId = rep.targetId ?? rep.target_id ?? "";
+            const reporterUid = rep.reporterUid ?? rep.reporter_uid ?? "";
+            return `
+              <div style="background:#0d0b14;border:1px solid rgba(255,255,255,0.1);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <strong style="font-size:14px;color:#fff;">Reported ${escapeHtml(targetType)}: ${escapeHtml(targetId)}</strong>
+                  <span style="font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(250,204,21,0.16);color:#fde047;">${escapeHtml(status)}</span>
+                </div>
+                <div style="font-size:12px;color:#9e95b8;">Reporter: ${escapeHtml(reporterUid || "—")} • ${escapeHtml(formatDateShort(rep.createdAt ?? rep.created_at))}</div>
+                <div style="font-size:13px;color:#f5f3ff;background:rgba(255,255,255,0.04);padding:10px;border-radius:10px;">${escapeHtml(rep.reason || "")}</div>
+                <input
+                  type="text"
+                  data-report-note="${escapeHtml(id)}"
+                  placeholder="Optional admin note..."
+                  style="height:38px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#151220;color:#fff;padding:0 10px;font-size:13px;"
+                />
+                <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                  <button type="button" data-report-decision="${escapeHtml(id)}" data-action="dismiss"
+                    style="border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fff;border-radius:10px;padding:8px 12px;font-weight:700;cursor:pointer;">Dismiss</button>
+                  <button type="button" data-report-decision="${escapeHtml(id)}" data-action="warn"
+                    style="border:none;background:#ca8a04;color:#fff;border-radius:10px;padding:8px 12px;font-weight:700;cursor:pointer;">Warn</button>
+                  <button type="button" data-report-decision="${escapeHtml(id)}" data-action="strike"
+                    style="border:none;background:#dc2626;color:#fff;border-radius:10px;padding:8px 12px;font-weight:700;cursor:pointer;">Strike</button>
+                </div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div style="color:#9e95b8;font-size:13px;padding:12px 0;">No reports in queue.</div>`;
+
+    const lightboxHtml = adminLightboxUrl
+      ? `
+        <div id="vz-admin-lightbox" style="position:fixed;inset:0;z-index:999;background:rgba(0,0,0,0.9);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;">
+          <button id="vz-admin-lightbox-close" type="button" style="align-self:flex-end;margin-bottom:10px;border:none;background:#fff;color:#0f172a;border-radius:999px;padding:8px 14px;font-weight:800;cursor:pointer;">Close</button>
+          <img src="${escapeHtml(adminLightboxUrl)}" alt="Evidence full view" style="max-width:100%;max-height:82dvh;object-fit:contain;border-radius:12px;" />
+        </div>
+      `
+      : "";
+
+    container.innerHTML = `
+      <section style="min-height:100dvh;background:#050409;color:#fff;padding:14px 14px 96px;font-family:system-ui,-apple-system,sans-serif;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+          <button id="vz-admin-back" type="button" style="background:none;border:none;color:#fff;font-size:24px;cursor:pointer;padding:2px 6px;">‹</button>
+          <h2 style="margin:0;font-size:18px;font-weight:800;">Admin Console</h2>
+          <button id="vz-admin-refresh" type="button" style="border:1px solid rgba(168,85,247,0.45);background:rgba(124,58,237,0.22);color:#e9d5ff;border-radius:10px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;">Refresh</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px;">
+          <button type="button" data-admin-tab="appeals"
+            style="height:40px;border-radius:12px;border:none;font-weight:700;cursor:pointer;background:${adminTab === "appeals" ? "#7c3aed" : "#14111f"};color:#fff;">
+            Appeals (${adminAppeals.length})
+          </button>
+          <button type="button" data-admin-tab="reports"
+            style="height:40px;border-radius:12px;border:none;font-weight:700;cursor:pointer;background:${adminTab === "reports" ? "#7c3aed" : "#14111f"};color:#fff;">
+            Reports (${adminReports.length})
+          </button>
+        </div>
+
+        ${adminError ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:12px;background:rgba(220,38,38,0.18);border:1px solid rgba(251,113,133,0.45);color:#fda4af;font-size:13px;">${escapeHtml(adminError)}</div>` : ""}
+        ${adminStatus ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:12px;background:rgba(22,163,74,0.18);border:1px solid rgba(74,222,128,0.45);color:#86efac;font-size:13px;">${escapeHtml(adminStatus)}</div>` : ""}
+
+        ${
+          adminLoading
+            ? `<div style="color:#b8b0cc;font-size:14px;padding:24px 0;text-align:center;">Loading moderation queue...</div>`
+            : `<div style="display:flex;flex-direction:column;gap:12px;">${adminTab === "appeals" ? appealsHtml : reportsHtml}</div>`
+        }
+        ${lightboxHtml}
+      </section>
+    `;
+
+    container.querySelector("#vz-admin-back")?.addEventListener("click", () => {
+      clearAdminEvidenceBlobs();
+      activeSubView = null;
+      adminError = "";
+      adminStatus = "";
+      render();
+    });
+
+    container.querySelector("#vz-admin-refresh")?.addEventListener("click", () => {
+      void fetchAdminQueue(user);
+    });
+
+    container.querySelectorAll("[data-admin-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextTab = btn.getAttribute("data-admin-tab");
+        if (nextTab === "appeals" || nextTab === "reports") {
+          adminTab = nextTab;
+          render();
+        }
+      });
+    });
+
+    container.querySelectorAll("[data-admin-open-lightbox]").forEach((img) => {
+      img.addEventListener("click", () => {
+        const id = img.getAttribute("data-admin-open-lightbox") || "";
+        const url = adminEvidenceBlobUrls.get(id) || "";
+        if (!url) return;
+        adminLightboxUrl = url;
+        render();
+      });
+    });
+
+    container.querySelector("#vz-admin-lightbox-close")?.addEventListener("click", () => {
+      adminLightboxUrl = "";
+      render();
+    });
+
+    container.querySelectorAll("[data-appeal-decision]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const appealId = btn.getAttribute("data-appeal-decision") || "";
+        const decision = btn.getAttribute("data-decision") || "rejected";
+        void submitAppealDecision(appealId, decision, user);
+      });
+    });
+
+    container.querySelectorAll("[data-report-decision]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const reportId = btn.getAttribute("data-report-decision") || "";
+        const action = btn.getAttribute("data-action") || "dismiss";
+        void submitReportDecision(reportId, action, user);
+      });
+    });
+  };
+
   const renderSubView = (pref, user) => {
+    if (activeSubView === "admin") {
+      renderAdminConsole(user);
+      return;
+    }
+
     const isSafety = activeSubView === "safety";
     const titleMap = {
       security: "Account Security",
@@ -1109,10 +1481,12 @@ export function mountSettings(container, options = {}) {
       return;
     }
 
+    clearAdminEvidenceBlobs();
     setBottomNavHiddenForKeyboard(false);
     const displayName = user?.name || "Member";
     const rawHandle = String(user?.handle || user?.email?.split("@")[0] || "member").replace(/^@+/, "");
     const avatarUrl = getUserAvatarUrl(user);
+    const showAdminRow = isOwnerUser(user);
 
     const switchAccounts = [
       { name: displayName, handle: `@${rawHandle}`, avatar: avatarUrl, active: true }
@@ -1194,7 +1568,10 @@ export function mountSettings(container, options = {}) {
         ${renderSection(
           "Support",
           renderRow({ dataAction: "help", icon: "❓", title: "Help Centre", subtitle: "Get help or report a problem" }) +
-            renderRow({ dataAction: "about", icon: "ℹ", title: "About", subtitle: "App info and terms" })
+            renderRow({ dataAction: "about", icon: "ℹ", title: "About", subtitle: "App info and terms" }) +
+            (showAdminRow
+              ? renderRow({ dataAction: "admin", icon: "⚖", title: "Admin Console", subtitle: "Review reports, appeals & evidence" })
+              : "")
         )}
 
         <div style="margin-top:16px;">
@@ -1267,13 +1644,19 @@ export function mountSettings(container, options = {}) {
         }
         activeSubView = action;
         statusMessage = "";
+        adminError = "";
+        adminStatus = "";
         render();
+        if (action === "admin") {
+          void fetchAdminQueue(user);
+        }
       });
     });
     container.querySelector("#settings-logout-btn")?.addEventListener("click", async () => {
       const uid = resolveUserUid(sessionUser);
       await logoutAccount();
       writePersistedRestrictedVideos([], uid);
+      clearAdminEvidenceBlobs();
       sessionUser = null;
       sessionModeration = null;
       sessionRestrictedVideos = [];
