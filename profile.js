@@ -248,6 +248,132 @@ function isSafeGradient(val) {
   return /^(linear-gradient|radial-gradient)\([^;()]*(?:\([^)]*\)[^;()]*)*\)$/i.test(s);
 }
 
+function isCommentsDrawerOpen() {
+  if (typeof document === "undefined") return false;
+  if (document.body?.classList?.contains("comments-open")) return true;
+  if (document.getElementById("vz-profile-comments-sheet")) return true;
+  const backdrops = document.querySelectorAll(
+    "[data-comments-backdrop], .comments-backdrop, .vz-comments-backdrop, #comments-backdrop"
+  );
+  for (const el of backdrops) {
+    const style = window.getComputedStyle(el);
+    if (style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity || 1) > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } = {}) {
+  if (typeof document === "undefined" || !entry) return;
+  document.getElementById("vz-profile-comments-sheet")?.remove();
+
+  const comments = Array.isArray(entry.commentsList)
+    ? [...filterComments(entry.commentsList)]
+    : [];
+  const authorName =
+    user?.name || savedProfile?.name || sessionState.user?.name || "Member";
+
+  const overlay = document.createElement("div");
+  overlay.id = "vz-profile-comments-sheet";
+  overlay.style.cssText = [
+    "position:fixed",
+    "inset:0",
+    "z-index:10020",
+    "background:rgba(0,0,0,0.6)",
+    "display:flex",
+    "align-items:flex-end",
+    "justify-content:center"
+  ].join(";");
+
+  const sheet = document.createElement("div");
+  sheet.style.cssText = [
+    "width:100%",
+    "max-width:560px",
+    "max-height:72dvh",
+    "background:#111113",
+    "color:#fff",
+    "border-radius:18px 18px 0 0",
+    "display:flex",
+    "flex-direction:column",
+    "overflow:hidden"
+  ].join(";");
+
+  const closeSheet = () => {
+    window.removeEventListener("keydown", onKey);
+    overlay.remove();
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") closeSheet();
+  };
+  window.addEventListener("keydown", onKey);
+
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) closeSheet();
+  });
+
+  sheet.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid rgba(255,255,255,0.12);">
+      <strong data-cs-title="1" style="font-size:15px;">Comments (${comments.length})</strong>
+      <button type="button" data-cs-close="1" aria-label="Close comments" style="background:none;border:none;color:#fff;font-size:20px;cursor:pointer;padding:2px 6px;">✕</button>
+    </div>
+    <div data-cs-list="1" style="flex:1;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:10px;">
+      ${
+        comments.length
+          ? comments
+              .map(
+                (c) => `
+            <div style="padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.06);">
+              <div style="font-size:12px;font-weight:700;color:#e4e4e7;">${escapeHtml(c.author || c.user || "Member")}</div>
+              <div style="font-size:13px;color:#d4d4d8;margin-top:2px;white-space:pre-wrap;">${escapeHtml(c.text || c.body || "")}</div>
+            </div>
+          `
+              )
+              .join("")
+          : `<div style="color:#a1a1aa;font-size:13px;padding:18px 0;text-align:center;">No comments yet. Be the first to comment.</div>`
+      }
+    </div>
+    <form data-cs-form="1" style="display:flex;gap:8px;padding:10px 14px;border-top:1px solid rgba(255,255,255,0.12);background:#09090b;">
+      <input type="text" data-cs-input="1" placeholder="Add a comment..." style="flex:1;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:#18181b;color:#fff;padding:10px 14px;font-size:13px;outline:none;" />
+      <button type="submit" style="border:none;border-radius:999px;background:#2563eb;color:#fff;font-weight:700;font-size:13px;padding:0 16px;cursor:pointer;">Post</button>
+    </form>
+  `;
+
+  overlay.appendChild(sheet);
+  document.body.appendChild(overlay);
+
+  const listEl = sheet.querySelector("[data-cs-list='1']");
+  const titleEl = sheet.querySelector("[data-cs-title='1']");
+  const formEl = /** @type {HTMLFormElement | null} */ (sheet.querySelector("[data-cs-form='1']"));
+  const inputEl = /** @type {HTMLInputElement | null} */ (sheet.querySelector("[data-cs-input='1']"));
+
+  sheet.querySelector("[data-cs-close='1']")?.addEventListener("click", closeSheet);
+
+  formEl?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = (inputEl?.value || "").trim();
+    if (!text) return;
+    const newComment = { author: authorName, text, createdAt: Date.now() };
+    comments.push(newComment);
+    entry.commentsList = [...comments];
+    entry.commentsCount = comments.length;
+    if (titleEl) titleEl.textContent = `Comments (${comments.length})`;
+    if (listEl) {
+      if (comments.length === 1) listEl.innerHTML = "";
+      const row = document.createElement("div");
+      row.style.cssText = "padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.06);";
+      row.innerHTML = `
+        <div style="font-size:12px;font-weight:700;color:#e4e4e7;">${escapeHtml(authorName)}</div>
+        <div style="font-size:13px;color:#d4d4d8;margin-top:2px;white-space:pre-wrap;">${escapeHtml(text)}</div>
+      `;
+      listEl.appendChild(row);
+      listEl.scrollTop = listEl.scrollHeight;
+    }
+    if (inputEl) inputEl.value = "";
+    onCountChange?.(comments.length);
+  });
+}
+
 async function toggleProfileVideoLikeBackend(item, { uid, token }) {
   const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
   if (!base || !token) return null;
@@ -348,6 +474,7 @@ function openProfileVideoModal(
     }
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("vezlivo:route-change", onRouteChange);
+    document.getElementById("vz-profile-comments-sheet")?.remove();
     track.querySelectorAll("video").forEach((v) => {
       try {
         v.pause();
@@ -388,7 +515,7 @@ function openProfileVideoModal(
 
     let liked = Boolean(entry.liked);
     let likeCount = Math.max(0, Number(entry.likes ?? 0));
-    const commentCount = Math.max(0, Number(entry.commentsList?.length ?? entry.commentsCount ?? 0));
+    let commentCount = Math.max(0, Number(entry.commentsList?.length ?? entry.commentsCount ?? 0));
     let shareCount = Math.max(0, Number(entry.shares ?? 0));
     const viewsCount = Number(entry.views ?? likeCount);
     let likeBusy = false;
@@ -485,6 +612,7 @@ function openProfileVideoModal(
     const vid = /** @type {HTMLVideoElement | null} */ (slide.querySelector("[data-pv-video='1']"));
     const likeIconEl = slide.querySelector("[data-pv-like-icon='1']");
     const likeCountEl = slide.querySelector("[data-pv-like-count='1']");
+    const commentCountEl = slide.querySelector("[data-pv-comment-count='1']");
     const shareCountEl = slide.querySelector("[data-pv-share-count='1']");
 
     const paintLike = () => {
@@ -540,12 +668,33 @@ function openProfileVideoModal(
       }
     });
 
-    slide.querySelector("[data-pv-comment='1']")?.addEventListener("click", () => {
+    slide.querySelector("[data-pv-comment='1']")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const onCountChange = (nextCount) => {
+        commentCount = Math.max(0, Number(nextCount || 0));
+        if (commentCountEl) commentCountEl.textContent = formatFavoriteCount(commentCount);
+      };
+
       if (typeof onOpenComments === "function") {
         onOpenComments(entry);
+      } else if (typeof window.vezlivoOpenComments === "function") {
+        window.vezlivoOpenComments({ item: entry, source: "profile" });
+      } else if (window.vezlivoComments && typeof window.vezlivoComments.open === "function") {
+        window.vezlivoComments.open({ item: entry, source: "profile" });
       } else {
-        window.dispatchEvent(new CustomEvent("vezlivo:open-comments", { detail: { item: entry } }));
+        window.dispatchEvent(
+          new CustomEvent("vezlivo:open-comments", {
+            detail: { item: entry, source: "profile" }
+          })
+        );
       }
+
+      setTimeout(() => {
+        if (!closed && !isCommentsDrawerOpen()) {
+          openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange });
+        }
+      }, 250);
     });
 
     slide.querySelector("[data-pv-share='1']")?.addEventListener("click", async () => {
