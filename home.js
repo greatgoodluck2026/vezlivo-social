@@ -66,6 +66,8 @@ let followedHandles = [];
 const deletedClipKeys = new Set();
 /** @type {Set<string>} */
 const deletedPostIds = new Set();
+/** @type {Map<string, { mode: string, actorRole: string, reason: string, moderatedAt: string }>} */
+const restrictedClipMeta = new Map();
 
 let activeTab = "For You";
 let homeMountSeq = 0;
@@ -143,8 +145,20 @@ function clipDedupeKey(item) {
   return `id:${String(item.id || "")}`;
 }
 
+function isClipRestricted(item) {
+  if (!item || typeof item !== "object") return false;
+  const status = String(item.status || item.moderationStatus || "").toLowerCase();
+  if (item.restricted === true || status === "restricted" || status === "removed_by_mod") {
+    return true;
+  }
+  const id = String(item.id || "").trim();
+  const dedupe = clipDedupeKey(item);
+  return Boolean((id && restrictedClipMeta.has(`id:${id}`)) || (dedupe && restrictedClipMeta.has(dedupe)));
+}
+
 function isClipDeleted(item) {
   if (!item || typeof item !== "object") return false;
+  if (isClipRestricted(item)) return true;
   const id = String(item.id || "").trim();
   const dedupe = clipDedupeKey(item);
   if (id && deletedClipKeys.has(`id:${id}`)) return true;
@@ -152,11 +166,15 @@ function isClipDeleted(item) {
   return false;
 }
 
-function rememberDeletedClip(item, fallbackId = "") {
+function rememberDeletedClip(item, fallbackId = "", restrictionMeta = null) {
   const id = String(item?.id || fallbackId || "").trim();
   const dedupe = clipDedupeKey(item);
   if (id) deletedClipKeys.add(`id:${id}`);
   if (dedupe) deletedClipKeys.add(dedupe);
+  if (restrictionMeta?.mode === "restricted") {
+    if (id) restrictedClipMeta.set(`id:${id}`, restrictionMeta);
+    if (dedupe) restrictedClipMeta.set(dedupe, restrictionMeta);
+  }
 }
 
 function mergeUniqueClips(primaryList = [], secondaryList = []) {
@@ -534,6 +552,11 @@ function isSameAccountAsCurrent(item) {
   return false;
 }
 
+function isModeratorActionOnOtherUser(item, currentUser) {
+  const actorEmail = normalizeEmail(currentUser?.email);
+  return actorEmail === OWNER_EMAIL && !isSameAccountAsCurrent(item);
+}
+
 function resolveIdentityProfile(item) {
   const uidKey = normalizeUid(item?.uid || item?.authorUid || item?.userId);
   if (uidKey && identityMap.has(`uid:${uidKey}`)) {
@@ -832,7 +855,7 @@ async function submitContentReport({ targetType, item, reason, details }) {
   return data;
 }
 
-async function deleteContentBackend({ kind, item, id }) {
+async function deleteContentBackend({ kind, item, id, mode = "deleted", reason = "" }) {
   const baseUrl = getBackendBaseSafe();
   if (!baseUrl) {
     throw new Error("Backend URL is not configured.");
@@ -859,8 +882,13 @@ async function deleteContentBackend({ kind, item, id }) {
   const res = await fetch(endpoint, {
     method: "DELETE",
     headers: {
+      "Content-Type": "application/json",
       Authorization: `Bearer ${token}`
-    }
+    },
+    body: JSON.stringify({
+      mode,
+      reason: reason || null
+    })
   });
 
   const data = await res.json().catch(() => ({}));
@@ -886,8 +914,15 @@ function openShareSheetModal({
   ).trim();
   const shareUrl = buildShareUrl(item);
   const allowDelete = canUserDeleteItem(item, currentUser);
+  const isModRestrict = allowDelete && isModeratorActionOnOtherUser(item, currentUser);
   const showReport = !allowDelete && typeof onReportItem === "function";
   const itemLabel = kind === "video" ? "video" : "post";
+  const actionButtonLabel = isModRestrict
+    ? `Restrict ${kind === "video" ? "Video" : "Post"} (Owner Black Tile)`
+    : `Delete ${kind === "video" ? "Video" : "Post"}`;
+  const confirmPrompt = isModRestrict
+    ? `Remove this ${itemLabel} from Home and mark it restricted (black card) on the owner's profile?`
+    : `Are you sure you want to delete this ${itemLabel}?`;
 
   const backdrop = document.createElement("div");
   backdrop.id = "vz-share-sheet-backdrop";
@@ -933,13 +968,18 @@ function openShareSheetModal({
       ${
         allowDelete
           ? `<button type="button" id="vz-share-delete-btn" style="width:100%;background:#dc2626;color:#fff;border:none;border-radius:12px;padding:11px 12px;font-weight:700;font-size:14px;cursor:pointer;margin-bottom:10px;">
-               Delete ${kind === "video" ? "Video" : "Post"}
+               ${actionButtonLabel}
              </button>
              <div id="vz-delete-confirm-box" style="display:none;background:rgba(220,38,38,0.12);border:1px solid rgba(248,113,113,0.45);border-radius:12px;padding:12px;margin-bottom:10px;">
-               <div style="font-size:14px;font-weight:600;color:#fecaca;margin-bottom:10px;">Are you sure you want to delete this ${itemLabel}?</div>
+               <div style="font-size:14px;font-weight:600;color:#fecaca;margin-bottom:10px;">${confirmPrompt}</div>
+               ${
+                 isModRestrict
+                   ? `<input type="text" id="vz-delete-reason" maxlength="200" placeholder="Reason shown on owner's profile (optional)" style="width:100%;box-sizing:border-box;background:#0f131a;color:#f9fafb;border:1px solid rgba(255,255,255,0.18);border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:10px;" />`
+                   : ""
+               }
                <div style="display:flex;gap:8px;">
                  <button type="button" id="vz-delete-cancel-btn" style="flex:1;background:#374151;color:#fff;border:none;border-radius:10px;padding:9px 10px;font-weight:600;font-size:13px;cursor:pointer;">Cancel</button>
-                 <button type="button" id="vz-delete-confirm-btn" style="flex:1;background:#dc2626;color:#fff;border:none;border-radius:10px;padding:9px 10px;font-weight:700;font-size:13px;cursor:pointer;">Confirm Delete</button>
+                 <button type="button" id="vz-delete-confirm-btn" style="flex:1;background:#dc2626;color:#fff;border:none;border-radius:10px;padding:9px 10px;font-weight:700;font-size:13px;cursor:pointer;">${isModRestrict ? "Confirm Restrict" : "Confirm Delete"}</button>
                </div>
              </div>`
           : ""
@@ -1071,6 +1111,7 @@ function openShareSheetModal({
   const confirmBox = /** @type {HTMLElement | null} */ (backdrop.querySelector("#vz-delete-confirm-box"));
   const cancelDeleteBtn = /** @type {HTMLButtonElement | null} */ (backdrop.querySelector("#vz-delete-cancel-btn"));
   const confirmDeleteBtn = /** @type {HTMLButtonElement | null} */ (backdrop.querySelector("#vz-delete-confirm-btn"));
+  const deleteReasonEl = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#vz-delete-reason"));
 
   if (deleteBtn && confirmBox) {
     deleteBtn.addEventListener("click", () => {
@@ -1090,14 +1131,18 @@ function openShareSheetModal({
     confirmDeleteBtn.addEventListener("click", async () => {
       confirmDeleteBtn.disabled = true;
       if (cancelDeleteBtn) cancelDeleteBtn.disabled = true;
-      confirmDeleteBtn.textContent = "Deleting...";
+      confirmDeleteBtn.textContent = isModRestrict ? "Restricting..." : "Deleting...";
       try {
-        await onDeleteItem();
+        await onDeleteItem({
+          mode: isModRestrict ? "restricted" : "deleted",
+          actorRole: isModRestrict ? "moderator" : "owner",
+          reason: deleteReasonEl?.value?.trim() || ""
+        });
         closeSheet();
       } catch (err) {
         confirmDeleteBtn.disabled = false;
         if (cancelDeleteBtn) cancelDeleteBtn.disabled = false;
-        confirmDeleteBtn.textContent = "Confirm Delete";
+        confirmDeleteBtn.textContent = isModRestrict ? "Confirm Restrict" : "Confirm Delete";
         if (statusEl) {
           statusEl.style.color = "#fca5a5";
           statusEl.textContent =
@@ -2172,11 +2217,21 @@ function renderHomeExperience(
           reason,
           details
         }),
-      onDeleteItem: async () => {
-        await deleteContentBackend({ kind, item: currentItem, id });
+      onDeleteItem: async ({ mode = "deleted", actorRole = "owner", reason = "" } = {}) => {
+        await deleteContentBackend({ kind, item: currentItem, id, mode, reason });
+
+        const restrictionMeta =
+          mode === "restricted"
+            ? {
+                mode: "restricted",
+                actorRole,
+                reason: reason || "Restricted by moderator",
+                moderatedAt: new Date().toISOString()
+              }
+            : null;
 
         if (kind === "video") {
-          rememberDeletedClip(currentItem, id);
+          rememberDeletedClip(currentItem, id, restrictionMeta);
           clips = clips.filter((c) => String(c.id) !== String(id) && !isClipDeleted(c));
         } else {
           const cleanPostId = String(currentItem?.id || id || "").trim();
@@ -2187,7 +2242,15 @@ function renderHomeExperience(
         if (typeof window !== "undefined") {
           window.dispatchEvent(
             new CustomEvent("vezlivo:content-deleted", {
-              detail: { kind, id: String(id), item: currentItem }
+              detail: {
+                kind,
+                id: String(id),
+                item: currentItem,
+                mode,
+                actorRole,
+                restricted: mode === "restricted",
+                moderationReason: reason || null
+              }
             })
           );
         }
