@@ -19,6 +19,7 @@ const inflightCommentSubmits = new Set();
 const recentCommentSubmits = new Map();
 
 let activeViewportCleanup = null;
+let activeDragCleanup = null;
 let lockedScrollContainers = [];
 let vvRafId = 0;
 let lastVvSig = "";
@@ -140,6 +141,15 @@ function resolveActorProfile(fallbackUser) {
   });
 
   return { uid, name, avatar };
+}
+
+function resolveComposerPlaceholder(ownerUid, fallbackUser) {
+  const actor = resolveActorProfile(fallbackUser);
+  const cleanOwnerUid = String(ownerUid || "").trim();
+  const isOwner = Boolean(cleanOwnerUid && actor.uid && cleanOwnerUid === actor.uid);
+  return isOwner
+    ? `Add another comment as ${actor.name}...`
+    : `Comment as ${actor.name}`;
 }
 
 function formatRelativeTime(createdAt) {
@@ -491,6 +501,7 @@ function syncReplyBanner(panel) {
   if (!panel) return;
   const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
   const id = String(panel.getAttribute("data-id") || "").trim();
+  const ownerUid = String(panel.getAttribute("data-owner-uid") || "").trim();
   const key = `${kind}:${id}`;
   const target = activeReplyTarget.get(key);
   const composer = panel.querySelector(".vz-comments-composer");
@@ -502,8 +513,10 @@ function syncReplyBanner(panel) {
   if (!target) {
     banner?.remove();
     if (input) {
-      const actorName = resolveActorName(latestCommentBinding.options?.currentUser);
-      input.placeholder = `Comment as ${actorName}`;
+      input.placeholder = resolveComposerPlaceholder(
+        ownerUid,
+        latestCommentBinding.options?.currentUser
+      );
     }
     return;
   }
@@ -533,7 +546,10 @@ function buildPanelMarkup({
   isReel = false,
   elementId = ""
 }) {
-  const actorName = resolveActorName(latestCommentBinding.options?.currentUser);
+  const placeholder = resolveComposerPlaceholder(
+    ownerUid,
+    latestCommentBinding.options?.currentUser
+  );
   const sheetClasses = isReel
     ? "vz-comments-sheet vz-comments-sheet--reel"
     : "vz-comments-sheet";
@@ -583,7 +599,7 @@ function buildPanelMarkup({
             <input
               type="text"
               class="comment-input"
-              placeholder="Comment as ${escapeHtml(actorName)}"
+              placeholder="${escapeHtml(placeholder)}"
               enterkeyhint="send"
               autocomplete="off"
               autocorrect="off"
@@ -748,63 +764,74 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   const composer = /** @type {HTMLElement | null} */ (panelEl.querySelector(".vz-comments-composer"));
   const isExternal = panelEl.getAttribute("data-external-sheet") === "1";
 
+  const viewport = window.visualViewport;
+  const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
+  const vvHeight = viewport ? Math.round(viewport.height) : window.innerHeight;
+
   if (isExternal) {
-    const viewport = window.visualViewport;
-    const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
-    const vvHeight = viewport ? Math.round(viewport.height) : window.innerHeight;
+    const customTop = Number(panelEl.dataset.sheetTopPx);
+    const topPx = Number.isFinite(customTop) ? Math.max(vvTop, customTop) : vvTop;
+    const heightPx = Math.max(240, vvTop + vvHeight - topPx);
 
     panelEl.classList.remove("vz-keyboard-open");
-    panelEl.style.display = "flex";
-    panelEl.style.position = "fixed";
-    panelEl.style.top = `${vvTop}px`;
-    panelEl.style.left = "0";
-    panelEl.style.right = "0";
-    panelEl.style.bottom = "auto";
-    panelEl.style.width = "100%";
-    panelEl.style.height = `${vvHeight}px`;
-    panelEl.style.zIndex = "100000";
-    panelEl.style.visibility = "visible";
-    panelEl.style.opacity = "1";
-    panelEl.style.pointerEvents = "auto";
+    panelEl.style.setProperty("display", "flex", "important");
+    panelEl.style.setProperty("position", "fixed", "important");
+    panelEl.style.setProperty("top", `${topPx}px`, "important");
+    panelEl.style.setProperty("left", "0px", "important");
+    panelEl.style.setProperty("right", "0px", "important");
+    panelEl.style.setProperty("bottom", "auto", "important");
+    panelEl.style.setProperty("width", "100vw", "important");
+    panelEl.style.setProperty("height", `${heightPx}px`, "important");
+    panelEl.style.setProperty("max-height", `${heightPx}px`, "important");
+    panelEl.style.setProperty("box-sizing", "border-box", "important");
+    panelEl.style.setProperty("z-index", "100000", "important");
+    panelEl.style.setProperty("visibility", "visible", "important");
+    panelEl.style.setProperty("opacity", "1", "important");
+    panelEl.style.setProperty("pointer-events", "auto", "important");
 
     if (sheet) {
-      sheet.style.display = "flex";
-      sheet.style.flexDirection = "column";
-      sheet.style.width = "100%";
-      sheet.style.maxWidth = "100%";
-      sheet.style.height = "100%";
-      sheet.style.maxHeight = "100%";
-      sheet.style.borderRadius = "0";
-      sheet.style.visibility = "visible";
-      sheet.style.opacity = "1";
-      sheet.style.pointerEvents = "auto";
+      sheet.style.setProperty("display", "flex", "important");
+      sheet.style.setProperty("flex-direction", "column", "important");
+      sheet.style.setProperty("width", "100%", "important");
+      sheet.style.setProperty("max-width", "100%", "important");
+      sheet.style.setProperty("height", "100%", "important");
+      sheet.style.setProperty("max-height", "100%", "important");
+      sheet.style.setProperty("min-height", "0", "important");
+      sheet.style.setProperty("overflow", "hidden", "important");
+      sheet.style.setProperty("margin", "0", "important");
+      sheet.style.setProperty("transform", "none", "important");
+      sheet.style.setProperty("border-radius", topPx <= vvTop + 2 ? "0px" : "16px 16px 0 0", "important");
+      sheet.style.setProperty("box-sizing", "border-box", "important");
+      sheet.style.setProperty("visibility", "visible", "important");
+      sheet.style.setProperty("opacity", "1", "important");
+      sheet.style.setProperty("pointer-events", "auto", "important");
     }
     if (list) {
-      list.style.flex = "1 1 auto";
-      list.style.minHeight = "0";
-      list.style.overflowY = "auto";
+      list.style.setProperty("flex", "1 1 auto", "important");
+      list.style.setProperty("min-height", "0", "important");
+      list.style.setProperty("overflow-y", "auto", "important");
+      list.style.setProperty("-webkit-overflow-scrolling", "touch", "important");
       if (scrollToTop) list.scrollTop = 0;
     }
     if (composer) {
-      composer.style.flexShrink = "0";
+      composer.style.setProperty("flex-shrink", "0", "important");
+      composer.style.setProperty("padding-bottom", "max(10px, env(safe-area-inset-bottom, 10px))", "important");
+      composer.style.setProperty("background", "#fff", "important");
     }
     return;
   }
 
-  const viewport = window.visualViewport;
   const layoutHeight = window.innerHeight;
-  const viewportTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
-  const viewportHeight = viewport ? Math.round(viewport.height) : layoutHeight;
-  const keyboardOpen = layoutHeight - viewportHeight > 120;
+  const keyboardOpen = layoutHeight - vvHeight > 120;
 
-  const dockHeight = Math.max(130, Math.round(viewportHeight * 0.28));
-  const sheetTop = viewportTop + dockHeight;
-  const sheetHeight = Math.max(180, viewportHeight - dockHeight);
+  const dockHeight = Math.max(130, Math.round(vvHeight * 0.28));
+  const sheetTop = vvTop + dockHeight;
+  const sheetHeight = Math.max(180, vvHeight - dockHeight);
 
-  const signature = `${viewportTop}|${dockHeight}|${sheetTop}|${sheetHeight}`;
+  const signature = `${vvTop}|${dockHeight}|${sheetTop}|${sheetHeight}`;
   if (signature !== lastVvSig) {
     lastVvSig = signature;
-    document.documentElement.style.setProperty("--vz-vv-top", `${viewportTop}px`);
+    document.documentElement.style.setProperty("--vz-vv-top", `${vvTop}px`);
     document.documentElement.style.setProperty("--vz-video-dock-h", `${dockHeight}px`);
     document.documentElement.style.setProperty("--vz-sheet-top", `${sheetTop}px`);
     document.documentElement.style.setProperty("--vz-sheet-h", `${sheetHeight}px`);
@@ -824,6 +851,68 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   panelEl.style.pointerEvents = "auto";
 
   if (scrollToTop && list) list.scrollTop = 0;
+}
+
+function attachExternalSheetDrag(panelEl) {
+  activeDragCleanup?.();
+  const handle = panelEl.querySelector(".vz-comments-handle");
+  const header = panelEl.querySelector(".vz-comments-header");
+  const target = handle || header;
+  if (!target) return;
+
+  let startY = 0;
+  let startTop = 0;
+  let dragging = false;
+
+  const onPointerDown = (e) => {
+    if (e.target instanceof Element && e.target.closest(".comment-close-btn")) return;
+    const viewport = window.visualViewport;
+    const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
+    startY = e.clientY ?? 0;
+    const currentTop = Number(panelEl.dataset.sheetTopPx);
+    startTop = Number.isFinite(currentTop) ? currentTop : vvTop;
+    dragging = true;
+    panelEl.dataset.sheetTopPx = String(startTop);
+  };
+
+  const onPointerMove = (e) => {
+    if (!dragging) return;
+    const viewport = window.visualViewport;
+    const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
+    const vvHeight = viewport ? Math.round(viewport.height) : window.innerHeight;
+    const delta = (e.clientY ?? startY) - startY;
+    const nextTop = Math.max(vvTop, Math.min(vvTop + vvHeight * 0.78, startTop + delta));
+    panelEl.dataset.sheetTopPx = String(nextTop);
+    applyDockMetricsImmediately(panelEl);
+  };
+
+  const onPointerUp = () => {
+    if (!dragging) return;
+    dragging = false;
+    const viewport = window.visualViewport;
+    const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
+    const vvHeight = viewport ? Math.round(viewport.height) : window.innerHeight;
+    const topPx = Number(panelEl.dataset.sheetTopPx ?? vvTop);
+
+    if (topPx > vvTop + vvHeight * 0.52) {
+      closeExternalSheet(panelEl);
+      return;
+    }
+    panelEl.dataset.sheetTopPx = String(vvTop);
+    applyDockMetricsImmediately(panelEl);
+  };
+
+  target.addEventListener("pointerdown", onPointerDown);
+  window.addEventListener("pointermove", onPointerMove);
+  window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", onPointerUp);
+
+  activeDragCleanup = () => {
+    target.removeEventListener("pointerdown", onPointerDown);
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerUp);
+  };
 }
 
 function attachViewportKeyboardSync(panel) {
@@ -987,7 +1076,9 @@ export function openExternalCommentsSheet(item = {}, { onCountChange = null } = 
   const panelEl = /** @type {HTMLElement | null} */ (wrapper.firstElementChild);
   if (!panelEl) return;
 
+  panelEl.dataset.sheetTopPx = "0";
   document.body.appendChild(panelEl);
+  attachExternalSheetDrag(panelEl);
   openPanel(kind, id, { focusInput: false });
 }
 
@@ -995,6 +1086,9 @@ function closeExternalSheet(panelEl) {
   if (!panelEl) return;
   const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
   if (input && document.activeElement === input) input.blur();
+
+  activeDragCleanup?.();
+  activeDragCleanup = null;
 
   panelEl.classList.remove("open", "vz-keyboard-open");
   panelEl.setAttribute("aria-hidden", "true");
