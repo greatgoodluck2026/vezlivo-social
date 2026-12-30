@@ -1,6 +1,6 @@
 import { stopAllHomeVideos, applyExternalEngagementUpdate } from "./home.js";
 import { stopAllReelPlayback } from "./playback.js";
-import { mountSettings } from "./settings.js";
+import { mountSettings, setSettingsRestrictedVideos } from "./settings.js";
 import { openCreateModal } from "./create.js";
 import {
   formatFavoriteCount,
@@ -107,6 +107,18 @@ let sessionState = {
   drafts: [],
   likedVideos: []
 };
+
+function syncRestrictedVideosToSettings(clips = []) {
+  try {
+    const restricted = (Array.isArray(clips) ? clips : []).filter((c) => c && c.restricted);
+    setSettingsRestrictedVideos(restricted);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("vezlivo:restricted-videos", { detail: { videos: restricted } })
+      );
+    }
+  } catch (_) {}
+}
 
 function readCachedThumb(dedupeKey) {
   if (!dedupeKey) return "";
@@ -1379,6 +1391,12 @@ export function setProfileSessionState(next = {}) {
       ? { ...nextMod, banned: false, strikes: 0, rawStrikes: 0 }
       : nextMod;
 
+  const nextClips = Array.isArray(next.clips)
+    ? mergeUniqueProfileClips(next.clips, accountChanged ? [] : sessionState.clips)
+    : accountChanged
+      ? []
+      : sessionState.clips;
+
   sessionState = {
     uid: incomingUid || sessionState.uid,
     user: cleanUser,
@@ -1390,11 +1408,7 @@ export function setProfileSessionState(next = {}) {
         ? []
         : sessionState.followedCreators,
     posts: Array.isArray(next.posts) ? [...next.posts] : sessionState.posts,
-    clips: Array.isArray(next.clips)
-      ? mergeUniqueProfileClips(next.clips, accountChanged ? [] : sessionState.clips)
-      : accountChanged
-        ? []
-        : sessionState.clips,
+    clips: nextClips,
     drafts: Array.isArray(next.drafts)
       ? [...next.drafts]
       : accountChanged
@@ -1406,6 +1420,8 @@ export function setProfileSessionState(next = {}) {
         ? []
         : sessionState.likedVideos
   };
+
+  syncRestrictedVideosToSettings(sessionState.clips);
 }
 
 function getInitials(name) {
@@ -2087,6 +2103,8 @@ export function mountProfile(container, options = {}) {
     Array.isArray(options.clips) ? options.clips : [],
     stateMatchesUid ? sessionState.clips : []
   );
+  syncRestrictedVideosToSettings(savedClips);
+
   const savedDrafts = Array.isArray(options.drafts) ? [...options.drafts] : [...sessionState.drafts];
   let likedVideosCache = stateMatchesUid ? [...sessionState.likedVideos] : [];
 
@@ -2841,7 +2859,9 @@ export function mountProfile(container, options = {}) {
       cleanupProfileListeners();
       if (typeof activeVideoModalCleanup === "function") activeVideoModalCleanup(false);
       stopBackgroundMediaForProfile(container);
+      syncRestrictedVideosToSettings(savedClips);
       mountSettings(container, {
+        restrictedVideos: savedClips.filter((c) => c && c.restricted),
         onBack: () => mountProfile(container, { ...options, activeTab }),
         onAuthChange: () => mountProfile(container, { ...options, activeTab })
       });
@@ -2857,6 +2877,7 @@ export function mountProfile(container, options = {}) {
             if (kind === "video" || kind === "photo") {
               savedClips = mergeUniqueProfileClips([createdItem], savedClips);
               sessionState.clips = [...savedClips];
+              syncRestrictedVideosToSettings(savedClips);
             } else if (createdItem) {
               savedPosts = [createdItem, ...savedPosts];
               sessionState.posts = [...savedPosts];
@@ -2883,18 +2904,19 @@ export function mountProfile(container, options = {}) {
         if (!isProfileStillActive()) return;
 
         if (res && res.banned === false && isBanned) {
+          const nextClips = Array.isArray(res.videos) ? res.videos : savedClips;
           setProfileSessionState({
             uid,
             banned: false,
             moderation: { ...(moderationSummary || {}), banned: false, strikes: 0, rawStrikes: 0 },
-            clips: Array.isArray(res.videos) ? res.videos : savedClips
+            clips: nextClips
           });
           cleanupProfileListeners();
           mountProfile(container, {
             ...options,
             banned: false,
             moderation: { ...(moderationSummary || {}), banned: false, strikes: 0, rawStrikes: 0 },
-            clips: Array.isArray(res.videos) ? res.videos : savedClips,
+            clips: nextClips,
             activeTab
           });
           return;
@@ -2909,6 +2931,7 @@ export function mountProfile(container, options = {}) {
           .join("|");
         savedClips = mergeUniqueProfileClips(remoteVideos, savedClips);
         sessionState.clips = [...savedClips];
+        syncRestrictedVideosToSettings(savedClips);
         const nextSig = savedClips
           .map((c) => `${clipDedupeKey(c)}:${c.restricted ? 1 : 0}:${c.videoUrl || c.src || ""}`)
           .join("|");
