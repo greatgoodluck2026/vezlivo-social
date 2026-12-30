@@ -788,6 +788,8 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
     panelEl.style.setProperty("visibility", "visible", "important");
     panelEl.style.setProperty("opacity", "1", "important");
     panelEl.style.setProperty("pointer-events", "auto", "important");
+    panelEl.style.setProperty("background", "transparent", "important");
+    panelEl.style.setProperty("backdrop-filter", "none", "important");
 
     if (sheet) {
       sheet.style.setProperty("display", "flex", "important");
@@ -802,6 +804,8 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
       sheet.style.setProperty("transform", "none", "important");
       sheet.style.setProperty("border-radius", topPx <= vvTop + 2 ? "0px" : "16px 16px 0 0", "important");
       sheet.style.setProperty("box-sizing", "border-box", "important");
+      sheet.style.setProperty("background", "#ffffff", "important");
+      sheet.style.setProperty("color", "#111111", "important");
       sheet.style.setProperty("visibility", "visible", "important");
       sheet.style.setProperty("opacity", "1", "important");
       sheet.style.setProperty("pointer-events", "auto", "important");
@@ -816,7 +820,11 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
     if (composer) {
       composer.style.setProperty("flex-shrink", "0", "important");
       composer.style.setProperty("padding-bottom", "max(10px, env(safe-area-inset-bottom, 10px))", "important");
-      composer.style.setProperty("background", "#fff", "important");
+      composer.style.setProperty("background", "#ffffff", "important");
+    }
+    const handle = panelEl.querySelector(".vz-comments-handle");
+    if (handle instanceof HTMLElement) {
+      handle.style.setProperty("touch-action", "none", "important");
     }
     return;
   }
@@ -856,16 +864,13 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
 function attachExternalSheetDrag(panelEl) {
   activeDragCleanup?.();
   const handle = panelEl.querySelector(".vz-comments-handle");
-  const header = panelEl.querySelector(".vz-comments-header");
-  const target = handle || header;
-  if (!target) return;
+  if (!(handle instanceof HTMLElement)) return;
 
   let startY = 0;
   let startTop = 0;
   let dragging = false;
 
   const onPointerDown = (e) => {
-    if (e.target instanceof Element && e.target.closest(".comment-close-btn")) return;
     const viewport = window.visualViewport;
     const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
     startY = e.clientY ?? 0;
@@ -873,6 +878,7 @@ function attachExternalSheetDrag(panelEl) {
     startTop = Number.isFinite(currentTop) ? currentTop : vvTop;
     dragging = true;
     panelEl.dataset.sheetTopPx = String(startTop);
+    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
   };
 
   const onPointerMove = (e) => {
@@ -886,7 +892,7 @@ function attachExternalSheetDrag(panelEl) {
     applyDockMetricsImmediately(panelEl);
   };
 
-  const onPointerUp = () => {
+  const finishDrag = () => {
     if (!dragging) return;
     dragging = false;
     const viewport = window.visualViewport;
@@ -902,16 +908,18 @@ function attachExternalSheetDrag(panelEl) {
     applyDockMetricsImmediately(panelEl);
   };
 
-  target.addEventListener("pointerdown", onPointerDown);
-  window.addEventListener("pointermove", onPointerMove);
-  window.addEventListener("pointerup", onPointerUp);
-  window.addEventListener("pointercancel", onPointerUp);
+  handle.addEventListener("pointerdown", onPointerDown);
+  handle.addEventListener("pointermove", onPointerMove);
+  handle.addEventListener("pointerup", finishDrag);
+  handle.addEventListener("pointercancel", finishDrag);
+  window.addEventListener("blur", finishDrag);
 
   activeDragCleanup = () => {
-    target.removeEventListener("pointerdown", onPointerDown);
-    window.removeEventListener("pointermove", onPointerMove);
-    window.removeEventListener("pointerup", onPointerUp);
-    window.removeEventListener("pointercancel", onPointerUp);
+    handle.removeEventListener("pointerdown", onPointerDown);
+    handle.removeEventListener("pointermove", onPointerMove);
+    handle.removeEventListener("pointerup", finishDrag);
+    handle.removeEventListener("pointercancel", finishDrag);
+    window.removeEventListener("blur", finishDrag);
   };
 }
 
