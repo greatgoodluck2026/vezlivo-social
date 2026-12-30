@@ -65,6 +65,7 @@ let followedHandles = [];
 
 let activeTab = "For You";
 let homeMountSeq = 0;
+let hydrateSeq = 0;
 let activeHomeCleanup = null;
 let activeFeedListEl = null;
 let lastWatchedClipId = null;
@@ -704,7 +705,7 @@ export function stopAllHomeVideos() {
   } catch (_) {}
 }
 
-function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true, posterUrl = "" } = {}) {
+function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true, posterUrl = "", priority = false } = {}) {
   if (!videoEl) return "";
   delete videoEl.dataset.vzKilled;
   delete videoEl.dataset.vzPausedByUser;
@@ -728,7 +729,7 @@ function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true, posterUr
     }
     return restoredSrc;
   }
-  videoEl.preload = "metadata";
+  videoEl.preload = priority ? "auto" : "metadata";
   if (String(videoEl.getAttribute("src") || "").trim() !== restoredSrc) {
     videoEl.setAttribute("src", restoredSrc);
     try {
@@ -1288,8 +1289,12 @@ export function mountHome(container, ctx = {}) {
           idx === 0 || (lastWatchedClipId && String(clipId) === String(lastWatchedClipId));
         reviveVideoForHome(videoEl, resolvePlayableMediaSrc(matchedClip), {
           attach: shouldAttach,
-          posterUrl: resolvePosterUrl(matchedClip)
+          posterUrl: resolvePosterUrl(matchedClip),
+          priority: idx === 0
         });
+        if (idx === 0 && isObserverActive()) {
+          videoEl.play().catch(() => {});
+        }
       }
     });
     const detachObserver = observeReelVideos(reelCards, "video.reel-video-el", isObserverActive);
@@ -1310,11 +1315,15 @@ export function mountHome(container, ctx = {}) {
 
   const hydrateBackendVideos = async () => {
     if (typeof fetchVideosBackend !== "function") return;
-    if (isCommentsSheetOpen() || isHydratingFeed) return;
+    if (isCommentsSheetOpen()) return;
+
+    const reqSeq = ++hydrateSeq;
     isHydratingFeed = true;
+
     const stored = readStoredSession?.() || {};
     const uid = String(activeUser?.uid || savedProfile?.uid || stored?.uid || "").trim();
     const token = getAuthTokenSafe();
+
     try {
       let res = await fetchVideosBackend({ allUsers: true, token });
       let remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
@@ -1324,10 +1333,10 @@ export function mountHome(container, ctx = {}) {
         remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
       }
 
-      if (!isHomeStillActive() || isCommentsSheetOpen()) return;
+      if (reqSeq !== hydrateSeq || !isHomeStillActive() || isCommentsSheetOpen()) return;
 
       if (!remoteVideos.length) {
-        if (!clips.length && !posts.length && feedEl?.querySelector(".empty-state")) {
+        if (!clips.length && !posts.length && feedEl) {
           feedEl.innerHTML = `<div class="empty-state">No videos or posts yet. Tap + to create one.</div>`;
         }
         return;
@@ -1372,11 +1381,13 @@ export function mountHome(container, ctx = {}) {
       }
     } catch (err) {
       console.warn("[home] hydrateBackendVideos failed:", err);
-      if (!clips.length && !posts.length && feedEl?.querySelector(".empty-state")) {
+      if (reqSeq === hydrateSeq && !clips.length && !posts.length && feedEl) {
         feedEl.innerHTML = `<div class="empty-state">Could not load feed. Pull or switch tabs to retry.</div>`;
       }
     } finally {
-      isHydratingFeed = false;
+      if (reqSeq === hydrateSeq) {
+        isHydratingFeed = false;
+      }
     }
   };
 
@@ -1611,8 +1622,8 @@ export function mountHome(container, ctx = {}) {
     );
   });
 
-  renderHomeExperience(feedEl, "", isHomeStillActive, isObserverActive, setObservers);
   void hydrateBackendVideos();
+  renderHomeExperience(feedEl, "", isHomeStillActive, isObserverActive, setObservers);
 }
 
 function renderHomeExperience(
@@ -1694,15 +1705,20 @@ function renderHomeExperience(
       const displayAuthor = resolveDisplayAuthor(clip, "Creator");
       const clipProfileAttrs = getPublicProfileAttrs(clip);
       const clipWithCleanComments = { ...clip, commentsList: comments };
+      const isFirst = idx === 0;
       const shouldAttachInitial =
-        idx === 0 || (!q && lastWatchedClipId && String(clip.id) === String(lastWatchedClipId));
+        isFirst || (!q && lastWatchedClipId && String(clip.id) === String(lastWatchedClipId));
       const playableSrc = resolvePlayableMediaSrc(clip);
       const posterSrc = resolvePosterUrl(clip);
 
       const stageMediaHtml = playableSrc
         ? `<video
              class="reel-video-el"
-             ${shouldAttachInitial ? `src="${escapeHtml(playableSrc)}" preload="metadata"` : `preload="none"`}
+             ${
+               shouldAttachInitial
+                 ? `src="${escapeHtml(playableSrc)}" preload="${isFirst ? "auto" : "metadata"}" ${isFirst ? "autoplay" : ""}`
+                 : `preload="none"`
+             }
              ${posterSrc ? `poster="${escapeHtml(posterSrc)}"` : ""}
              data-vz-src="${escapeHtml(playableSrc)}"
              playsinline
@@ -1843,8 +1859,13 @@ function renderHomeExperience(
         index === 0 || (!q && lastWatchedClipId && String(clipData?.id) === String(lastWatchedClipId));
       reviveVideoForHome(videoEl, resolvePlayableMediaSrc(clipData), {
         attach: shouldAttachInitial,
-        posterUrl: resolvePosterUrl(clipData)
+        posterUrl: resolvePosterUrl(clipData),
+        priority: index === 0
       });
+
+      if (index === 0 && !lastWatchedClipId && isObserverActive()) {
+        videoEl.play().catch(() => {});
+      }
 
       const clearLoadError = () => {
         cardEl.querySelector(".reel-load-error")?.remove();
