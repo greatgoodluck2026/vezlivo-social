@@ -276,50 +276,65 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
 
   const overlay = document.createElement("div");
   overlay.id = "vz-profile-comments-sheet";
-  overlay.className = "vz-comments-backdrop open";
+  overlay.className = "vz-comments-backdrop open vz-pcom-backdrop";
   overlay.dataset.commentsBackdrop = "1";
   overlay.style.cssText = [
     "position:fixed",
     "inset:0",
+    "width:100vw",
+    "height:100dvh",
     "z-index:10050",
-    "background:rgba(0,0,0,0.6)",
-    "display:flex",
-    "align-items:flex-end",
-    "justify-content:center"
-  ].join(";");
-
-  const sheet = document.createElement("div");
-  sheet.style.cssText = [
-    "width:100%",
-    "max-width:560px",
-    "max-height:72dvh",
     "background:#111113",
-    "color:#fff",
-    "border-radius:18px 18px 0 0",
     "display:flex",
     "flex-direction:column",
     "overflow:hidden"
   ].join(";");
 
+  const sheet = document.createElement("div");
+  sheet.className = "vz-pcom-panel";
+  sheet.style.cssText = [
+    "width:100%",
+    "height:100%",
+    "max-width:none",
+    "max-height:100dvh",
+    "background:#111113",
+    "color:#fff",
+    "border-radius:0",
+    "display:flex",
+    "flex-direction:column",
+    "overflow:hidden",
+    "transform:translateY(100%)",
+    "transition:transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+    "will-change:transform"
+  ].join(";");
+
+  let closed = false;
   const closeSheet = () => {
+    if (closed) return;
+    closed = true;
     window.removeEventListener("keydown", onKey);
-    overlay.remove();
+    sheet.style.transition = "transform 180ms ease-in";
+    sheet.style.transform = "translateY(100%)";
+    setTimeout(() => {
+      overlay.remove();
+    }, 185);
   };
+
   const onKey = (e) => {
     if (e.key === "Escape") closeSheet();
   };
   window.addEventListener("keydown", onKey);
 
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) closeSheet();
-  });
-
   sheet.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid rgba(255,255,255,0.12);">
-      <strong data-cs-title="1" style="font-size:15px;">Comments (${comments.length})</strong>
-      <button type="button" data-cs-close="1" aria-label="Close comments" style="background:none;border:none;color:#fff;font-size:20px;cursor:pointer;padding:2px 6px;">✕</button>
+    <div data-cs-drag-handle="1" style="display:flex;flex-direction:column;align-items:center;padding:8px 16px 10px;border-bottom:1px solid rgba(255,255,255,0.12);background:#111113;touch-action:none;cursor:grab;user-select:none;">
+      <span aria-hidden="true" style="width:40px;height:4px;border-radius:999px;background:rgba(255,255,255,0.32);margin-bottom:8px;"></span>
+      <div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <button type="button" data-cs-cancel="1" style="background:none;border:none;color:#a1a1aa;font-size:14px;font-weight:600;cursor:pointer;padding:4px 2px;">Cancel</button>
+        <strong data-cs-title="1" style="font-size:15px;">Comments (${comments.length})</strong>
+        <button type="button" data-cs-close="1" aria-label="Close comments" style="background:none;border:none;color:#fff;font-size:20px;cursor:pointer;padding:2px 6px;">✕</button>
+      </div>
     </div>
-    <div data-cs-list="1" style="flex:1;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:10px;">
+    <div data-cs-list="1" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 16px;display:flex;flex-direction:column;gap:10px;">
       ${
         comments.length
           ? comments
@@ -335,7 +350,7 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
           : `<div style="color:#a1a1aa;font-size:13px;padding:18px 0;text-align:center;">No comments yet. Be the first to comment.</div>`
       }
     </div>
-    <form data-cs-form="1" style="display:flex;gap:8px;padding:10px 14px;border-top:1px solid rgba(255,255,255,0.12);background:#09090b;">
+    <form data-cs-form="1" style="display:flex;gap:8px;padding:10px 14px calc(10px + env(safe-area-inset-bottom, 0px));border-top:1px solid rgba(255,255,255,0.12);background:#09090b;">
       <input type="text" data-cs-input="1" placeholder="Add a comment..." style="flex:1;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:#18181b;color:#fff;padding:10px 14px;font-size:13px;outline:none;" />
       <button type="submit" style="border:none;border-radius:999px;background:#2563eb;color:#fff;font-weight:700;font-size:13px;padding:0 16px;cursor:pointer;">Post</button>
     </form>
@@ -344,12 +359,58 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
   overlay.appendChild(sheet);
   document.body.appendChild(overlay);
 
+  requestAnimationFrame(() => {
+    sheet.style.transform = "translateY(0)";
+  });
+
+  const handleEl = /** @type {HTMLElement | null} */ (sheet.querySelector("[data-cs-drag-handle='1']"));
+  let dragging = false;
+  let startY = 0;
+  let startTime = 0;
+  let currentOffset = 0;
+
+  handleEl?.addEventListener("pointerdown", (e) => {
+    if (/** @type {HTMLElement} */ (e.target).closest("button")) return;
+    dragging = true;
+    startY = e.clientY;
+    startTime = Date.now();
+    currentOffset = 0;
+    handleEl.setPointerCapture?.(e.pointerId);
+    sheet.style.transition = "none";
+  });
+
+  handleEl?.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const deltaY = Math.max(0, e.clientY - startY);
+    currentOffset = deltaY;
+    sheet.style.transform = `translateY(${deltaY}px)`;
+  });
+
+  const finishDrag = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    handleEl?.releasePointerCapture?.(e.pointerId);
+    const elapsed = Math.max(1, Date.now() - startTime);
+    const velocity = currentOffset / elapsed;
+
+    if (currentOffset > 130 || (currentOffset > 48 && velocity > 0.65)) {
+      closeSheet();
+    } else {
+      sheet.style.transition = "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)";
+      sheet.style.transform = "translateY(0)";
+    }
+  };
+
+  handleEl?.addEventListener("pointerup", finishDrag);
+  handleEl?.addEventListener("pointercancel", finishDrag);
+
+  sheet.querySelector("[data-cs-cancel='1']")?.addEventListener("click", closeSheet);
+  sheet.querySelector("[data-cs-close='1']")?.addEventListener("click", closeSheet);
+
   const listEl = sheet.querySelector("[data-cs-list='1']");
   const titleEl = sheet.querySelector("[data-cs-title='1']");
   const formEl = /** @type {HTMLFormElement | null} */ (sheet.querySelector("[data-cs-form='1']"));
   const inputEl = /** @type {HTMLInputElement | null} */ (sheet.querySelector("[data-cs-input='1']"));
-
-  sheet.querySelector("[data-cs-close='1']")?.addEventListener("click", closeSheet);
 
   formEl?.addEventListener("submit", (e) => {
     e.preventDefault();
