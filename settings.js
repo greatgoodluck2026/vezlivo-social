@@ -1,10 +1,11 @@
-import { isNativeApp, logoutAccount, readStoredSession } from "./platform.js";
+import { isNativeApp, logoutAccount, readStoredSession, getBackendUrl, getStoredAuthToken } from "./platform.js";
 import {
   VEZLIVO_SAFETY_STANDARDS,
   renderSafetyStandardsHTML
 } from "./safety-standard.js";
 
 const OWNER_EMAIL = "greatgoodluckp@gmail.com";
+const MAX_STRIKES = 5;
 
 const DEFAULT_SETTINGS = {
   darkMode: true,
@@ -32,8 +33,9 @@ const DEFAULT_SETTINGS = {
 let sessionUser = null;
 let sessionSettings = { ...DEFAULT_SETTINGS };
 let sessionCounts = { posts: 0, clips: 0, inbox: 0 };
+let sessionModeration = null;
 
-export function setSettingsSessionState({ user, settings, counts } = {}) {
+export function setSettingsSessionState({ user, settings, counts, moderation } = {}) {
   if (user !== undefined) sessionUser = user;
   if (settings && typeof settings === "object") {
     sessionSettings = {
@@ -47,6 +49,9 @@ export function setSettingsSessionState({ user, settings, counts } = {}) {
   }
   if (counts && typeof counts === "object") {
     sessionCounts = { ...sessionCounts, ...counts };
+  }
+  if (moderation && typeof moderation === "object") {
+    sessionModeration = moderation;
   }
 }
 
@@ -80,9 +85,9 @@ function escapeHtml(val) {
 
 function getInitials(name) {
   const parts = String(name || "U").trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "U";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  if (!parts.length) return "P";
+  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+  return `${parts[0][0]}`.toUpperCase();
 }
 
 function resolveAvatarUrl(src) {
@@ -113,7 +118,7 @@ function renderAvatarCircle(name, avatarUrl, size = 54) {
   const initials = escapeHtml(getInitials(name || "Member"));
   const cleanUrl = resolveAvatarUrl(avatarUrl);
   if (!cleanUrl) {
-    return `<div style="width:${size}px;height:${size}px;border-radius:999px;background:#2b1d47;border:1.5px solid rgba(168,85,247,0.5);display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;flex-shrink:0;">${initials}</div>`;
+    return `<div style="width:${size}px;height:${size}px;border-radius:999px;background:#dbeafe;border:1px solid #bfdbfe;display:flex;align-items:center;justify-content:center;font-weight:700;color:#1d4ed8;flex-shrink:0;">${initials}</div>`;
   }
   return `
     <div style="width:${size}px;height:${size}px;border-radius:999px;overflow:hidden;border:1.5px solid rgba(168,85,247,0.5);background:#2b1d47;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
@@ -162,6 +167,249 @@ function renderSection(label, rowsHtml) {
   `;
 }
 
+function formatDateShort(ts) {
+  if (!ts) return "—";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return String(ts);
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+function daysSince(ts) {
+  if (!ts) return 0;
+  const d = new Date(ts).getTime();
+  if (Number.isNaN(d)) return 0;
+  return Math.max(0, Math.floor((Date.now() - d) / 86400000));
+}
+
+function normalizeModerationRecord(raw, user) {
+  const strikes = Math.max(0, Number(raw?.strikes ?? user?.strikes ?? 0));
+  const maxStrikes = Math.max(1, Number(raw?.maxStrikes ?? MAX_STRIKES));
+  const remainingBeforeBan = Math.max(0, maxStrikes - strikes);
+  const mutedUntil = raw?.mutedUntil || raw?.muted_until || null;
+  const banned = Boolean(raw?.banned || strikes >= maxStrikes);
+  const records = Array.isArray(raw?.records) ? raw.records : [];
+  const lastIssueAt =
+    raw?.lastIssueAt ||
+    raw?.last_issue_at ||
+    records[0]?.createdAt ||
+    null;
+
+  return {
+    strikes,
+    maxStrikes,
+    remainingBeforeBan,
+    mutedUntil,
+    banned,
+    banReason: raw?.banReason || raw?.ban_reason || "",
+    daysSinceIssue: lastIssueAt ? daysSince(lastIssueAt) : 0,
+    records,
+    appeals: Array.isArray(raw?.appeals) ? raw.appeals : []
+  };
+}
+
+function renderStrikeLadder(currentStrikes) {
+  const levels = [
+    { n: 1, title: "1st Strike", label: "Warning", desc: "Warning & review rules." },
+    { n: 2, title: "2nd Strike", label: "Warning", desc: "Another violation risks mute." },
+    { n: 3, title: "3rd Strike", label: "Suspension", desc: "Temporary feature restriction." },
+    { n: 4, title: "4th Strike", label: "Suspension", desc: "Longer restriction window." },
+    { n: 5, title: "5th Strike", label: "Account Banned", desc: "Permanent removal if unappealed." }
+  ];
+
+  return `
+    <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:14px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+        <strong style="font-size:14px;color:#0f172a;">Strike Levels</strong>
+        <a href="#reporting-moderation" data-jump-section="reporting-moderation" style="font-size:12px;color:#2563eb;text-decoration:none;font-weight:600;">Learn more</a>
+      </div>
+      <div style="position:relative;display:grid;grid-template-columns:repeat(5,1fr);gap:6px;text-align:center;">
+        <div style="position:absolute;top:15px;left:10%;right:10%;height:2px;background:#e2e8f0;z-index:0;"></div>
+        ${levels
+          .map((lv) => {
+            const active = currentStrikes >= lv.n;
+            const ringColor = lv.n === 5 ? "#dc2626" : lv.n >= 3 ? "#ea580c" : "#16a34a";
+            return `
+              <div style="position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:4px;">
+                <div style="width:30px;height:30px;border-radius:999px;background:${active ? ringColor : "#ffffff"};border:2px solid ${active ? ringColor : "#cbd5e1"};color:${active ? "#ffffff" : "#475569"};font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;">${lv.n}</div>
+                <div style="font-size:11px;font-weight:700;color:#0f172a;">${lv.label}</div>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+      <div style="margin-top:12px;font-size:12px;color:#64748b;">
+        After ${MAX_STRIKES} strikes, your account faces permanent suspension unless an appeal succeeds.
+      </div>
+    </div>
+  `;
+}
+
+function renderSafetyStandardsCenter(mod, user, appealState) {
+  const isClean = mod.strikes === 0 && !mod.mutedUntil && !mod.banned;
+  const pct = Math.min(100, Math.round((mod.strikes / mod.maxStrikes) * 100));
+
+  const standingCard = isClean
+    ? `
+      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:16px;padding:16px;">
+        <div style="display:flex;gap:12px;align-items:flex-start;">
+          <div style="width:44px;height:44px;border-radius:999px;background:#dcfce7;color:#16a34a;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">🛡</div>
+          <div>
+            <div style="font-size:16px;font-weight:800;color:#15803d;">Your account is in good standing</div>
+            <div style="font-size:13px;color:#166534;margin-top:3px;">You have no strikes on your account. Thank you for following Safety Standards.</div>
+          </div>
+        </div>
+        <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ffffff;border:1px solid #dcfce7;font-size:12px;color:#166534;">
+          ✓ Keep it up! Continue to follow the rules.
+        </div>
+      </div>
+    `
+    : `
+      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:16px;padding:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+          <div style="display:flex;gap:12px;align-items:flex-start;">
+            <div style="width:44px;height:44px;border-radius:999px;background:#fef3c7;color:#d97706;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">!</div>
+            <div>
+              <div style="font-size:16px;font-weight:800;color:#b45309;">${mod.banned ? "Account Suspended / Banned" : "Account Warning"}</div>
+              <div style="font-size:13px;color:#78350f;margin-top:3px;">
+                You have ${mod.strikes} of ${mod.maxStrikes} strikes on your account.
+                ${mod.mutedUntil ? `Muted until ${escapeHtml(formatDateShort(mod.mutedUntil))}.` : ""}
+              </div>
+            </div>
+          </div>
+          <button type="button" data-open-appeal-box="1" style="border:none;background:#fef3c7;color:#92400e;font-weight:700;font-size:12px;padding:6px 10px;border-radius:8px;cursor:pointer;flex-shrink:0;">Appeal</button>
+        </div>
+        <div style="margin-top:12px;display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:#475569;">
+          <span>${mod.strikes} of ${mod.maxStrikes} strikes</span>
+          <span>${mod.remainingBeforeBan} strikes remaining before ban</span>
+        </div>
+        <div style="margin-top:6px;height:8px;border-radius:999px;background:#e2e8f0;overflow:hidden;">
+          <div style="width:${pct}%;height:100%;background:${mod.banned ? "#dc2626" : "#f59e0b"};"></div>
+        </div>
+        <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#ffffff;border:1px solid #fde68a;font-size:12px;color:#78350f;">
+          ${
+            mod.mutedUntil
+              ? `Restriction expires: ${escapeHtml(String(mod.mutedUntil))}`
+              : "No expiry timer shown — you can still submit an appeal with evidence below."
+          }
+        </div>
+      </div>
+    `;
+
+  const recordRows = mod.records.length
+    ? mod.records
+        .map((rec) => {
+          const status = String(rec.status || "active").toLowerCase();
+          const badgeBg = status === "expired" ? "#f1f5f9" : "#fef2f2";
+          const badgeColor = status === "expired" ? "#475569" : "#dc2626";
+          return `
+            <div style="padding:12px 0;border-bottom:1px solid #f1f5f9;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <strong style="font-size:14px;color:#0f172a;">${escapeHtml(rec.reason || "Safety Violation")}</strong>
+                <span style="font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:${badgeBg};color:${badgeColor};">${escapeHtml(rec.status || "Active")}</span>
+              </div>
+              ${rec.commentText ? `<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:#f8fafc;color:#334155;font-size:12px;">Reported comment: "${escapeHtml(rec.commentText)}"</div>` : ""}
+              <div style="margin-top:6px;display:flex;justify-content:space-between;font-size:11px;color:#64748b;">
+                <span>${escapeHtml(formatDateShort(rec.createdAt))}</span>
+                <span>${rec.expiresAt ? `Clears ${escapeHtml(formatDateShort(rec.expiresAt))}` : "Permanent record unless appealed"}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join("")
+    : `<div style="font-size:13px;color:#64748b;padding:8px 0;">No violation records on file.</div>`;
+
+  const appealFormHtml = appealState.open
+    ? `
+      <form id="vz-appeal-form" style="margin-top:12px;background:#ffffff;border:1px solid #cbd5e1;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px;">
+        <div style="font-size:14px;font-weight:800;color:#0f172a;">Submit an Appeal</div>
+        <div style="font-size:12px;color:#64748b;">Explain why the strike, mute, or ban was a mistake. Works even without an expiry time.</div>
+        <textarea id="vz-appeal-reason" rows="3" required placeholder="Explain what happened or attach context..." style="width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:10px;font-size:13px;color:#0f172a;box-sizing:border-box;"></textarea>
+        <label style="font-size:12px;font-weight:600;color:#334155;">
+          Screenshot / Evidence (optional)
+          <input id="vz-appeal-image" type="file" accept="image/*" style="display:block;margin-top:6px;font-size:12px;" />
+        </label>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" id="vz-appeal-cancel" style="border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer;">Cancel</button>
+          <button type="submit" id="vz-appeal-submit" style="border:none;background:#0f172a;color:#fff;border-radius:10px;padding:8px 16px;font-weight:700;cursor:pointer;">Send Appeal</button>
+        </div>
+        ${appealState.message ? `<div style="font-size:12px;color:#15803d;font-weight:600;">${escapeHtml(appealState.message)}</div>` : ""}
+      </form>
+    `
+    : "";
+
+  return `
+    <div style="background:#ffffff;color:#0f172a;">
+      <div style="padding:10px 14px 12px;border-bottom:1px solid #f1f5f9;">
+        <input
+          id="vz-safety-search"
+          type="search"
+          placeholder="Search rules (strikes, appeals, spam...)"
+          style="width:100%;height:42px;border-radius:12px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;padding:0 12px;font-size:14px;box-sizing:border-box;"
+        />
+      </div>
+
+      <div style="padding:14px;display:flex;flex-direction:column;gap:14px;">
+        ${standingCard}
+
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+          <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;padding:12px;">
+            <div style="font-size:18px;font-weight:800;color:#0f172a;">${mod.strikes}</div>
+            <div style="font-size:11px;color:#64748b;">Strikes Total</div>
+          </div>
+          <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;padding:12px;">
+            <div style="font-size:18px;font-weight:800;color:#0f172a;">${mod.daysSinceIssue}</div>
+            <div style="font-size:11px;color:#64748b;">Days Since Issue</div>
+          </div>
+          <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;padding:12px;">
+            <div style="font-size:14px;font-weight:800;color:${isClean ? "#16a34a" : "#d97706"};">${mod.banned ? "Banned" : isClean ? "Good" : "Limited"}</div>
+            <div style="font-size:11px;color:#64748b;">Account Status</div>
+          </div>
+        </div>
+
+        <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong style="font-size:14px;color:#0f172a;">Strike Record</strong>
+            <span style="font-size:12px;color:#64748b;">${mod.remainingBeforeBan} left before ban</span>
+          </div>
+          ${recordRows}
+        </div>
+
+        ${renderStrikeLadder(mod.strikes)}
+
+        <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+          <button type="button" data-jump-section="posting-content" style="width:100%;display:flex;justify-content:space-between;align-items:center;padding:14px;background:#fff;border:none;border-bottom:1px solid #f1f5f9;text-align:left;cursor:pointer;">
+            <div>
+              <div style="font-size:14px;font-weight:700;color:#0f172a;">Safety Standards Rules</div>
+              <div style="font-size:12px;color:#64748b;">Read all 14 sections below</div>
+            </div>
+            <span style="color:#94a3b8;">›</span>
+          </button>
+          <button type="button" data-open-appeal-box="1" style="width:100%;display:flex;justify-content:space-between;align-items:center;padding:14px;background:#fff;border:none;border-bottom:1px solid #f1f5f9;text-align:left;cursor:pointer;">
+            <div>
+              <div style="font-size:14px;font-weight:700;color:#0f172a;">Appeals</div>
+              <div style="font-size:12px;color:#64748b;">Request a review with optional image proof</div>
+            </div>
+            <span style="color:#94a3b8;">›</span>
+          </button>
+          <button type="button" data-jump-section="reporting-moderation" style="width:100%;display:flex;justify-content:space-between;align-items:center;padding:14px;background:#fff;border:none;text-align:left;cursor:pointer;">
+            <div>
+              <div style="font-size:14px;font-weight:700;color:#0f172a;">Report a Violation</div>
+              <div style="font-size:12px;color:#64748b;">How reporting and manual review work</div>
+            </div>
+            <span style="color:#94a3b8;">›</span>
+          </button>
+        </div>
+
+        ${appealFormHtml}
+
+        <div id="vz-safety-doc" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:16px;font-size:14px;line-height:1.6;color:#0f172a;">
+          ${renderSafetyStandardsHTML(VEZLIVO_SAFETY_STANDARDS)}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function mountSettings(container, options = {}) {
   if (!container) return;
 
@@ -172,10 +420,32 @@ export function mountSettings(container, options = {}) {
 
   if (options.counts) sessionCounts = { ...sessionCounts, ...countsOr(options.counts) };
 
-  let activeSubView = null; // null | "security" | "privacy" | "safety" | "blocked" | "notifications" | "history" | "help" | "about"
+  let activeSubView = null;
   let statusMessage = "";
+  let appealState = { open: false, message: "" };
+  let moderationFetchedForUid = "";
+
+  const fetchMyModeration = async (user) => {
+    const uid = String(user?.uid || "").trim();
+    const token = String(getStoredAuthToken?.() || user?.token || "").trim();
+    const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+    if (!uid || !token || !base || moderationFetchedForUid === uid) return;
+    moderationFetchedForUid = uid;
+    try {
+      const res = await fetch(`${base}/me/moderation`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (data?.ok) {
+        sessionModeration = data;
+        if (activeSubView === "safety" && container.isConnected) render();
+      }
+    } catch (_) {}
+  };
 
   const renderSubView = (pref, user) => {
+    const isSafety = activeSubView === "safety";
     const titleMap = {
       security: "Account Security",
       privacy: "Privacy Settings",
@@ -186,6 +456,100 @@ export function mountSettings(container, options = {}) {
       help: "Help Centre",
       about: "About Vezlivo"
     };
+
+    if (isSafety) {
+      void fetchMyModeration(user);
+      const mod = normalizeModerationRecord(sessionModeration, user);
+      const initial = getInitials(user?.name || user?.handle || "P");
+
+      container.innerHTML = `
+        <section style="min-height:100dvh;background:#ffffff;color:#0f172a;padding-bottom:96px;font-family:system-ui,-apple-system,sans-serif;">
+          <div style="position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:#ffffff;border-bottom:1px solid #e2e8f0;">
+            <button id="vz-sub-back" type="button" style="background:none;border:none;color:#0f172a;font-size:24px;cursor:pointer;padding:2px 6px;">‹</button>
+            <h2 style="margin:0;font-size:18px;font-weight:800;color:#0f172a;">Safety Standards</h2>
+            <div style="width:32px;height:32px;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;">${escapeHtml(initial)}</div>
+          </div>
+          ${renderSafetyStandardsCenter(mod, user, appealState)}
+        </section>
+      `;
+
+      container.querySelector("#vz-sub-back")?.addEventListener("click", () => {
+        activeSubView = null;
+        appealState = { open: false, message: "" };
+        statusMessage = "";
+        render();
+      });
+
+      const safetySearch = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-safety-search"));
+      const safetyDoc = container.querySelector("#vz-safety-doc");
+      safetySearch?.addEventListener("input", () => {
+        const q = safetySearch.value.trim().toLowerCase();
+        safetyDoc?.querySelectorAll(".vs-section").forEach((sec) => {
+          const match = !q || sec.textContent.toLowerCase().includes(q);
+          sec.style.display = match ? "" : "none";
+        });
+      });
+
+      container.querySelectorAll("[data-jump-section]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-jump-section");
+          const target = id ? document.getElementById(id) : null;
+          target?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      });
+
+      container.querySelectorAll("[data-open-appeal-box]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          appealState = { open: true, message: "" };
+          render();
+        });
+      });
+
+      container.querySelector("#vz-appeal-cancel")?.addEventListener("click", () => {
+        appealState = { open: false, message: "" };
+        render();
+      });
+
+      container.querySelector("#vz-appeal-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const reasonEl = /** @type {HTMLTextAreaElement | null} */ (container.querySelector("#vz-appeal-reason"));
+        const fileEl = /** @type {HTMLInputElement | null} */ (container.querySelector("#vz-appeal-image"));
+        const reason = String(reasonEl?.value || "").trim();
+        if (!reason) return;
+
+        const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+        const token = String(getStoredAuthToken?.() || user?.token || "").trim();
+        const file = fileEl?.files?.[0] || null;
+
+        try {
+          if (base && token) {
+            const fd = new FormData();
+            fd.append("reason", reason);
+            if (file) fd.append("evidence", file);
+            const res = await fetch(`${base}/me/appeals`, {
+              method: "POST",
+              headers: { Authorization: `Bearer ${token}` },
+              body: fd
+            });
+            if (!res.ok) {
+              appealState = { open: true, message: "Could not submit appeal right now." };
+              render();
+              return;
+            }
+          }
+          appealState = {
+            open: true,
+            message: "Appeal submitted for manual review. You will see updates in your pinned safety notifications."
+          };
+          render();
+        } catch (_) {
+          appealState = { open: true, message: "Network error submitting appeal." };
+          render();
+        }
+      });
+
+      return;
+    }
 
     let bodyHtml = "";
     if (activeSubView === "blocked") {
@@ -243,18 +607,6 @@ export function mountSettings(container, options = {}) {
           </select>
         </div>
       `;
-    } else if (activeSubView === "safety") {
-      bodyHtml = `
-        <input
-          id="vz-safety-search"
-          type="search"
-          placeholder="Search rules (strikes, appeals, spam...)"
-          style="width:100%;height:40px;margin-bottom:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#fff;padding:0 12px;"
-        />
-        <div id="vz-safety-doc" style="max-height:62dvh;overflow-y:auto;padding-right:4px;font-size:13px;line-height:1.55;color:#e6e0f5;">
-          ${renderSafetyStandardsHTML(VEZLIVO_SAFETY_STANDARDS)}
-        </div>
-      `;
     } else if (activeSubView === "security") {
       bodyHtml = `
         <div style="font-size:13px;color:#cfc7e6;line-height:1.6;">
@@ -289,16 +641,6 @@ export function mountSettings(container, options = {}) {
         </div>
       </section>
     `;
-
-    const safetySearch = container.querySelector("#vz-safety-search");
-    const safetyDoc = container.querySelector("#vz-safety-doc");
-    safetySearch?.addEventListener("input", () => {
-      const q = safetySearch.value.trim().toLowerCase();
-      safetyDoc?.querySelectorAll(".vs-section").forEach((sec) => {
-        const match = !q || sec.textContent.toLowerCase().includes(q);
-        sec.style.display = match ? "" : "none";
-      });
-    });
 
     container.querySelector("#vz-sub-back")?.addEventListener("click", () => {
       activeSubView = null;
@@ -361,12 +703,7 @@ export function mountSettings(container, options = {}) {
     const avatarUrl = getUserAvatarUrl(user);
 
     const switchAccounts = [
-      {
-        name: displayName,
-        handle: `@${rawHandle}`,
-        avatar: avatarUrl,
-        active: true
-      }
+      { name: displayName, handle: `@${rawHandle}`, avatar: avatarUrl, active: true }
     ];
 
     container.innerHTML = `
@@ -415,7 +752,7 @@ export function mountSettings(container, options = {}) {
 
         ${renderSection(
           "Privacy & Safety",
-          renderRow({ dataAction: "safety", icon: "📜", title: "Safety Standards", subtitle: "Rules, strikes, mutes & appeals" }) +
+          renderRow({ dataAction: "safety", icon: "📜", title: "Safety Standards", subtitle: "Standing, strikes, appeals & rules" }) +
             renderRow({ dataAction: "privacy", icon: "🔒", title: "Privacy Settings", subtitle: "Control who can see your content" }) +
             renderRow({ dataAction: "blocked", icon: "🚫", title: "Blocked Users", subtitle: "Manage blocked accounts", value: pref.blockedUsers.length ? String(pref.blockedUsers.length) : "" }) +
             renderRow({ dataAction: "privacy", icon: "💬", title: "Comments & Messages", subtitle: "Who can comment and message you" })
@@ -437,10 +774,7 @@ export function mountSettings(container, options = {}) {
           renderRow({
             icon: "🌙",
             title: "Dark Mode",
-            rightHtml: `
-              <input id="settings-dark-toggle" type="checkbox" ${pref.darkMode ? "checked" : ""}
-                style="width:44px;height:24px;accent-color:#7c3aed;cursor:pointer;" />
-            `
+            rightHtml: `<input id="settings-dark-toggle" type="checkbox" ${pref.darkMode ? "checked" : ""} style="width:44px;height:24px;accent-color:#7c3aed;cursor:pointer;" />`
           }) +
             renderRow({ dataAction: "language", icon: "🌐", title: "Language", value: pref.language || "English" })
         )}
@@ -489,27 +823,22 @@ export function mountSettings(container, options = {}) {
     container.querySelector("#settings-back-btn")?.addEventListener("click", () => {
       if (typeof onBack === "function") onBack();
     });
-
     container.querySelector("#settings-profile-card")?.addEventListener("click", () => {
       if (typeof onBack === "function") onBack();
     });
-
     container.querySelector("#settings-buy-coins-btn")?.addEventListener("click", () => {
       statusMessage = "Coins store is coming soon.";
       render();
     });
-
     container.querySelector("#settings-dark-toggle")?.addEventListener("change", (e) => {
       const checked = /** @type {HTMLInputElement} */ (e.target).checked;
       saveUserSettings({ darkMode: checked });
       statusMessage = checked ? "Dark Mode enabled." : "Dark Mode off.";
       render();
     });
-
     container.querySelector("#settings-add-account-btn")?.addEventListener("click", () => {
       window.vezlivoAuth?.open?.("register");
     });
-
     container.querySelectorAll("[data-settings-action]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const action = btn.getAttribute("data-settings-action");
@@ -529,10 +858,11 @@ export function mountSettings(container, options = {}) {
         render();
       });
     });
-
     container.querySelector("#settings-logout-btn")?.addEventListener("click", async () => {
       await logoutAccount();
       sessionUser = null;
+      sessionModeration = null;
+      moderationFetchedForUid = "";
       window.vezlivoSession = null;
       window.dispatchEvent(new CustomEvent("vezlivo:account-logged-out", {}));
       if (typeof onAuthChange === "function") onAuthChange(null);
@@ -546,6 +876,7 @@ export function mountSettings(container, options = {}) {
     if (!container.isConnected) return;
     const detail = event?.detail || {};
     if (detail.user) sessionUser = detail.user;
+    if (detail.moderation) sessionModeration = detail.moderation;
     if (detail.user?.settings && typeof detail.user.settings === "object") {
       sessionSettings = { ...DEFAULT_SETTINGS, ...sessionSettings, ...detail.user.settings };
     }
