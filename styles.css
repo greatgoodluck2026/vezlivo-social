@@ -843,6 +843,47 @@ select:focus {
   cursor: pointer;
 }
 
+/* External Edge-to-Edge Comments Sheet Light Override */
+html.vz-comments-open .vz-comments-backdrop[data-external-sheet="1"].open,
+.vz-comments-backdrop[data-external-sheet="1"].open {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  filter: none !important;
+  opacity: 1 !important;
+}
+
+.vz-comments-backdrop[data-external-sheet="1"].open::before,
+.vz-comments-backdrop[data-external-sheet="1"].open::after,
+.vz-comments-backdrop[data-external-sheet="1"].open .vz-comments-sheet::before,
+.vz-comments-backdrop[data-external-sheet="1"].open .vz-comments-sheet::after {
+  content: none !important;
+  display: none !important;
+}
+
+.vz-comments-backdrop[data-external-sheet="1"].open .vz-comments-sheet {
+  background: #ffffff !important;
+  color: #111111 !important;
+  color-scheme: light !important;
+  filter: none !important;
+  opacity: 1 !important;
+}
+
+.vz-comments-backdrop[data-external-sheet="1"].open .vz-comments-header,
+.vz-comments-backdrop[data-external-sheet="1"].open .vz-comments-list,
+.vz-comments-backdrop[data-external-sheet="1"].open .vz-comments-composer,
+.vz-comments-backdrop[data-external-sheet="1"].open .vz-comments-bar {
+  background: #ffffff !important;
+  color: #111111 !important;
+  opacity: 1 !important;
+}
+
+.vz-comments-backdrop[data-external-sheet="1"].open .comment-input {
+  background: #f3f4f6 !important;
+  color: #111111 !important;
+  opacity: 1 !important;
+}
+
 /* Sound Bar & "Use sound" Action Under Caption */
 .vz-sound-strip {
   margin-top: 6px;
