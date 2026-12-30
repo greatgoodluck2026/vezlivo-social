@@ -100,6 +100,7 @@ let sessionState = {
   uid: "",
   user: null,
   profile: null,
+  moderation: null,
   followedCreators: [],
   posts: [],
   clips: [],
@@ -287,6 +288,62 @@ function ensureProfileSpinnerStyles() {
       height: 100%;
       object-fit: cover;
       display: block;
+    }
+    .vz-banned-card {
+      margin: 14px 16px 28px;
+      padding: 20px 18px;
+      border-radius: 16px;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #7f1d1d;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .vz-banned-card h3 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 800;
+      color: #991b1b;
+    }
+    .vz-banned-card p {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: #7f1d1d;
+    }
+    .vz-banned-meta {
+      font-size: 12px;
+      font-weight: 700;
+      color: #b91c1c;
+    }
+    .vz-banned-appeal-form {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .vz-banned-appeal-form textarea {
+      width: 100%;
+      box-sizing: border-box;
+      border-radius: 10px;
+      border: 1px solid #fca5a5;
+      background: #ffffff;
+      color: #0f172a;
+      padding: 10px 12px;
+      font-size: 13px;
+      resize: vertical;
+    }
+    .vz-banned-appeal-btn {
+      align-self: flex-start;
+      border: none;
+      border-radius: 999px;
+      background: #991b1b;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 9px 16px;
+      cursor: pointer;
     }
     #vz-profile-video-modal .vz-pv-shadow {
       filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.85));
@@ -656,8 +713,8 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
           })
         });
         const data = await res.json().catch(() => ({}));
-        if (res.status === 403 && data?.code === "COMMENT_MUTED") {
-          setStatus(data?.error || "You are temporarily muted from commenting.", true);
+        if (res.status === 403 && (data?.code === "COMMENT_MUTED" || data?.code === "ACCOUNT_BANNED")) {
+          setStatus(data?.error || "You are restricted from commenting.", true);
           return;
         }
         if (!res.ok) {
@@ -1274,6 +1331,7 @@ export function setProfileSessionState(next = {}) {
     uid: incomingUid || sessionState.uid,
     user: next.user !== undefined ? next.user : accountChanged ? null : sessionState.user,
     profile: next.profile !== undefined ? next.profile : accountChanged ? null : sessionState.profile,
+    moderation: next.moderation !== undefined ? next.moderation : accountChanged ? null : sessionState.moderation,
     followedCreators: Array.isArray(next.followedCreators)
       ? [...next.followedCreators]
       : accountChanged
@@ -1923,6 +1981,29 @@ export function mountProfile(container, options = {}) {
         : options.profile
       : sessionState.profile || storedSession;
 
+  const moderationSummary =
+    options.moderation !== undefined
+      ? options.moderation
+      : stateMatchesUid
+        ? sessionState.moderation
+        : null;
+
+  const isBanned = Boolean(
+    options.banned ||
+      user?.banned ||
+      savedProfile?.banned ||
+      moderationSummary?.banned ||
+      Number(moderationSummary?.strikes ?? moderationSummary?.rawStrikes ?? 0) >= 5
+  );
+  const banReason = String(
+    options.banReason ||
+      moderationSummary?.banReason ||
+      user?.banReason ||
+      savedProfile?.banReason ||
+      "Account banned for severe policy violations."
+  ).trim();
+  const strikeCount = Number(moderationSummary?.strikes ?? moderationSummary?.rawStrikes ?? 5);
+
   const isOwnProfile = options.isOwner !== undefined ? Boolean(options.isOwner) : true;
   const followedCreators = Array.isArray(options.followedCreators)
     ? options.followedCreators
@@ -2020,7 +2101,7 @@ export function mountProfile(container, options = {}) {
       }))
     ].sort((a, b) => Number(b.createdAt || b.id || 0) - Number(a.createdAt || a.id || 0));
 
-  const allMyItems = buildMyItems(myClips, myPosts);
+  const allMyItems = isBanned ? [] : buildMyItems(myClips, myPosts);
 
   const openCommentsFromProfileModal = (entry, onCountChange = null) => {
     if (!entry) return;
@@ -2053,7 +2134,7 @@ export function mountProfile(container, options = {}) {
   };
 
   const modalContext = {
-    isOwner: isOwnProfile,
+    isOwner: isOwnProfile && !isBanned,
     user,
     savedProfile,
     onOpenComments: openCommentsFromProfileModal,
@@ -2091,7 +2172,7 @@ export function mountProfile(container, options = {}) {
   };
 
   const tryOpenPendingActivityItem = (items = []) => {
-    if (!pendingActivityOpenItem) return false;
+    if (isBanned || !pendingActivityOpenItem) return false;
     const targetId = String(pendingActivityOpenItem.id || "").trim();
     const targetUrl = String(pendingActivityOpenItem.videoUrl || "").trim();
     const actor = String(pendingActivityOpenItem.actor || "").trim();
@@ -2285,7 +2366,29 @@ export function mountProfile(container, options = {}) {
     `;
   };
 
+  const renderBannedPanel = () => `
+    <div class="vz-banned-card" role="alert">
+      <div class="vz-banned-meta">ACCOUNT BANNED • ${escapeHtml(String(strikeCount))} / 5 STRIKES</div>
+      <h3>Account Banned</h3>
+      <p>${escapeHtml(banReason)}</p>
+      <p>Your videos, drafts, likes, and settings are locked. Your follower count remains visible.</p>
+      ${
+        isOwnProfile
+          ? `<form class="vz-banned-appeal-form" data-banned-appeal-form="1">
+              <textarea rows="3" data-banned-appeal-reason="1" placeholder="Submit an appeal if you believe this ban was a mistake..."></textarea>
+              <button type="submit" class="vz-banned-appeal-btn">Submit Appeal</button>
+              <div data-banned-appeal-status="1" style="font-size:12px;font-weight:600;"></div>
+            </form>`
+          : ""
+      }
+    </div>
+  `;
+
   const renderTabContent = () => {
+    if (isBanned) {
+      return renderBannedPanel();
+    }
+
     if (activeTab === "drafts") {
       if (!savedDrafts.length) {
         return renderEmptyVideoCard("No drafts yet", "Save a video draft to finish editing later.");
@@ -2408,9 +2511,13 @@ export function mountProfile(container, options = {}) {
             <button id="profile-search-btn" type="button" class="vz-profile-circle-btn" aria-label="Search" title="Search">
               ${renderIcon("search", 18)}
             </button>
-            <button id="open-settings-btn" type="button" class="vz-profile-circle-btn" aria-label="Settings" title="Settings">
-              ${renderIcon("more", 18)}
-            </button>
+            ${
+              !isBanned
+                ? `<button id="open-settings-btn" type="button" class="vz-profile-circle-btn" aria-label="Settings" title="Settings">
+                    ${renderIcon("more", 18)}
+                  </button>`
+                : ""
+            }
           </div>
         </header>
       </div>
@@ -2426,7 +2533,7 @@ export function mountProfile(container, options = {}) {
             }
           </div>
           ${
-            isOwnProfile
+            isOwnProfile && !isBanned
               ? `<button id="profile-avatar-quick-btn" type="button" class="vz-profile-cam-badge vz-profile-cam-badge--mono" aria-label="Change photo" title="Change photo">
                   ${renderIcon("camera", 14)}
                 </button>`
@@ -2453,7 +2560,7 @@ export function mountProfile(container, options = {}) {
 
         <div class="vz-profile-hero-actions vz-profile-hero-actions--centered">
           ${
-            isOwnProfile
+            isOwnProfile && !isBanned
               ? `<button id="toggle-edit-btn" type="button" class="vz-profile-edit-btn vz-profile-edit-btn--mono">
                   ${renderIcon("edit", 14)}
                   <span>Edit Profile</span>
@@ -2485,83 +2592,36 @@ export function mountProfile(container, options = {}) {
         </div>
       </section>
 
-      <div class="vz-profile-tabs-v2" role="tablist" aria-label="Profile sections">
-        <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "videos" ? "active" : ""}" data-profile-tab="videos">
-          ${renderIcon("play", 13)} <span>Videos</span>
-        </button>
-        ${
-          isOwnProfile
-            ? `<button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "drafts" ? "active" : ""}" data-profile-tab="drafts">
-                ${renderIcon("drafts", 13)} <span>Drafts</span>
-              </button>`
-            : ""
-        }
-        <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "likes" ? "active" : ""}" data-profile-tab="likes">
-          ${renderIcon("heart", 13)} <span>Liked</span>
-        </button>
-        ${
-          isOwnProfile
-            ? `<button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "favorites" ? "active" : ""}" data-profile-tab="favorites">
-                ${renderIcon("bookmark", 13)} <span>Favorites</span>
-              </button>`
-            : ""
-        }
-      </div>
+      ${
+        !isBanned
+          ? `<div class="vz-profile-tabs-v2" role="tablist" aria-label="Profile sections">
+              <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "videos" ? "active" : ""}" data-profile-tab="videos">
+                ${renderIcon("play", 13)} <span>Videos</span>
+              </button>
+              ${
+                isOwnProfile
+                  ? `<button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "drafts" ? "active" : ""}" data-profile-tab="drafts">
+                      ${renderIcon("drafts", 13)} <span>Drafts</span>
+                    </button>`
+                  : ""
+              }
+              <button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "likes" ? "active" : ""}" data-profile-tab="likes">
+                ${renderIcon("heart", 13)} <span>Liked</span>
+              </button>
+              ${
+                isOwnProfile
+                  ? `<button type="button" class="vz-profile-tab-v2 vz-profile-tab-v2--mono ${activeTab === "favorites" ? "active" : ""}" data-profile-tab="favorites">
+                      ${renderIcon("bookmark", 13)} <span>Favorites</span>
+                    </button>`
+                  : ""
+              }
+            </div>`
+          : ""
+      }
 
       <section class="profile-tab-panel vz-profile-panel">
         ${renderTabContent()}
       </section>
-
-      <div
-        id="vz-edit-profile-modal"
-        class="vz-edit-modal"
-        data-open="false"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Edit Profile"
-      >
-        <div class="vz-edit-sheet vz-edit-sheet--mono">
-          <div class="vz-edit-sheet-header">
-            <button id="cancel-edit-profile-btn" type="button" class="vz-edit-cancel">Cancel</button>
-            <span class="vz-edit-title">Edit Profile</span>
-            <button id="save-profile-btn" type="button" class="vz-edit-save">Save</button>
-          </div>
-
-          <div class="vz-edit-avatar-block">
-            <div id="edit-avatar-preview" class="vz-edit-avatar-preview vz-edit-avatar-preview--mono" style="position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;background:#1f2937;background-image:none;">
-              ${renderAvatarFallbackLetter(initialLetter, 76)}
-              ${
-                avatarSrc
-                  ? `<img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`
-                  : ""
-              }
-            </div>
-            <label for="profile-avatar-file" class="vz-edit-photo-btn">Change Profile Photo</label>
-            <input id="profile-avatar-file" type="file" accept="image/*" class="hidden" />
-            <div style="display:flex;gap:8px;margin-top:8px;justify-content:center;">
-              <button type="button" class="vz-edit-photo-btn" data-preset-avatar="${DEFAULT_AVATAR_KEYS.primary}">Preset 1</button>
-              <button type="button" class="vz-edit-photo-btn" data-preset-avatar="${DEFAULT_AVATAR_KEYS.secondary}">Preset 2</button>
-            </div>
-          </div>
-
-          <div id="vz-profile-save-status" style="font-size:12px;color:#a1a1aa;text-align:center;min-height:16px;margin-bottom:6px;"></div>
-
-          <div class="vz-edit-fields">
-            <label>
-              <span>Name</span>
-              <input id="profile-name-input" type="text" value="${escapeHtml(user ? displayName : "")}" placeholder="Your name" />
-            </label>
-            <label>
-              <span>Bio</span>
-              <textarea id="profile-bio-input" rows="3" placeholder="Write your bio...">${escapeHtml(displayBio)}</textarea>
-            </label>
-            <div class="vz-edit-actions-row">
-              <button id="edit-open-camera-btn" type="button">${renderIcon("camera", 14)} <span>Camera</span></button>
-              <button id="edit-open-sound-btn" type="button">${renderIcon("music", 14)} <span>Sound</span></button>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   `;
 
@@ -2595,348 +2655,68 @@ export function mountProfile(container, options = {}) {
   window.addEventListener("resize", syncBioClamp, { passive: true });
 
   const initialPanelEl = container.querySelector(".profile-tab-panel");
-  wireVideoThumbnails(initialPanelEl);
-  const initialClickableItems =
-    activeTab === "likes"
-      ? likedVideosCache.length
-        ? normalizeLikedVideoEntries(likedVideosCache)
-        : fallbackLikedItems
-      : activeTab === "favorites"
-        ? favoriteItems
-        : allMyItems;
-  wireProfileTileClicks(initialPanelEl, initialClickableItems, modalContext);
-  tryOpenPendingActivityItem(initialClickableItems);
+
+  if (isBanned) {
+    const appealForm = /** @type {HTMLFormElement | null} */ (
+      container.querySelector("[data-banned-appeal-form='1']")
+    );
+    appealForm?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = /** @type {HTMLTextAreaElement | null} */ (
+        appealForm.querySelector("[data-banned-appeal-reason='1']")
+      );
+      const status = /** @type {HTMLElement | null} */ (
+        appealForm.querySelector("[data-banned-appeal-status='1']")
+      );
+      const reason = (input?.value || "").trim();
+      if (!reason) {
+        if (status) status.textContent = "Please enter an appeal reason.";
+        return;
+      }
+      const token = getUserToken(user, savedProfile);
+      const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+      if (!token || !base) return;
+      try {
+        const res = await fetch(`${base}/me/appeals`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({ targetType: "account", reason })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (status) status.textContent = data?.error || "Could not submit appeal.";
+          return;
+        }
+        if (input) input.value = "";
+        if (status) status.textContent = "Appeal submitted for review.";
+      } catch (_) {
+        if (status) status.textContent = "Network error submitting appeal.";
+      }
+    });
+  } else {
+    wireVideoThumbnails(initialPanelEl);
+    const initialClickableItems =
+      activeTab === "likes"
+        ? likedVideosCache.length
+          ? normalizeLikedVideoEntries(likedVideosCache)
+          : fallbackLikedItems
+        : activeTab === "favorites"
+          ? favoriteItems
+          : allMyItems;
+    wireProfileTileClicks(initialPanelEl, initialClickableItems, modalContext);
+    tryOpenPendingActivityItem(initialClickableItems);
+  }
 
   let cleanedUp = false;
   let hydrationInFlight = false;
   let likesHydrationInFlight = false;
 
-  function openStudioFromProfile() {
-    if (!isProfileStillActive()) return;
-    closeEditModal();
-    stopBackgroundMediaForProfile(container);
-    openCreateModal({
-      currentUser: user || savedProfile || { name: "Member", handle: rawHandle, avatar: "" },
-      onCreated: (kind, createdItem) => {
-        if (!isProfileStillActive()) return;
-        if (kind === "video" || kind === "photo") {
-          savedClips = mergeUniqueProfileClips([createdItem], savedClips);
-          sessionState.clips = [...savedClips];
-        } else if (createdItem) {
-          savedPosts = [createdItem, ...savedPosts];
-          sessionState.posts = [...savedPosts];
-        }
-        cleanupProfileListeners();
-        mountProfile(container, {
-          ...options,
-          posts: savedPosts,
-          clips: savedClips,
-          activeTab
-        });
-      }
-    });
-  }
-
-  const bindPanelCreateButtons = (panelEl) => {
-    panelEl?.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
-      btn.addEventListener("click", openStudioFromProfile);
-    });
-  };
-  bindPanelCreateButtons(initialPanelEl);
-
-  const prefetchCommentCounts = async (items = []) => {
-    const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
-    if (!base || !Array.isArray(items) || !items.length) return;
-    const targets = items.slice(0, 12);
-    await Promise.all(
-      targets.map(async (it) => {
-        const id = String(it?.id || "").trim();
-        if (!id) return;
-        const kind = it?.kind === "post" ? "post" : "video";
-        try {
-          const qs = new URLSearchParams({ kind, itemId: id, limit: "1" });
-          const res = await fetch(`${base}/comments?${qs.toString()}`);
-          if (!res.ok) return;
-          const data = await res.json().catch(() => null);
-          if (!data?.ok) return;
-          const count = Number(data.count ?? (Array.isArray(data.comments) ? data.comments.length : 0));
-          setCachedCommentCount(kind, id, count);
-          savedClips = savedClips.map((c) =>
-            String(c.id) === id ? { ...c, commentsCount: count } : c
-          );
-          sessionState.clips = [...savedClips];
-          const modal = document.getElementById("vz-profile-video-modal");
-          modal?.querySelectorAll("section[data-pv-index]").forEach((section) => {
-            if (String(section.dataset.pvItemId || "") !== id) return;
-            const el = section.querySelector("[data-pv-comment-count='1']");
-            if (el) el.textContent = formatFavoriteCount(count);
-          });
-        } catch (_) {}
-      })
-    );
-  };
-
-  const hydrateLikedVideos = async () => {
-    if (likesHydrationInFlight || !isProfileStillActive()) return;
-    const requestUid = activeUid;
-    const token = getUserToken(user, savedProfile);
-    if (!token) return;
-    likesHydrationInFlight = true;
-    try {
-      const remoteLiked = await fetchLikedVideosFromBackend({ token });
-      if (
-        !Array.isArray(remoteLiked) ||
-        !isProfileStillActive() ||
-        (requestUid && sessionState.uid && sessionState.uid !== requestUid)
-      ) {
-        return;
-      }
-
-      likedVideosCache = remoteLiked;
-      sessionState.likedVideos = [...remoteLiked];
-      sessionState.uid = requestUid || sessionState.uid;
-
-      const likesStatEl = container.querySelector("[data-profile-likes-stat='1']");
-      if (likesStatEl && activeTab === "likes" && remoteLiked.length) {
-        likesStatEl.textContent = formatFavoriteCount(remoteLiked.length);
-      }
-
-      if (activeTab === "likes") {
-        const panelEl = container.querySelector(".profile-tab-panel");
-        if (panelEl) {
-          const normalized = normalizeLikedVideoEntries(remoteLiked);
-          panelEl.innerHTML = renderLikedItemsHtml(normalized);
-          wireVideoThumbnails(panelEl);
-          wireProfileTileClicks(panelEl, normalized, modalContext);
-          bindPanelCreateButtons(panelEl);
-        }
-      }
-    } catch (_) {
-    } finally {
-      likesHydrationInFlight = false;
-    }
-  };
-
-  const hydrateBackendVideos = async () => {
-    if (hydrationInFlight || !isProfileStillActive()) return;
-    const uid = getUserUid(user, savedProfile);
-    const token = getUserToken(user, savedProfile);
-    hydrationInFlight = true;
-    try {
-      const res = await fetchVideosBackend({ uid, token });
-      const remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
-      if (
-        !remoteVideos.length ||
-        !isProfileStillActive() ||
-        (uid && sessionState.uid && sessionState.uid !== uid)
-      ) {
-        return;
-      }
-
-      const prevSig = savedClips
-        .map((c) => `${clipDedupeKey(c)}:${c.avatarUrl || c.avatar || ""}:${c.author || ""}`)
-        .join("|");
-      savedClips = mergeUniqueProfileClips(remoteVideos, savedClips);
-      sessionState.clips = [...savedClips];
-      const nextSig = savedClips
-        .map((c) => `${clipDedupeKey(c)}:${c.avatarUrl || c.avatar || ""}:${c.author || ""}`)
-        .join("|");
-
-      const updatedMine = savedClips.filter((c) => isOwnedByUser(c, user, savedProfile));
-      const updatedItems = buildMyItems(updatedMine, myPosts);
-
-      tryOpenPendingActivityItem(updatedItems);
-      void prefetchCommentCounts(updatedItems);
-
-      if (nextSig !== prevSig && activeTab === "videos") {
-        const panelEl = container.querySelector(".profile-tab-panel");
-        if (panelEl && updatedItems.length) {
-          const mediaPosts = updatedItems.filter(isGridItem);
-          const textOnlyPosts = updatedItems.filter((item) => !isGridItem(item));
-          panelEl.innerHTML = `
-            ${mediaPosts.length ? `<div class="vz-profile-grid">${mediaPosts.map(renderGridTile).join("")}</div>` : ""}
-            ${
-              textOnlyPosts.length
-                ? `<div class="feed-list" style="margin-top:10px;">
-                    ${textOnlyPosts
-                      .map(
-                        (p) => `
-                      <article class="post-card vz-profile-card-mono">
-                        <div class="post-meta">${escapeHtml(p.time || "")}</div>
-                        <p class="post-body">${escapeHtml(p.body || "")}</p>
-                        <div class="post-stats"><span>${renderIcon("heart", 12)} ${formatFavoriteCount(p.likes)} Likes</span></div>
-                      </article>
-                    `
-                      )
-                      .join("")}
-                  </div>`
-                : ""
-            }
-          `;
-          wireVideoThumbnails(panelEl);
-          wireProfileTileClicks(panelEl, updatedItems, modalContext);
-          bindPanelCreateButtons(panelEl);
-        }
-      }
-    } catch (_) {
-    } finally {
-      hydrationInFlight = false;
-    }
-  };
-
-  const onEngagementUpdated = (event) => {
-    const detail = event?.detail || {};
-    const cleanId = String(detail.id ?? detail.itemId ?? "").trim();
-    if (!cleanId) return;
-    const kind = detail.kind === "post" ? "post" : "video";
-
-    if (detail.deletedCommentId) {
-      const deletedId = String(detail.deletedCommentId);
-      if (kind === "video") {
-        savedClips = savedClips.map((c) =>
-          String(c.id) === cleanId
-            ? {
-                ...c,
-                commentsList: Array.isArray(c.commentsList)
-                  ? c.commentsList.filter((cm) => String(cm?.id ?? cm?.commentId ?? "") !== deletedId)
-                  : c.commentsList
-              }
-            : c
-        );
-        sessionState.clips = [...savedClips];
-      } else {
-        savedPosts = savedPosts.map((p) =>
-          String(p.id) === cleanId
-            ? {
-                ...p,
-                commentsList: Array.isArray(p.commentsList)
-                  ? p.commentsList.filter((cm) => String(cm?.id ?? cm?.commentId ?? "") !== deletedId)
-                  : p.commentsList
-              }
-            : p
-        );
-        sessionState.posts = [...savedPosts];
-      }
-    }
-
-    if (typeof detail.commentsCount === "number") {
-      const nextCount = setCachedCommentCount(kind, cleanId, detail.commentsCount);
-      if (kind === "video") {
-        savedClips = savedClips.map((c) =>
-          String(c.id) === cleanId ? { ...c, commentsCount: nextCount } : c
-        );
-        sessionState.clips = [...savedClips];
-      } else {
-        savedPosts = savedPosts.map((p) =>
-          String(p.id) === cleanId ? { ...p, commentsCount: nextCount } : p
-        );
-        sessionState.posts = [...savedPosts];
-      }
-    }
-
-    if (typeof detail.likes === "number" || typeof detail.liked === "boolean") {
-      if (kind === "video") {
-        savedClips = savedClips.map((c) =>
-          String(c.id) === cleanId
-            ? {
-                ...c,
-                liked: typeof detail.liked === "boolean" ? detail.liked : c.liked,
-                likes: typeof detail.likes === "number" ? detail.likes : c.likes
-              }
-            : c
-        );
-        sessionState.clips = [...savedClips];
-      }
-    }
-  };
-
-  const onHydrated = (event) => {
-    cleanupProfileListeners();
-    if (!isProfileStillActive()) return;
-    const detail = event?.detail || {};
-    const prevUser = sessionState.user || user;
-    const prevProfile = sessionState.profile || savedProfile;
-    const incomingUser = detail.user || detail.session;
-    const incomingProfile = detail.profile || detail.session;
-    const incomingUid = String(
-      incomingUser?.uid || incomingUser?.id || incomingProfile?.uid || incomingProfile?.id || ""
-    ).trim();
-    const uidChanged = Boolean(incomingUid && activeUid && incomingUid !== activeUid);
-
-    const incomingUserAvatar = extractAnyAvatar(incomingUser);
-    const prevUserAvatar = uidChanged ? "" : extractAnyAvatar(prevUser);
-    const resolvedUserAvatar =
-      (incomingUserAvatar && !isDefaultPresetKey(incomingUserAvatar) ? incomingUserAvatar : "") ||
-      (prevUserAvatar && !isDefaultPresetKey(prevUserAvatar) ? prevUserAvatar : "") ||
-      "";
-    const userStamp = getAvatarStamp(incomingUser, prevUser) || Date.now();
-
-    const incomingProfileAvatar = extractAnyAvatar(incomingProfile);
-    const prevProfileAvatar = uidChanged ? "" : extractAnyAvatar(prevProfile);
-    const resolvedProfileAvatar =
-      (incomingProfileAvatar && !isDefaultPresetKey(incomingProfileAvatar) ? incomingProfileAvatar : "") ||
-      (prevProfileAvatar && !isDefaultPresetKey(prevProfileAvatar) ? prevProfileAvatar : "") ||
-      resolvedUserAvatar ||
-      "";
-    const profileStamp = getAvatarStamp(incomingProfile, prevProfile) || userStamp;
-
-    const mergedUser = incomingUser
-      ? {
-          ...(uidChanged ? {} : prevUser),
-          ...incomingUser,
-          avatarKey: incomingUser.avatarKey || (uidChanged ? "" : prevUser?.avatarKey || ""),
-          avatarUrl: resolvedUserAvatar,
-          avatar: resolvedUserAvatar,
-          avatarUpdatedAt: userStamp
-        }
-      : prevUser;
-
-    const mergedProfile = incomingProfile
-      ? {
-          ...(uidChanged ? {} : prevProfile),
-          ...incomingProfile,
-          avatarKey: incomingProfile.avatarKey || (uidChanged ? "" : prevProfile?.avatarKey || ""),
-          avatarUrl: resolvedProfileAvatar,
-          avatar: resolvedProfileAvatar,
-          avatarUpdatedAt: profileStamp
-        }
-      : prevProfile;
-
-    const nextDetail = {
-      ...detail,
-      uid: incomingUid || activeUid,
-      user: mergedUser,
-      profile: mergedProfile,
-      likedVideos: uidChanged ? [] : sessionState.likedVideos
-    };
-    setProfileSessionState(nextDetail);
-    stopBackgroundMediaForProfile(container);
-    mountProfile(container, { ...options, ...nextDetail, activeTab });
-  };
-
-  const onLoggedOut = () => {
-    cleanupProfileListeners();
-    if (typeof activeVideoModalCleanup === "function") activeVideoModalCleanup(false);
-    setProfileSessionState({ uid: "", user: null, profile: null, likedVideos: [] });
-    if (!isProfileStillActive()) return;
-    stopBackgroundMediaForProfile(container);
-    if (onNavigate) {
-      onNavigate("home");
-    } else {
-      mountProfile(container, { ...options, user: null, profile: null, activeTab: "videos" });
-    }
-  };
-
-  window.addEventListener("vezlivo:engagement-updated", onEngagementUpdated);
-  window.addEventListener("vezlivo:account-hydrated", onHydrated, { once: true });
-  window.addEventListener("vezlivo:account-logged-out", onLoggedOut, { once: true });
-
   const cleanupProfileListeners = () => {
     if (cleanedUp) return;
     cleanedUp = true;
-    window.removeEventListener("vezlivo:engagement-updated", onEngagementUpdated);
-    window.removeEventListener("vezlivo:account-hydrated", onHydrated);
-    window.removeEventListener("vezlivo:account-logged-out", onLoggedOut);
     window.removeEventListener("resize", syncBioClamp);
   };
   container.__vzProfileCleanup = cleanupProfileListeners;
@@ -2966,289 +2746,89 @@ export function mountProfile(container, options = {}) {
     } catch (_) {}
   });
 
-  container.querySelectorAll("[data-profile-tab]").forEach((tabBtn) => {
-    tabBtn.addEventListener("click", () => {
-      const nextTab = tabBtn.getAttribute("data-profile-tab") || "videos";
-      cleanupProfileListeners();
-      mountProfile(container, { ...options, activeTab: nextTab });
-    });
-  });
-
-  container.querySelectorAll(".favorite-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      triggerFavoriteCycle(btn);
-
-      const kind = btn.getAttribute("data-kind");
-      const id = String(btn.getAttribute("data-id") || "");
-
-      if (kind === "video") {
-        savedClips = savedClips.map((c) => {
-          if (String(c.id) !== id) return c;
-          const nextFav = !Boolean(c.favorited);
-          const count = Number(c.favorites ?? (c.favorited ? 1 : 0));
-          return { ...c, favorited: nextFav, favorites: Math.max(0, count + (nextFav ? 1 : -1)) };
-        });
-        sessionState.clips = [...savedClips];
-      } else {
-        savedPosts = savedPosts.map((p) => {
-          if (String(p.id) !== id) return p;
-          const nextFav = !Boolean(p.favorited);
-          const count = Number(p.favorites ?? (p.favorited ? 1 : 0));
-          return { ...p, favorited: nextFav, favorites: Math.max(0, count + (nextFav ? 1 : -1)) };
-        });
-        sessionState.posts = [...savedPosts];
-      }
-
-      setTimeout(() => {
-        if (!isProfileStillActive()) return;
+  if (!isBanned) {
+    container.querySelectorAll("[data-profile-tab]").forEach((tabBtn) => {
+      tabBtn.addEventListener("click", () => {
+        const nextTab = tabBtn.getAttribute("data-profile-tab") || "videos";
         cleanupProfileListeners();
-        mountProfile(container, {
-          ...options,
-          posts: savedPosts,
-          clips: savedClips,
-          activeTab
+        mountProfile(container, { ...options, activeTab: nextTab });
+      });
+    });
+
+    container.querySelector("#open-settings-btn")?.addEventListener("click", () => {
+      cleanupProfileListeners();
+      if (typeof activeVideoModalCleanup === "function") activeVideoModalCleanup(false);
+      stopBackgroundMediaForProfile(container);
+      mountSettings(container, {
+        onBack: () => mountProfile(container, { ...options, activeTab }),
+        onAuthChange: () => mountProfile(container, { ...options, activeTab })
+      });
+    });
+
+    container.querySelectorAll("[data-profile-create-video='1']").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        stopBackgroundMediaForProfile(container);
+        openCreateModal({
+          currentUser: user || savedProfile || { name: "Member", handle: rawHandle, avatar: "" },
+          onCreated: (kind, createdItem) => {
+            if (!isProfileStillActive()) return;
+            if (kind === "video" || kind === "photo") {
+              savedClips = mergeUniqueProfileClips([createdItem], savedClips);
+              sessionState.clips = [...savedClips];
+            } else if (createdItem) {
+              savedPosts = [createdItem, ...savedPosts];
+              sessionState.posts = [...savedPosts];
+            }
+            cleanupProfileListeners();
+            mountProfile(container, {
+              ...options,
+              posts: savedPosts,
+              clips: savedClips,
+              activeTab
+            });
+          }
         });
-      }, 650);
+      });
     });
-  });
 
-  container.querySelector("#open-settings-btn")?.addEventListener("click", () => {
-    cleanupProfileListeners();
-    if (typeof activeVideoModalCleanup === "function") activeVideoModalCleanup(false);
-    stopBackgroundMediaForProfile(container);
-    mountSettings(container, {
-      onBack: () => mountProfile(container, { ...options, activeTab }),
-      onAuthChange: () => mountProfile(container, { ...options, activeTab })
-    });
-  });
-
-  const editModal = container.querySelector("#vz-edit-profile-modal");
-  const toggleBtn = container.querySelector("#toggle-edit-btn");
-  const quickPhotoBtn = container.querySelector("#profile-avatar-quick-btn");
-  const cancelEditBtn = container.querySelector("#cancel-edit-profile-btn");
-  const saveProfileBtn = /** @type {HTMLButtonElement | null} */ (container.querySelector("#save-profile-btn"));
-  const statusEl = container.querySelector("#vz-profile-save-status");
-  const avatarFileInput = /** @type {HTMLInputElement | null} */ (container.querySelector("#profile-avatar-file"));
-  const avatarPreviewEl = container.querySelector("#edit-avatar-preview");
-  const nameInputEl = /** @type {HTMLInputElement | null} */ (container.querySelector("#profile-name-input"));
-  const bioInputEl = /** @type {HTMLTextAreaElement | null} */ (container.querySelector("#profile-bio-input"));
-  let pendingAvatarFile = null;
-  let pendingAvatarKey = user?.avatarKey || savedProfile?.avatarKey || "";
-
-  const openEditModal = () => {
-    if (!isProfileStillActive() || !editModal) return;
-    const latestUser = sessionState.user || user || readStoredSession?.();
-    const latestProfile = sessionState.profile || savedProfile || readStoredSession?.();
-    if (!getUserUid(latestUser, latestProfile)) {
-      requestAuthPrompt("login");
-      return;
-    }
-    pendingAvatarFile = null;
-    pendingAvatarKey = latestUser?.avatarKey || latestProfile?.avatarKey || "";
-    if (statusEl) statusEl.textContent = "";
-    const latestName = latestUser ? latestUser.name || displayName : "";
-    if (nameInputEl) nameInputEl.value = latestName;
-    if (bioInputEl) bioInputEl.value = String(latestUser?.bio ?? latestProfile?.bio ?? "");
-    const latestAvatar = resolveAvatarUrl(extractAnyAvatar(latestUser) || extractAnyAvatar(latestProfile) || "");
-    if (avatarPreviewEl) {
-      const letter = getInitials(latestName || displayName);
-      avatarPreviewEl.innerHTML = `${renderAvatarFallbackLetter(letter, 76)}${
-        latestAvatar
-          ? `<img src="${escapeHtml(latestAvatar)}" alt="${escapeHtml(latestName || displayName)}" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`
-          : ""
-      }`;
-    }
-    editModal.setAttribute("data-open", "true");
-  };
-
-  const closeEditModal = () => {
-    editModal?.setAttribute("data-open", "false");
-  };
-
-  toggleBtn?.addEventListener("click", openEditModal);
-  quickPhotoBtn?.addEventListener("click", () => {
-    openEditModal();
-    setTimeout(() => avatarFileInput?.click(), 60);
-  });
-  cancelEditBtn?.addEventListener("click", closeEditModal);
-  editModal?.addEventListener("click", (e) => {
-    if (e.target === editModal) closeEditModal();
-  });
-
-  container.querySelectorAll("[data-preset-avatar]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const key = btn.getAttribute("data-preset-avatar") || DEFAULT_AVATAR_KEYS.primary;
-      pendingAvatarFile = null;
-      pendingAvatarKey = key;
-      const presetUrl = buildDefaultAvatarUrl(key);
-      if (avatarPreviewEl) {
-        avatarPreviewEl.innerHTML = `${renderAvatarFallbackLetter(initialLetter, 76)}<img src="${escapeHtml(presetUrl)}" alt="Preset Avatar" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`;
+    const hydrateBackendVideos = async () => {
+      if (hydrationInFlight || !isProfileStillActive() || isBanned) return;
+      const uid = getUserUid(user, savedProfile);
+      const token = getUserToken(user, savedProfile);
+      hydrationInFlight = true;
+      try {
+        const res = await fetchVideosBackend({ uid, token });
+        if (res?.banned) return;
+        const remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
+        if (!remoteVideos.length || !isProfileStillActive()) return;
+        savedClips = mergeUniqueProfileClips(remoteVideos, savedClips);
+        sessionState.clips = [...savedClips];
+      } catch (_) {
+      } finally {
+        hydrationInFlight = false;
       }
-      if (statusEl) statusEl.textContent = "Preset selected — tap Save to apply.";
-    });
-  });
-
-  avatarFileInput?.addEventListener("change", async () => {
-    const file = avatarFileInput.files?.[0];
-    if (!file) return;
-    pendingAvatarFile = file;
-    pendingAvatarKey = "";
-    try {
-      const dataUrl = await fileToDataUrl(file);
-      if (avatarPreviewEl && isProfileStillActive()) {
-        avatarPreviewEl.innerHTML = `${renderAvatarFallbackLetter(initialLetter, 76)}<img src="${escapeHtml(dataUrl)}" alt="Preview" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" />`;
-      }
-      if (statusEl) statusEl.textContent = "Photo ready — tap Save to apply.";
-    } catch (_) {}
-  });
-
-  container.querySelector("#edit-open-camera-btn")?.addEventListener("click", openStudioFromProfile);
-  container.querySelector("#edit-open-sound-btn")?.addEventListener("click", openStudioFromProfile);
-
-  saveProfileBtn?.addEventListener("click", async () => {
-    if (!isProfileStillActive() || saveProfileBtn.disabled) return;
-
-    const latestUser = sessionState.user || user || readStoredSession?.();
-    const latestProfile = sessionState.profile || savedProfile || readStoredSession?.();
-    const previousName = String(latestUser?.name || latestProfile?.name || displayName).trim();
-    const uid = getUserUid(latestUser, latestProfile);
-    const token = getUserToken(latestUser, latestProfile);
-
-    if (!uid) {
-      closeEditModal();
-      requestAuthPrompt("login");
-      return;
-    }
-
-    const newName = nameInputEl?.value.trim() || "";
-    const newBio = bioInputEl?.value.trim() || "";
-    const finalName = newName || displayName;
-
-    const currentExplicit = resolveAvatarUrl(
-      extractAnyAvatar(latestUser) || extractAnyAvatar(latestProfile) || ""
-    );
-    let finalAvatar = currentExplicit && !isDefaultPresetKey(currentExplicit) ? currentExplicit : "";
-    let rawAvatarForDb = finalAvatar;
-    let avatarKey = latestUser?.avatarKey || latestProfile?.avatarKey || "";
-    const nowStamp = Date.now();
-
-    saveProfileBtn.disabled = true;
-
-    try {
-      if (pendingAvatarFile) {
-        if (statusEl) statusEl.textContent = "Uploading photo...";
-        const uploaded = await uploadAvatarFile(pendingAvatarFile, { uid, token });
-        const returnedUrl = extractAnyAvatar(uploaded) || "";
-        if (!returnedUrl) {
-          throw new Error("Could not save profile photo. Please try again.");
-        }
-        avatarKey = uploaded.key || uploaded.objectKey || avatarKey;
-        rawAvatarForDb = uploaded.rawAvatarUrl || returnedUrl;
-        finalAvatar = appendCacheBuster(rawAvatarForDb, nowStamp);
-
-        await updateProfileBackend(
-          {
-            name: finalName,
-            bio: newBio,
-            avatarKey,
-            avatar: rawAvatarForDb,
-            avatarUrl: rawAvatarForDb,
-            avatarUpdatedAt: nowStamp
-          },
-          { uid, token }
-        );
-      } else if (pendingAvatarKey) {
-        if (statusEl) statusEl.textContent = "Saving photo...";
-        avatarKey = pendingAvatarKey;
-        rawAvatarForDb = buildDefaultAvatarUrl(avatarKey);
-        finalAvatar = appendCacheBuster(rawAvatarForDb, nowStamp);
-
-        await updateProfileBackend(
-          {
-            name: finalName,
-            bio: newBio,
-            avatarKey,
-            avatar: rawAvatarForDb,
-            avatarUrl: rawAvatarForDb,
-            avatarUpdatedAt: nowStamp
-          },
-          { uid, token }
-        );
-      } else if (newName !== displayName || newBio !== displayBio) {
-        if (statusEl) statusEl.textContent = "Saving profile...";
-        await updateProfileBackend({ name: finalName, bio: newBio }, { uid, token });
-      }
-    } catch (err) {
-      saveProfileBtn.disabled = false;
-      if (statusEl) {
-        statusEl.textContent = err?.message || "Could not save profile changes. Please try again.";
-      }
-      return;
-    }
-
-    saveProfileBtn.disabled = false;
-
-    const nextUser = {
-      ...(latestUser || {}),
-      uid,
-      token,
-      name: finalName,
-      bio: newBio,
-      avatarKey,
-      avatar: finalAvatar,
-      avatarUrl: rawAvatarForDb || finalAvatar,
-      avatarUpdatedAt: nowStamp
-    };
-    const nextProfile = {
-      ...(latestProfile || {}),
-      uid,
-      token,
-      name: finalName,
-      handle: latestUser?.handle || rawHandle,
-      bio: newBio,
-      avatarKey,
-      avatar: finalAvatar,
-      avatarUrl: rawAvatarForDb || finalAvatar,
-      avatarUpdatedAt: nowStamp
     };
 
-    sessionState.uid = uid;
-    sessionState.user = nextUser;
-    sessionState.profile = nextProfile;
-    writeStoredSession?.(nextUser);
+    const hydrateLikedVideos = async () => {
+      if (likesHydrationInFlight || !isProfileStillActive() || isBanned) return;
+      const token = getUserToken(user, savedProfile);
+      if (!token) return;
+      likesHydrationInFlight = true;
+      try {
+        const remoteLiked = await fetchLikedVideosFromBackend({ token });
+        if (!Array.isArray(remoteLiked) || !isProfileStillActive()) return;
+        likedVideosCache = remoteLiked;
+        sessionState.likedVideos = [...remoteLiked];
+      } catch (_) {
+      } finally {
+        likesHydrationInFlight = false;
+      }
+    };
 
-    window.dispatchEvent(
-      new CustomEvent("vezlivo:profile-updated", {
-        detail: {
-          uid,
-          name: finalName,
-          previousName,
-          avatar: finalAvatar,
-          avatarUrl: rawAvatarForDb || finalAvatar,
-          updatedAt: nowStamp,
-          user: nextUser,
-          profile: nextProfile,
-          savedLocallyOnly: false
-        }
-      })
-    );
-
-    closeEditModal();
-    if (!isProfileStillActive()) return;
-    cleanupProfileListeners();
-    mountProfile(container, {
-      ...options,
-      user: nextUser,
-      profile: nextProfile,
-      posts: savedPosts,
-      clips: savedClips,
-      activeTab
-    });
-  });
-
-  void hydrateBackendVideos();
-  if (activeTab === "likes") {
-    void hydrateLikedVideos();
+    void hydrateBackendVideos();
+    if (activeTab === "likes") {
+      void hydrateLikedVideos();
+    }
   }
 }
 
