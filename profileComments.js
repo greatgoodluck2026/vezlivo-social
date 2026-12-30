@@ -26,6 +26,16 @@ function apiBase() {
   }
 }
 
+function resolveAvatarUrl(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean || clean.startsWith("blob:")) return "";
+  if (clean.startsWith("avatars/")) {
+    const base = apiBase();
+    return base ? `${base}/avatars/${encodeURIComponent(clean)}` : "";
+  }
+  return clean;
+}
+
 function authHeaders() {
   let token = "";
   try {
@@ -45,9 +55,9 @@ function resolveActor() {
   const name =
     String(session?.name || session?.displayName || session?.handle || "Member").trim() ||
     "Member";
-  const avatar = String(
+  const avatar = resolveAvatarUrl(
     session?.avatar || session?.photoURL || session?.avatarUrl || ""
-  ).trim();
+  );
   return { uid, name, avatar };
 }
 
@@ -58,18 +68,253 @@ function formatCount(n) {
   return String(num);
 }
 
+function ensureCommentStyles() {
+  if (typeof document === "undefined") return;
+  if (document.getElementById("vz-pcom-style")) return;
+  const style = document.createElement("style");
+  style.id = "vz-pcom-style";
+  style.textContent = `
+    #vz-profile-comments-sheet.vz-pcom-backdrop {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      z-index: 10050;
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #vz-profile-comments-sheet.hidden {
+      display: none;
+    }
+    #vz-profile-comments-sheet .vz-pcom-panel {
+      width: 100%;
+      height: 100%;
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #vz-profile-comments-sheet .vz-pcom-header {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 8px 16px 12px;
+      border-bottom: 1px solid #e2e8f0;
+      background: #ffffff;
+      touch-action: none;
+      user-select: none;
+    }
+    #vz-profile-comments-sheet .vz-pcom-handle {
+      width: 38px;
+      height: 4px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      margin-bottom: 8px;
+    }
+    #vz-profile-comments-sheet .vz-pcom-header-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    #vz-profile-comments-sheet .vz-pcom-title {
+      font-size: 17px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    #vz-profile-comments-sheet .vz-pcom-cancel {
+      background: none;
+      border: none;
+      color: #475569;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 2px;
+    }
+    #vz-profile-comments-sheet .vz-pcom-close {
+      background: none;
+      border: none;
+      color: #0f172a;
+      font-size: 22px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 2px 6px;
+    }
+    #vz-profile-comments-sheet .vz-pcom-list {
+      flex: 1;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 8px 16px 16px;
+      background: #ffffff;
+    }
+    #vz-profile-comments-sheet .vz-pcom-empty {
+      color: #64748b;
+      font-size: 14px;
+      text-align: center;
+      padding: 32px 0;
+    }
+    #vz-profile-comments-sheet .vz-pcom-row {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      padding: 10px 0;
+    }
+    #vz-profile-comments-sheet .vz-pcom-avatar {
+      position: relative;
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #0f172a;
+      font-size: 12px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    #vz-profile-comments-sheet .vz-pcom-avatar img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    #vz-profile-comments-sheet .vz-pcom-body {
+      flex: 1;
+      min-width: 0;
+    }
+    #vz-profile-comments-sheet .vz-pcom-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      color: #0f172a;
+    }
+    #vz-profile-comments-sheet .vz-pcom-badge {
+      color: #2563eb;
+      font-weight: 600;
+      font-size: 12px;
+    }
+    #vz-profile-comments-sheet .vz-pcom-text {
+      font-size: 15px;
+      color: #0f172a;
+      margin-top: 3px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    #vz-profile-comments-sheet .vz-pcom-reply {
+      margin-top: 6px;
+      background: none;
+      border: none;
+      padding: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: #475569;
+      cursor: pointer;
+    }
+    #vz-profile-comments-sheet .vz-pcom-reply-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 16px;
+      background: #f8fafc;
+      border-top: 1px solid #e2e8f0;
+      font-size: 13px;
+      color: #334155;
+    }
+    #vz-profile-comments-sheet .vz-pcom-reply-cancel {
+      background: none;
+      border: none;
+      color: #475569;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    #vz-profile-comments-sheet .vz-pcom-emojis {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 16px 4px;
+      border-top: 1px solid #e2e8f0;
+      background: #ffffff;
+    }
+    #vz-profile-comments-sheet .vz-pcom-emoji {
+      background: none;
+      border: none;
+      font-size: 24px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 2px;
+    }
+    #vz-profile-comments-sheet .vz-pcom-form {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+      background: #ffffff;
+    }
+    #vz-profile-comments-sheet .vz-pcom-input {
+      flex: 1;
+      border-radius: 999px;
+      border: 1px solid #e2e8f0;
+      background: #f1f5f9;
+      color: #0f172a;
+      padding: 12px 16px;
+      font-size: 15px;
+      outline: none;
+    }
+    #vz-profile-comments-sheet .vz-pcom-send {
+      width: 42px;
+      height: 42px;
+      border: none;
+      border-radius: 999px;
+      background: #2563eb;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 18px;
+      cursor: pointer;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 function renderCommentsList(comments = [], ownerUid = "") {
   if (!Array.isArray(comments) || !comments.length) {
     return `<div class="vz-pcom-empty">No comments yet.</div>`;
   }
+  const actor = resolveActor();
   return comments
     .map((c) => {
       const author = String(c.authorName || c.author || "Member").trim() || "Member";
       const authorUid = String(c.authorUid || c.uid || "").trim();
       const isAuthor = Boolean(ownerUid && authorUid && ownerUid === authorUid);
+      const isSelf = Boolean(actor.uid && authorUid && actor.uid === authorUid);
+      const avatarUrl =
+        resolveAvatarUrl(
+          c.authorAvatar || c.avatarUrl || c.avatar || c.avatar_url || c.photoURL || ""
+        ) || (isSelf ? actor.avatar : "");
+
       return `
         <div class="vz-pcom-row" data-id="${escapeHtml(c.id || "")}">
-          <div class="vz-pcom-avatar">${escapeHtml(author.slice(0, 2).toUpperCase())}</div>
+          <div class="vz-pcom-avatar">
+            <span>${escapeHtml(author.slice(0, 2).toUpperCase())}</span>
+            ${
+              avatarUrl
+                ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(author)}" loading="lazy" onerror="this.remove();" />`
+                : ""
+            }
+          </div>
           <div class="vz-pcom-body">
             <div class="vz-pcom-meta">
               <strong>${escapeHtml(author)}</strong>
@@ -91,6 +336,7 @@ function renderCommentsList(comments = [], ownerUid = "") {
 }
 
 function ensureSheetDom() {
+  ensureCommentStyles();
   let root = document.getElementById("vz-profile-comments-sheet");
   if (root) return root;
 
@@ -98,15 +344,15 @@ function ensureSheetDom() {
   root.id = "vz-profile-comments-sheet";
   root.className = "vz-pcom-backdrop hidden";
   root.setAttribute("aria-hidden", "true");
-  root.style.position = "fixed";
-  root.style.left = "0";
-  root.style.right = "0";
-  root.style.zIndex = "10050";
   root.innerHTML = `
     <div class="vz-pcom-panel" role="dialog" aria-label="Comments">
       <div class="vz-pcom-header">
-        <strong class="vz-pcom-title">Comments 0</strong>
-        <button type="button" class="vz-pcom-close" aria-label="Close comments">✕</button>
+        <div class="vz-pcom-handle" aria-hidden="true"></div>
+        <div class="vz-pcom-header-row">
+          <button type="button" class="vz-pcom-cancel">Cancel</button>
+          <strong class="vz-pcom-title">Comments 0</strong>
+          <button type="button" class="vz-pcom-close" aria-label="Close comments">✕</button>
+        </div>
       </div>
       <div class="vz-pcom-list"></div>
       <div class="vz-pcom-reply-bar hidden"></div>
@@ -124,10 +370,50 @@ function ensureSheetDom() {
 
   document.body.appendChild(root);
 
+  root.querySelector(".vz-pcom-cancel")?.addEventListener("click", closeProfileCommentsSheet);
   root.querySelector(".vz-pcom-close")?.addEventListener("click", closeProfileCommentsSheet);
   root.addEventListener("click", (e) => {
     if (e.target === root) closeProfileCommentsSheet();
   });
+
+  const panel = /** @type {HTMLElement | null} */ (root.querySelector(".vz-pcom-panel"));
+  const header = /** @type {HTMLElement | null} */ (root.querySelector(".vz-pcom-header"));
+  let dragging = false;
+  let startY = 0;
+  let startTime = 0;
+  let offsetY = 0;
+
+  header?.addEventListener("pointerdown", (e) => {
+    if (e.target instanceof Element && e.target.closest("button")) return;
+    dragging = true;
+    startY = e.clientY;
+    startTime = Date.now();
+    offsetY = 0;
+    header.setPointerCapture?.(e.pointerId);
+    if (panel) panel.style.transition = "none";
+  });
+
+  header?.addEventListener("pointermove", (e) => {
+    if (!dragging || !panel) return;
+    offsetY = Math.max(0, e.clientY - startY);
+    panel.style.transform = `translateY(${offsetY}px)`;
+  });
+
+  const finishDrag = (e) => {
+    if (!dragging || !panel) return;
+    dragging = false;
+    header?.releasePointerCapture?.(e.pointerId);
+    const velocity = offsetY / Math.max(1, Date.now() - startTime);
+    if (offsetY > 130 || (offsetY > 48 && velocity > 0.65)) {
+      closeProfileCommentsSheet();
+    } else {
+      panel.style.transition = "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)";
+      panel.style.transform = "translateY(0)";
+    }
+  };
+
+  header?.addEventListener("pointerup", finishDrag);
+  header?.addEventListener("pointercancel", finishDrag);
 
   root.querySelector(".vz-pcom-list")?.addEventListener("click", (e) => {
     const btn = e.target instanceof Element ? e.target.closest(".vz-pcom-reply") : null;
@@ -188,8 +474,14 @@ function ensureSheetDom() {
         return;
       }
 
+      const commentWithAvatar = {
+        ...data.comment,
+        authorAvatar:
+          data.comment.authorAvatar || data.comment.avatarUrl || data.comment.avatar || actor.avatar
+      };
+
       activeState.replyTo = null;
-      activeState.comments = [data.comment, ...activeState.comments];
+      activeState.comments = [commentWithAvatar, ...activeState.comments];
       activeState.count = Number(data.count ?? activeState.comments.length);
       activeState.onCountChange?.(activeState.count);
 
@@ -254,7 +546,7 @@ function renderSheet() {
   if (input) {
     input.placeholder = activeState.replyTo
       ? `Reply to ${activeState.replyTo.authorName}...`
-      : `Comment as ${resolveActor().name}...`;
+      : `Add another comment as ${resolveActor().name}.`;
   }
 }
 
@@ -286,10 +578,19 @@ export function openProfileCommentsSheet(item = {}, { onCountChange = null } = {
   };
 
   const root = ensureSheetDom();
+  const panel = /** @type {HTMLElement | null} */ (root.querySelector(".vz-pcom-panel"));
   root._cleanupVv?.();
   root.classList.remove("hidden");
   root.setAttribute("aria-hidden", "false");
   document.body?.classList?.add("comments-open");
+  if (panel) {
+    panel.style.transition = "none";
+    panel.style.transform = "translateY(100%)";
+    requestAnimationFrame(() => {
+      panel.style.transition = "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+      panel.style.transform = "translateY(0)";
+    });
+  }
   syncSheetViewport(root);
   renderSheet();
 
@@ -318,6 +619,8 @@ export function closeProfileCommentsSheet() {
   root.classList.add("hidden");
   root.setAttribute("aria-hidden", "true");
   document.body?.classList?.remove("comments-open");
+  const panel = /** @type {HTMLElement | null} */ (root.querySelector(".vz-pcom-panel"));
+  if (panel) panel.style.transform = "";
   activeState = null;
 }
 
