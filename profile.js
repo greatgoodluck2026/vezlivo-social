@@ -25,7 +25,8 @@ const DEFAULT_AVATAR_KEYS = {
   primary: "avatars/default-1.png",
   secondary: "avatars/default-2.png"
 };
-const DEFAULT_RESTRICTION_REASON = "Restricted by moderator";
+const DEFAULT_RESTRICTION_REASON =
+  "This video is restricted because it violates our safety standards.";
 
 const THUMB_CACHE_PREFIX = "vz_profile_thumb_v1:";
 const COMMENT_COUNT_CACHE_PREFIX = "vz_comment_count_v1:";
@@ -131,7 +132,19 @@ let sessionState = {
 
 function syncRestrictedVideosToSettings(clips = []) {
   try {
-    const restricted = (Array.isArray(clips) ? clips : []).filter((c) => c && isItemRestricted(c));
+    const restricted = (Array.isArray(clips) ? clips : [])
+      .filter((c) => c && isItemRestricted(c))
+      .map((c) => {
+        const reason = getRestrictionReason(c) || DEFAULT_RESTRICTION_REASON;
+        return {
+          ...c,
+          restricted: true,
+          status: "restricted",
+          moderationStatus: "restricted",
+          moderationReason: reason,
+          restrictedReason: reason
+        };
+      });
     setSettingsRestrictedVideos(restricted);
     if (typeof window !== "undefined") {
       window.dispatchEvent(
@@ -1093,7 +1106,7 @@ function openProfileVideoModal(
 
   const slides = queue.map((entry, idx) => {
     const isRestricted = isItemRestricted(entry);
-    const restrictionReason = getRestrictionReason(entry);
+    const restrictionReason = getRestrictionReason(entry) || DEFAULT_RESTRICTION_REASON;
     const vUrl = isRestricted ? "" : String(entry.videoUrl || entry.src || "").trim();
     const cachedThumb = readCachedThumb(clipDedupeKey(entry));
     const pUrl = isRestricted
@@ -1136,9 +1149,7 @@ function openProfileVideoModal(
         isRestricted
           ? `<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:#09090b;color:#fca5a5;">
               <div style="font-size:15px;font-weight:800;letter-spacing:0.04em;">VIDEO RESTRICTED</div>
-              <div style="font-size:13px;color:#e4e4e7;max-width:320px;">${escapeHtml(
-                restrictionReason || "This video is currently restricted by policy and cannot be played."
-              )}</div>
+              <div style="font-size:13px;color:#e4e4e7;max-width:320px;">${escapeHtml(restrictionReason)}</div>
               <div style="font-size:12px;color:#a1a1aa;">Existing comments remain accessible via the comment button.</div>
             </div>`
           : `<video
@@ -1843,7 +1854,7 @@ function renderEmptyVideoCard(title, subtitle) {
 function renderGridTile(item) {
   const isVideo = item.kind === "video";
   const isRestricted = isItemRestricted(item);
-  const restrictionReason = getRestrictionReason(item);
+  const restrictionReason = getRestrictionReason(item) || DEFAULT_RESTRICTION_REASON;
   const isTextReel = item.mediaType === "text-reel";
   const label = item.body || item.title || "Clip";
   const mediaSrc = String(item.videoUrl || item.src || "").trim();
@@ -1861,7 +1872,7 @@ function renderGridTile(item) {
       <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}" style="position:relative;overflow:hidden;background:#09090b;">
         <div class="vz-profile-tile-restricted">
           <span>RESTRICTED</span>
-          ${restrictionReason ? `<span class="vz-profile-tile-restricted-sub">${escapeHtml(restrictionReason)}</span>` : ""}
+          <span class="vz-profile-tile-restricted-sub">${escapeHtml(restrictionReason)}</span>
         </div>
         <span class="vz-profile-tile-badge">${renderIcon("play", 11)} ${formatFavoriteCount(viewsOrLikes)}</span>
       </article>
@@ -3016,7 +3027,19 @@ export function mountProfile(container, options = {}) {
       stopBackgroundMediaForProfile(container);
       syncRestrictedVideosToSettings(savedClips);
       mountSettings(container, {
-        restrictedVideos: savedClips.filter((c) => c && isItemRestricted(c)),
+        restrictedVideos: savedClips
+          .filter((c) => c && isItemRestricted(c))
+          .map((c) => {
+            const reason = getRestrictionReason(c) || DEFAULT_RESTRICTION_REASON;
+            return {
+              ...c,
+              restricted: true,
+              status: "restricted",
+              moderationStatus: "restricted",
+              moderationReason: reason,
+              restrictedReason: reason
+            };
+          }),
         onBack: () => mountProfile(container, { ...options, activeTab }),
         onAuthChange: () => mountProfile(container, { ...options, activeTab })
       });
@@ -3081,6 +3104,25 @@ export function mountProfile(container, options = {}) {
         const remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
         if (!remoteVideos.length) return;
 
+        const existingByKey = new Map(savedClips.map((c) => [clipDedupeKey(c), c]));
+        const enrichedRemote = remoteVideos.map((rv) => {
+          const existing = existingByKey.get(clipDedupeKey(rv));
+          const restricted = isItemRestricted(rv) || Boolean(existing && isItemRestricted(existing));
+          const reason = restricted
+            ? getRestrictionReason(rv) ||
+              (existing ? getRestrictionReason(existing) : "") ||
+              DEFAULT_RESTRICTION_REASON
+            : "";
+          return {
+            ...existing,
+            ...rv,
+            restricted,
+            status: restricted ? "restricted" : rv.status || existing?.status || "active",
+            moderationReason: reason,
+            restrictedReason: reason
+          };
+        });
+
         const buildClipSig = (list) =>
           list
             .map(
@@ -3090,7 +3132,7 @@ export function mountProfile(container, options = {}) {
             .join("|");
 
         const prevSig = buildClipSig(savedClips);
-        savedClips = mergeUniqueProfileClips(remoteVideos, savedClips);
+        savedClips = mergeUniqueProfileClips(enrichedRemote, savedClips);
         sessionState.clips = [...savedClips];
         syncRestrictedVideosToSettings(savedClips);
         const nextSig = buildClipSig(savedClips);
