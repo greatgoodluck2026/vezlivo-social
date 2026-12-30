@@ -190,6 +190,23 @@ function ensureProfileSpinnerStyles() {
       padding: 8px;
       text-align: center;
     }
+    .vz-profile-tile-restricted {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      background: rgba(9, 9, 11, 0.92);
+      color: #fca5a5;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      padding: 8px;
+      text-align: center;
+    }
     .vz-profile-v2,
     .vz-profile-panel {
       padding: 0;
@@ -815,8 +832,9 @@ function openProfileVideoModal(
       ? Math.min(queue.length - 1, startIndex)
       : Math.max(0, queue.findIndex((x) => String(x?.id) === String(item?.id)));
 
-  const firstUrl = String(queue[resolvedStart]?.videoUrl || queue[resolvedStart]?.src || "").trim();
-  if (!firstUrl) return;
+  const firstEntry = queue[resolvedStart];
+  const firstUrl = String(firstEntry?.videoUrl || firstEntry?.src || "").trim();
+  if (!firstUrl && !firstEntry?.restricted) return;
 
   if (typeof activeVideoModalCleanup === "function") {
     activeVideoModalCleanup(false);
@@ -954,11 +972,14 @@ function openProfileVideoModal(
   window.addEventListener("vezlivo:engagement-updated", onModalEngagementUpdated);
 
   const slides = queue.map((entry, idx) => {
-    const vUrl = String(entry.videoUrl || entry.src || "").trim();
+    const isRestricted = Boolean(entry.restricted);
+    const vUrl = isRestricted ? "" : String(entry.videoUrl || entry.src || "").trim();
     const cachedThumb = readCachedThumb(clipDedupeKey(entry));
-    const pUrl = String(
-      entry.posterUrl || entry.thumbnailUrl || entry.thumbUrl || entry.poster || cachedThumb || ""
-    ).trim();
+    const pUrl = isRestricted
+      ? ""
+      : String(
+          entry.posterUrl || entry.thumbnailUrl || entry.thumbUrl || entry.poster || cachedThumb || ""
+        ).trim();
     const cap = String(entry.body || entry.caption || entry.title || "").trim();
     const authorLabel = String(
       (idx === resolvedStart && actor) || entry.author || entry.handle || "Creator"
@@ -990,15 +1011,22 @@ function openProfileVideoModal(
     ].join(";");
 
     slide.innerHTML = `
-      <video
-        data-pv-video="1"
-        ${vUrl && Math.abs(idx - resolvedStart) <= 1 ? `src="${escapeHtml(vUrl)}"` : ""}
-        ${pUrl ? `poster="${escapeHtml(pUrl)}"` : ""}
-        loop
-        playsinline
-        preload="${Math.abs(idx - resolvedStart) <= 1 ? "auto" : "metadata"}"
-        style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000;"
-      ></video>
+      ${
+        isRestricted
+          ? `<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:#09090b;color:#fca5a5;">
+              <div style="font-size:15px;font-weight:800;letter-spacing:0.04em;">VIDEO RESTRICTED</div>
+              <div style="font-size:13px;color:#e4e4e7;max-width:300px;">This video is currently restricted by policy and cannot be played.</div>
+            </div>`
+          : `<video
+              data-pv-video="1"
+              ${vUrl && Math.abs(idx - resolvedStart) <= 1 ? `src="${escapeHtml(vUrl)}"` : ""}
+              ${pUrl ? `poster="${escapeHtml(pUrl)}"` : ""}
+              loop
+              playsinline
+              preload="${Math.abs(idx - resolvedStart) <= 1 ? "auto" : "metadata"}"
+              style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000;"
+            ></video>`
+      }
 
       <header style="position:absolute;top:0;left:0;right:0;z-index:4;display:flex;align-items:center;justify-content:space-between;padding:10px 14px;">
         <div style="display:flex;align-items:center;gap:10px;min-width:0;">
@@ -1311,11 +1339,14 @@ function mergeUniqueProfileClips(primaryList = [], secondaryList = []) {
     if (dedupe && seen.has(dedupe)) continue;
     if (dedupe) seen.add(dedupe);
     const commentsCount = resolveItemCommentCount(item, "video");
+    const isRestricted = Boolean(item.restricted);
+    const rawUrl = String(item.videoUrl || item.src || "").trim();
     merged.push({
       ...item,
+      restricted: isRestricted,
       commentsCount,
-      src: item.videoUrl || item.src || "",
-      videoUrl: item.videoUrl || (String(item.src || "").startsWith("http") ? item.src : "")
+      src: isRestricted ? "" : rawUrl,
+      videoUrl: isRestricted ? "" : rawUrl.startsWith("http") ? rawUrl : ""
     });
   }
   return merged;
@@ -1327,11 +1358,32 @@ export function setProfileSessionState(next = {}) {
   ).trim();
   const accountChanged = Boolean(incomingUid && sessionState.uid && incomingUid !== sessionState.uid);
 
+  const nextMod =
+    next.moderation !== undefined ? next.moderation : accountChanged ? null : sessionState.moderation;
+  const explicitlyUnbanned =
+    next.banned === false ||
+    next.user?.banned === false ||
+    next.profile?.banned === false ||
+    nextMod?.banned === false;
+
+  const rawUser = next.user !== undefined ? next.user : accountChanged ? null : sessionState.user;
+  const rawProfile =
+    next.profile !== undefined ? next.profile : accountChanged ? null : sessionState.profile;
+
+  const cleanUser =
+    rawUser && explicitlyUnbanned ? { ...rawUser, banned: false, banReason: "" } : rawUser;
+  const cleanProfile =
+    rawProfile && explicitlyUnbanned ? { ...rawProfile, banned: false, banReason: "" } : rawProfile;
+  const cleanMod =
+    nextMod && explicitlyUnbanned
+      ? { ...nextMod, banned: false, strikes: 0, rawStrikes: 0 }
+      : nextMod;
+
   sessionState = {
     uid: incomingUid || sessionState.uid,
-    user: next.user !== undefined ? next.user : accountChanged ? null : sessionState.user,
-    profile: next.profile !== undefined ? next.profile : accountChanged ? null : sessionState.profile,
-    moderation: next.moderation !== undefined ? next.moderation : accountChanged ? null : sessionState.moderation,
+    user: cleanUser,
+    profile: cleanProfile,
+    moderation: cleanMod,
     followedCreators: Array.isArray(next.followedCreators)
       ? [...next.followedCreators]
       : accountChanged
@@ -1667,6 +1719,7 @@ function renderEmptyVideoCard(title, subtitle) {
 
 function renderGridTile(item) {
   const isVideo = item.kind === "video";
+  const isRestricted = Boolean(item.restricted);
   const isTextReel = item.mediaType === "text-reel";
   const label = item.body || item.title || "Clip";
   const mediaSrc = String(item.videoUrl || item.src || "").trim();
@@ -1678,6 +1731,17 @@ function renderGridTile(item) {
   const viewsOrLikes = isVideo
     ? Number(item.views ?? item.likes ?? 0)
     : Number(item.likes ?? 0);
+
+  if (isRestricted) {
+    return `
+      <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}" style="position:relative;overflow:hidden;background:#09090b;">
+        <div class="vz-profile-tile-restricted">
+          <span>RESTRICTED</span>
+        </div>
+        <span class="vz-profile-tile-badge">${renderIcon("play", 11)} ${formatFavoriteCount(viewsOrLikes)}</span>
+      </article>
+    `;
+  }
 
   if (posterSrc && item.mediaType !== "text-reel") {
     return `
@@ -1847,7 +1911,7 @@ function wireVideoThumbnails(rootEl) {
 
 function wireProfileTileClicks(rootEl, items = [], modalContext = {}) {
   if (!rootEl) return;
-  const playable = items.filter((it) => Boolean(it?.videoUrl || it?.src));
+  const playable = items.filter((it) => Boolean(it?.videoUrl || it?.src || it?.restricted));
   const byId = new Map(playable.map((it, idx) => [String(it.id), { item: it, index: idx }]));
 
   rootEl.querySelectorAll(".vz-profile-tile").forEach((tile) => {
@@ -1902,6 +1966,7 @@ function normalizeLikedVideoEntries(videos = []) {
       mediaType: v.mediaType || "video",
       bgStyle: v.bgStyle || "",
       soundTitle: v.soundTitle || "",
+      restricted: Boolean(v.restricted),
       liked: v.liked !== undefined ? Boolean(v.liked) : true,
       likes: Number(v.likes || 0),
       views: Number(v.views ?? v.likes ?? 0),
@@ -1988,13 +2053,21 @@ export function mountProfile(container, options = {}) {
         ? sessionState.moderation
         : null;
 
-  const isBanned = Boolean(
-    options.banned ||
-      user?.banned ||
-      savedProfile?.banned ||
-      moderationSummary?.banned ||
-      Number(moderationSummary?.strikes ?? moderationSummary?.rawStrikes ?? 0) >= 5
-  );
+  const hasExplicitUnban =
+    options.banned === false ||
+    moderationSummary?.banned === false ||
+    user?.banned === false ||
+    savedProfile?.banned === false;
+
+  const isBanned = hasExplicitUnban
+    ? false
+    : Boolean(
+        options.banned ||
+          user?.banned ||
+          savedProfile?.banned ||
+          moderationSummary?.banned ||
+          Number(moderationSummary?.strikes ?? moderationSummary?.rawStrikes ?? 0) >= 5
+      );
   const banReason = String(
     options.banReason ||
       moderationSummary?.banReason ||
@@ -2046,7 +2119,12 @@ export function mountProfile(container, options = {}) {
     : "";
 
   const myPosts = savedPosts.filter((p) => isOwnedByUser(p, user, savedProfile));
-  const myClips = savedClips.filter((c) => isOwnedByUser(c, user, savedProfile));
+  const myClips = isOwnProfile
+    ? savedClips.filter((c) => {
+        const itemUid = String(c?.uid || c?.authorUid || "").trim();
+        return !itemUid || !activeUid || itemUid === activeUid || isOwnedByUser(c, user, savedProfile);
+      })
+    : savedClips.filter((c) => isOwnedByUser(c, user, savedProfile));
 
   const buildMyItems = (clipsList, postsList) =>
     [
@@ -2059,14 +2137,15 @@ export function mountProfile(container, options = {}) {
         title: c.author || displayName,
         meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
         body: c.caption || c.text || "Reel",
-        src: c.videoUrl || c.src || "",
-        videoUrl: c.videoUrl || c.src || "",
-        posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+        src: c.restricted ? "" : c.videoUrl || c.src || "",
+        videoUrl: c.restricted ? "" : c.videoUrl || c.src || "",
+        posterUrl: c.restricted ? "" : c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
         avatarUrl: c.avatarUrl || c.avatar || avatarSrc,
         avatar: c.avatar || c.avatarUrl || avatarSrc,
         mediaType: c.mediaType || "video",
         bgStyle: c.bgStyle || "",
         soundTitle: c.soundTitle || "",
+        restricted: Boolean(c.restricted),
         liked: Boolean(c.liked),
         likes: Number(c.likes || 0),
         views: Number(c.views || c.likes || 0),
@@ -2187,7 +2266,7 @@ export function mountProfile(container, options = {}) {
 
     const matched = matchedIdx >= 0 ? items[matchedIdx] : null;
     const queue = matched
-      ? items.filter((it) => Boolean(it?.videoUrl || it?.src))
+      ? items.filter((it) => Boolean(it?.videoUrl || it?.src || it?.restricted))
       : targetUrl
         ? [{ ...pendingActivityOpenItem, src: targetUrl, videoUrl: targetUrl }]
         : [];
@@ -2266,13 +2345,14 @@ export function mountProfile(container, options = {}) {
       title: c.author || "Creator",
       meta: `${c.handle || "@member"} • Reel`,
       body: c.caption || c.text || "Video Reel",
-      src: c.videoUrl || c.src || "",
-      videoUrl: c.videoUrl || c.src || "",
-      posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+      src: c.restricted ? "" : c.videoUrl || c.src || "",
+      videoUrl: c.restricted ? "" : c.videoUrl || c.src || "",
+      posterUrl: c.restricted ? "" : c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
       avatarUrl: c.avatarUrl || c.avatar || "",
       avatar: c.avatar || c.avatarUrl || "",
       mediaType: c.mediaType || "video",
       bgStyle: c.bgStyle || "",
+      restricted: Boolean(c.restricted),
       likes: Number(c.likes || 0),
       views: Number(c.views ?? c.likes ?? 0),
       shares: Number(c.shares || 0),
@@ -2293,13 +2373,14 @@ export function mountProfile(container, options = {}) {
         title: c.author || "Creator",
         meta: `${c.handle || "@member"} • Reel`,
         body: c.caption || c.text || "Video Reel",
-        src: c.videoUrl || c.src || "",
-        videoUrl: c.videoUrl || c.src || "",
-        posterUrl: c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+        src: c.restricted ? "" : c.videoUrl || c.src || "",
+        videoUrl: c.restricted ? "" : c.videoUrl || c.src || "",
+        posterUrl: c.restricted ? "" : c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
         avatarUrl: c.avatarUrl || c.avatar || "",
         avatar: c.avatar || c.avatarUrl || "",
         mediaType: c.mediaType || "video",
         bgStyle: c.bgStyle || "",
+        restricted: Boolean(c.restricted),
         liked: true,
         likes: Number(c.likes || 0),
         views: Number(c.views ?? c.likes ?? 0),
@@ -2331,7 +2412,8 @@ export function mountProfile(container, options = {}) {
   ];
 
   const isGridItem = (item) =>
-    Boolean(item.videoUrl || item.src || item.posterUrl) || item.mediaType === "text-reel";
+    Boolean(item.videoUrl || item.src || item.posterUrl || item.restricted) ||
+    item.mediaType === "text-reel";
 
   const renderLikedItemsHtml = (items) => {
     if (!items.length) {
@@ -2798,11 +2880,49 @@ export function mountProfile(container, options = {}) {
       hydrationInFlight = true;
       try {
         const res = await fetchVideosBackend({ uid, token });
+        if (!isProfileStillActive()) return;
+
+        if (res && res.banned === false && isBanned) {
+          setProfileSessionState({
+            uid,
+            banned: false,
+            moderation: { ...(moderationSummary || {}), banned: false, strikes: 0, rawStrikes: 0 },
+            clips: Array.isArray(res.videos) ? res.videos : savedClips
+          });
+          cleanupProfileListeners();
+          mountProfile(container, {
+            ...options,
+            banned: false,
+            moderation: { ...(moderationSummary || {}), banned: false, strikes: 0, rawStrikes: 0 },
+            clips: Array.isArray(res.videos) ? res.videos : savedClips,
+            activeTab
+          });
+          return;
+        }
+
         if (res?.banned) return;
         const remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
-        if (!remoteVideos.length || !isProfileStillActive()) return;
+        if (!remoteVideos.length) return;
+
+        const prevSig = savedClips
+          .map((c) => `${clipDedupeKey(c)}:${c.restricted ? 1 : 0}:${c.videoUrl || c.src || ""}`)
+          .join("|");
         savedClips = mergeUniqueProfileClips(remoteVideos, savedClips);
         sessionState.clips = [...savedClips];
+        const nextSig = savedClips
+          .map((c) => `${clipDedupeKey(c)}:${c.restricted ? 1 : 0}:${c.videoUrl || c.src || ""}`)
+          .join("|");
+
+        if (activeTab === "videos" && nextSig !== prevSig) {
+          cleanupProfileListeners();
+          mountProfile(container, {
+            ...options,
+            banned: false,
+            clips: savedClips,
+            posts: savedPosts,
+            activeTab
+          });
+        }
       } catch (_) {
       } finally {
         hydrationInFlight = false;
