@@ -154,6 +154,131 @@
   })();
   </script>
 
+  <!-- Temporary Profile Comment Diagnostic (remove after fixing) -->
+  <script>
+  (function () {
+    if (window.__vzProfileCommentDiag) return;
+    window.__vzProfileCommentDiag = true;
+
+    const entries = [];
+    let box = null;
+    let listEl = null;
+
+    function fmt(v) {
+      try {
+        if (v instanceof Error) return `${v.name}: ${v.message}`;
+        return typeof v === "string" ? v : JSON.stringify(v);
+      } catch (_) {
+        return String(v);
+      }
+    }
+
+    function ensureBox() {
+      if (box || !document.body) return;
+      box = document.createElement("div");
+      box.id = "vz-profile-comment-diag";
+      box.style.cssText =
+        "position:fixed;left:8px;right:8px;bottom:74px;z-index:2147483647;max-height:42vh;" +
+        "display:none;flex-direction:column;background:#0b1020;color:#e5e7eb;" +
+        "border:2px solid #f59e0b;border-radius:10px;font:11px/1.35 ui-monospace,monospace;";
+
+      const bar = document.createElement("div");
+      bar.style.cssText =
+        "display:flex;justify-content:space-between;align-items:center;padding:6px 8px;" +
+        "border-bottom:1px solid rgba(255,255,255,.15);gap:6px;";
+      bar.innerHTML = "<strong style='color:#fbbf24'>Profile Comment Diag</strong>";
+
+      const btns = document.createElement("div");
+      btns.style.cssText = "display:flex;gap:6px;";
+
+      const copy = document.createElement("button");
+      copy.textContent = "Copy";
+      copy.style.cssText = "padding:2px 8px;border:0;border-radius:6px;background:#2563eb;color:#fff;";
+      copy.onclick = () => {
+        navigator.clipboard?.writeText(entries.join("\n")).catch(() => {});
+        copy.textContent = "Copied";
+        setTimeout(() => (copy.textContent = "Copy"), 900);
+      };
+
+      const hide = document.createElement("button");
+      hide.textContent = "Hide";
+      hide.style.cssText = "padding:2px 8px;border:0;border-radius:6px;background:#374151;color:#fff;";
+      hide.onclick = () => {
+        box.style.display = "none";
+      };
+
+      btns.append(copy, hide);
+      bar.append(btns);
+
+      listEl = document.createElement("pre");
+      listEl.style.cssText = "margin:0;padding:6px 8px;overflow:auto;white-space:pre-wrap;word-break:break-word;";
+
+      box.append(bar, listEl);
+      document.body.appendChild(box);
+    }
+
+    function log(tag, payload) {
+      const t = new Date().toTimeString().slice(0, 12);
+      entries.push(`[${t}] ${tag}: ${fmt(payload)}`);
+      if (entries.length > 60) entries.shift();
+      ensureBox();
+      if (!box || !listEl) return;
+      box.style.display = "flex";
+      listEl.textContent = entries.slice(-25).join("\n");
+      listEl.scrollTop = listEl.scrollHeight;
+    }
+
+    function snapshot(label, x, y) {
+      const backdrop = document.querySelector(".vz-comments-backdrop");
+      const openBackdrop = document.querySelector(".vz-comments-backdrop.open");
+      const hitStack =
+        typeof x === "number" && typeof y === "number"
+          ? document.elementsFromPoint(x, y).slice(0, 5).map((el) => ({
+              tag: el.tagName.toLowerCase(),
+              id: el.id || null,
+              cls: typeof el.className === "string" ? el.className.split(/\s+/).slice(0, 2).join(".") : ""
+            }))
+          : [];
+
+      log(label, {
+        backdropExists: Boolean(backdrop),
+        openBackdropExists: Boolean(openBackdrop),
+        bodyHasCommentsOpen: document.body?.classList.contains("vz-comments-open"),
+        backdropStyle: backdrop ? backdrop.getAttribute("style") : null,
+        hitStack
+      });
+    }
+
+    document.addEventListener(
+      "pointerdown",
+      (e) => {
+        const el = e.target instanceof Element ? e.target : null;
+        const commentHit = el?.closest("[data-action*='comment' i], [class*='comment' i], [aria-label*='comment' i]");
+        if (!commentHit) return;
+        const inProfile = Boolean(
+          commentHit.closest("#profile-page, .profile-page, [data-page='profile']") ||
+            document.querySelector(".nav-btn[data-page='profile'].active")
+        );
+        if (!inProfile) return;
+
+        log("PROFILE_COMMENT_POINTERDOWN", {
+          target: el.tagName + (el.id ? "#" + el.id : ""),
+          matched: commentHit.tagName + (commentHit.className ? "." + String(commentHit.className).split(/\s+/)[0] : ""),
+          dataset: commentHit.dataset
+        });
+        snapshot("BEFORE", e.clientX, e.clientY);
+        setTimeout(() => snapshot("AFTER_150MS", e.clientX, e.clientY), 150);
+        setTimeout(() => snapshot("AFTER_600MS", e.clientX, e.clientY), 600);
+      },
+      true
+    );
+
+    window.addEventListener("error", (e) => log("ERROR", e.error?.message || e.message));
+    window.addEventListener("unhandledrejection", (e) => log("REJECTION", e.reason?.message || e.reason));
+    window.addEventListener("vezlivo:comments-open-change", (e) => log("EVENT_COMMENTS_OPEN", e.detail));
+  })();
+  </script>
+
   <script type="module" src="./app.js?v=20"></script>
 </body>
 </html>
