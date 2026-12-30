@@ -27,7 +27,72 @@ const DEFAULT_AVATAR_KEYS = {
 };
 
 const THUMB_CACHE_PREFIX = "vz_profile_thumb_v1:";
+const COMMENT_COUNT_CACHE_PREFIX = "vz_comment_count_v1:";
 const memoryThumbCache = new Map();
+const memoryCommentCountCache =
+  typeof window !== "undefined" && window.__vzCommentCountCache instanceof Map
+    ? window.__vzCommentCountCache
+    : new Map();
+
+if (typeof window !== "undefined") {
+  window.__vzCommentCountCache = memoryCommentCountCache;
+}
+
+function commentCountKey(kind, id) {
+  return `${kind === "post" ? "post" : "video"}:${String(id ?? "").trim()}`;
+}
+
+function getCachedCommentCount(kind, id) {
+  const cleanId = String(id ?? "").trim();
+  if (!cleanId) return undefined;
+  const key = commentCountKey(kind, cleanId);
+  if (memoryCommentCountCache.has(key)) {
+    return Number(memoryCommentCountCache.get(key) || 0);
+  }
+  if (typeof localStorage === "undefined") return undefined;
+  try {
+    const raw = localStorage.getItem(`${COMMENT_COUNT_CACHE_PREFIX}${key}`);
+    if (raw === null || raw === "") return undefined;
+    const num = Math.max(0, Number(raw));
+    if (!Number.isNaN(num)) {
+      memoryCommentCountCache.set(key, num);
+      return num;
+    }
+  } catch (_) {}
+  return undefined;
+}
+
+function setCachedCommentCount(kind, id, count) {
+  const cleanId = String(id ?? "").trim();
+  if (!cleanId) return 0;
+  const clean = Math.max(0, Number(count || 0));
+  const key = commentCountKey(kind, cleanId);
+  memoryCommentCountCache.set(key, clean);
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(`${COMMENT_COUNT_CACHE_PREFIX}${key}`, String(clean));
+    } catch (_) {}
+  }
+  return clean;
+}
+
+function resolveItemCommentCount(item, fallbackKind = "video") {
+  const kind = item?.kind === "post" ? "post" : fallbackKind;
+  const id = item?.id ?? item?.itemId ?? "";
+  const cached = getCachedCommentCount(kind, id);
+  const direct =
+    typeof item?.commentsCount === "number"
+      ? item.commentsCount
+      : typeof item?.comments === "number"
+        ? item.comments
+        : Array.isArray(item?.commentsList)
+          ? item.commentsList.length
+          : 0;
+  if (cached !== undefined) {
+    return Math.max(cached, Number(direct || 0));
+  }
+  return Math.max(0, Number(direct || 0));
+}
 
 let profileMountSeq = 0;
 let activeVideoModalCleanup = null;
@@ -251,11 +316,13 @@ function isSafeGradient(val) {
 function isCommentsDrawerOpen() {
   if (typeof document === "undefined") return false;
   if (document.body?.classList?.contains("comments-open")) return true;
-  if (document.getElementById("vz-profile-comments-sheet")) return true;
+  const sheet = document.getElementById("vz-profile-comments-sheet");
+  if (sheet && !sheet.classList.contains("hidden")) return true;
   const backdrops = document.querySelectorAll(
     "[data-comments-backdrop], .comments-backdrop, .vz-comments-backdrop, #comments-backdrop"
   );
   for (const el of backdrops) {
+    if (el.classList?.contains("hidden")) continue;
     const style = window.getComputedStyle(el);
     if (style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity || 1) > 0) {
       return true;
@@ -273,6 +340,9 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
     : [];
   const authorName =
     user?.name || savedProfile?.name || sessionState.user?.name || "Member";
+  const kind = entry.kind === "post" ? "post" : "video";
+  const itemId = String(entry.id || "");
+  let currentCount = Math.max(comments.length, resolveItemCommentCount(entry, kind));
 
   const overlay = document.createElement("div");
   overlay.id = "vz-profile-comments-sheet";
@@ -284,7 +354,7 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
     "width:100vw",
     "height:100dvh",
     "z-index:10050",
-    "background:#111113",
+    "background:#ffffff",
     "display:flex",
     "flex-direction:column",
     "overflow:hidden"
@@ -297,8 +367,8 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
     "height:100%",
     "max-width:none",
     "max-height:100dvh",
-    "background:#111113",
-    "color:#fff",
+    "background:#ffffff",
+    "color:#0f172a",
     "border-radius:0",
     "display:flex",
     "flex-direction:column",
@@ -313,6 +383,7 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
     if (closed) return;
     closed = true;
     window.removeEventListener("keydown", onKey);
+    document.body?.classList?.remove("comments-open");
     sheet.style.transition = "transform 180ms ease-in";
     sheet.style.transform = "translateY(100%)";
     setTimeout(() => {
@@ -324,34 +395,35 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
     if (e.key === "Escape") closeSheet();
   };
   window.addEventListener("keydown", onKey);
+  document.body?.classList?.add("comments-open");
 
   sheet.innerHTML = `
-    <div data-cs-drag-handle="1" style="display:flex;flex-direction:column;align-items:center;padding:8px 16px 10px;border-bottom:1px solid rgba(255,255,255,0.12);background:#111113;touch-action:none;cursor:grab;user-select:none;">
-      <span aria-hidden="true" style="width:40px;height:4px;border-radius:999px;background:rgba(255,255,255,0.32);margin-bottom:8px;"></span>
+    <div data-cs-drag-handle="1" style="display:flex;flex-direction:column;align-items:center;padding:8px 16px 10px;border-bottom:1px solid #e2e8f0;background:#ffffff;touch-action:none;cursor:grab;user-select:none;">
+      <span aria-hidden="true" style="width:40px;height:4px;border-radius:999px;background:#cbd5e1;margin-bottom:8px;"></span>
       <div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;">
-        <button type="button" data-cs-cancel="1" style="background:none;border:none;color:#a1a1aa;font-size:14px;font-weight:600;cursor:pointer;padding:4px 2px;">Cancel</button>
-        <strong data-cs-title="1" style="font-size:15px;">Comments (${comments.length})</strong>
-        <button type="button" data-cs-close="1" aria-label="Close comments" style="background:none;border:none;color:#fff;font-size:20px;cursor:pointer;padding:2px 6px;">✕</button>
+        <button type="button" data-cs-cancel="1" style="background:none;border:none;color:#475569;font-size:14px;font-weight:600;cursor:pointer;padding:4px 2px;">Cancel</button>
+        <strong data-cs-title="1" style="font-size:16px;color:#0f172a;">Comments ${formatFavoriteCount(currentCount)}</strong>
+        <button type="button" data-cs-close="1" aria-label="Close comments" style="background:#f1f5f9;border:none;width:32px;height:32px;border-radius:999px;color:#0f172a;font-size:18px;cursor:pointer;padding:0;">✕</button>
       </div>
     </div>
-    <div data-cs-list="1" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 16px;display:flex;flex-direction:column;gap:10px;">
+    <div data-cs-list="1" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 16px;display:flex;flex-direction:column;gap:10px;background:#ffffff;">
       ${
         comments.length
           ? comments
               .map(
                 (c) => `
-            <div style="padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.06);">
-              <div style="font-size:12px;font-weight:700;color:#e4e4e7;">${escapeHtml(c.author || c.user || "Member")}</div>
-              <div style="font-size:13px;color:#d4d4d8;margin-top:2px;white-space:pre-wrap;">${escapeHtml(c.text || c.body || "")}</div>
+            <div style="padding:8px 10px;border-radius:10px;background:#f8fafc;">
+              <div style="font-size:12px;font-weight:700;color:#0f172a;">${escapeHtml(c.author || c.user || "Member")}</div>
+              <div style="font-size:13px;color:#334155;margin-top:2px;white-space:pre-wrap;">${escapeHtml(c.text || c.body || "")}</div>
             </div>
           `
               )
               .join("")
-          : `<div style="color:#a1a1aa;font-size:13px;padding:18px 0;text-align:center;">No comments yet. Be the first to comment.</div>`
+          : `<div style="color:#64748b;font-size:13px;padding:18px 0;text-align:center;">No comments yet. Be the first to comment.</div>`
       }
     </div>
-    <form data-cs-form="1" style="display:flex;gap:8px;padding:10px 14px calc(10px + env(safe-area-inset-bottom, 0px));border-top:1px solid rgba(255,255,255,0.12);background:#09090b;">
-      <input type="text" data-cs-input="1" placeholder="Add a comment..." style="flex:1;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:#18181b;color:#fff;padding:10px 14px;font-size:13px;outline:none;" />
+    <form data-cs-form="1" style="display:flex;gap:8px;padding:10px 14px calc(10px + env(safe-area-inset-bottom, 0px));border-top:1px solid #e2e8f0;background:#ffffff;">
+      <input type="text" data-cs-input="1" placeholder="Add a comment..." style="flex:1;border-radius:999px;border:1px solid #e2e8f0;background:#f1f5f9;color:#0f172a;padding:10px 14px;font-size:14px;outline:none;" />
       <button type="submit" style="border:none;border-radius:999px;background:#2563eb;color:#fff;font-weight:700;font-size:13px;padding:0 16px;cursor:pointer;">Post</button>
     </form>
   `;
@@ -412,28 +484,67 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
   const formEl = /** @type {HTMLFormElement | null} */ (sheet.querySelector("[data-cs-form='1']"));
   const inputEl = /** @type {HTMLInputElement | null} */ (sheet.querySelector("[data-cs-input='1']"));
 
-  formEl?.addEventListener("submit", (e) => {
+  const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+  if (base && itemId) {
+    void fetch(`${base}/comments?${new URLSearchParams({ kind, itemId, limit: "50" }).toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data?.ok || !Array.isArray(data.comments) || closed) return;
+        currentCount = Number(data.count ?? data.comments.length);
+        setCachedCommentCount(kind, itemId, currentCount);
+        entry.commentsList = data.comments;
+        entry.commentsCount = currentCount;
+        if (titleEl) titleEl.textContent = `Comments ${formatFavoriteCount(currentCount)}`;
+        if (listEl && data.comments.length) {
+          listEl.innerHTML = data.comments
+            .map(
+              (c) => `
+            <div style="padding:8px 10px;border-radius:10px;background:#f8fafc;">
+              <div style="font-size:12px;font-weight:700;color:#0f172a;">${escapeHtml(c.authorName || c.author || "Member")}</div>
+              <div style="font-size:13px;color:#334155;margin-top:2px;white-space:pre-wrap;">${escapeHtml(c.text || "")}</div>
+            </div>
+          `
+            )
+            .join("");
+        }
+        onCountChange?.(currentCount);
+        window.dispatchEvent(
+          new CustomEvent("vezlivo:engagement-updated", {
+            detail: { kind, id: itemId, commentsCount: currentCount, source: "profile-comments" }
+          })
+        );
+      })
+      .catch(() => {});
+  }
+
+  formEl?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = (inputEl?.value || "").trim();
     if (!text) return;
     const newComment = { author: authorName, text, createdAt: Date.now() };
-    comments.push(newComment);
+    comments.unshift(newComment);
+    currentCount += 1;
     entry.commentsList = [...comments];
-    entry.commentsCount = comments.length;
-    if (titleEl) titleEl.textContent = `Comments (${comments.length})`;
+    entry.commentsCount = currentCount;
+    setCachedCommentCount(kind, itemId, currentCount);
+    if (titleEl) titleEl.textContent = `Comments ${formatFavoriteCount(currentCount)}`;
     if (listEl) {
       if (comments.length === 1) listEl.innerHTML = "";
       const row = document.createElement("div");
-      row.style.cssText = "padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.06);";
+      row.style.cssText = "padding:8px 10px;border-radius:10px;background:#f8fafc;";
       row.innerHTML = `
-        <div style="font-size:12px;font-weight:700;color:#e4e4e7;">${escapeHtml(authorName)}</div>
-        <div style="font-size:13px;color:#d4d4d8;margin-top:2px;white-space:pre-wrap;">${escapeHtml(text)}</div>
+        <div style="font-size:12px;font-weight:700;color:#0f172a;">${escapeHtml(authorName)}</div>
+        <div style="font-size:13px;color:#334155;margin-top:2px;white-space:pre-wrap;">${escapeHtml(text)}</div>
       `;
-      listEl.appendChild(row);
-      listEl.scrollTop = listEl.scrollHeight;
+      listEl.prepend(row);
     }
     if (inputEl) inputEl.value = "";
-    onCountChange?.(comments.length);
+    onCountChange?.(currentCount);
+    window.dispatchEvent(
+      new CustomEvent("vezlivo:engagement-updated", {
+        detail: { kind, id: itemId, commentsCount: currentCount, source: "profile-comments" }
+      })
+    );
   });
 }
 
@@ -537,6 +648,7 @@ function openProfileVideoModal(
     }
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("vezlivo:route-change", onRouteChange);
+    window.removeEventListener("vezlivo:engagement-updated", onModalEngagementUpdated);
     document.getElementById("vz-profile-comments-sheet")?.remove();
     track.querySelectorAll("video").forEach((v) => {
       try {
@@ -559,9 +671,45 @@ function openProfileVideoModal(
     if (e.key === "Escape") closeAll(true);
   }
 
+  function onModalEngagementUpdated(event) {
+    const detail = event?.detail || {};
+    const targetId = String(detail.id ?? detail.itemId ?? "").trim();
+    if (!targetId) return;
+    const targetKind = detail.kind === "post" ? "post" : "video";
+
+    if (typeof detail.commentsCount === "number") {
+      const nextCount = setCachedCommentCount(targetKind, targetId, detail.commentsCount);
+      track.querySelectorAll("section[data-pv-index]").forEach((section) => {
+        if (String(section.dataset.pvItemId || "") !== targetId) return;
+        const countEl = section.querySelector("[data-pv-comment-count='1']");
+        if (countEl) countEl.textContent = formatFavoriteCount(nextCount);
+      });
+    }
+
+    if (typeof detail.likes === "number" || typeof detail.liked === "boolean") {
+      track.querySelectorAll("section[data-pv-index]").forEach((section) => {
+        if (String(section.dataset.pvItemId || "") !== targetId) return;
+        const likeCountEl = section.querySelector("[data-pv-like-count='1']");
+        const likeIconEl = section.querySelector("[data-pv-like-icon='1']");
+        if (typeof detail.likes === "number" && likeCountEl) {
+          likeCountEl.textContent = formatFavoriteCount(detail.likes);
+        }
+        if (typeof detail.liked === "boolean" && likeIconEl) {
+          likeIconEl.setAttribute(
+            "style",
+            `display:flex;color:${detail.liked ? "#ef4444" : "#fff"};`
+          );
+          const svg = likeIconEl.querySelector("svg path");
+          if (svg) svg.setAttribute("fill", detail.liked ? "#ef4444" : "none");
+        }
+      });
+    }
+  }
+
   activeVideoModalCleanup = closeAll;
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("vezlivo:route-change", onRouteChange, { once: true });
+  window.addEventListener("vezlivo:engagement-updated", onModalEngagementUpdated);
 
   const slides = queue.map((entry, idx) => {
     const vUrl = String(entry.videoUrl || entry.src || "").trim();
@@ -575,16 +723,19 @@ function openProfileVideoModal(
     ).trim();
     const avatarUrl = resolveAvatarUrl(entry.avatarUrl || entry.avatar || "");
     const initial = getInitials(authorLabel);
+    const entryKind = entry.kind === "post" ? "post" : "video";
 
     let liked = Boolean(entry.liked);
     let likeCount = Math.max(0, Number(entry.likes ?? 0));
-    let commentCount = Math.max(0, Number(entry.commentsList?.length ?? entry.commentsCount ?? 0));
+    let commentCount = resolveItemCommentCount(entry, entryKind);
     let shareCount = Math.max(0, Number(entry.shares ?? 0));
     const viewsCount = Number(entry.views ?? likeCount);
     let likeBusy = false;
 
     const slide = document.createElement("section");
     slide.dataset.pvIndex = String(idx);
+    slide.dataset.pvItemId = String(entry.id ?? "");
+    slide.dataset.pvItemKind = entryKind;
     slide.style.cssText = [
       "position:relative",
       "width:100%",
@@ -741,20 +892,29 @@ function openProfileVideoModal(
       lastCommentTriggerAt = now;
 
       const onCountChange = (nextCount) => {
-        commentCount = Math.max(0, Number(nextCount || 0));
+        commentCount = setCachedCommentCount(entryKind, entry.id, nextCount);
+        entry.commentsCount = commentCount;
         if (commentCountEl) commentCountEl.textContent = formatFavoriteCount(commentCount);
+      };
+
+      const itemWithCount = {
+        ...entry,
+        commentsCount: commentCount
       };
 
       let handledByHost = false;
       try {
         if (typeof onOpenComments === "function") {
-          onOpenComments(entry);
+          onOpenComments(itemWithCount, onCountChange);
+          handledByHost = true;
+        } else if (typeof window.openProfileCommentsSheet === "function") {
+          window.openProfileCommentsSheet(itemWithCount, { onCountChange });
           handledByHost = true;
         } else if (typeof window.vezlivoOpenComments === "function") {
-          window.vezlivoOpenComments({ item: entry, source: "profile" });
+          window.vezlivoOpenComments({ item: itemWithCount, source: "profile", onCountChange });
           handledByHost = true;
         } else if (window.vezlivoComments && typeof window.vezlivoComments.open === "function") {
-          window.vezlivoComments.open({ item: entry, source: "profile" });
+          window.vezlivoComments.open({ item: itemWithCount, source: "profile", onCountChange });
           handledByHost = true;
         }
       } catch (_) {
@@ -764,7 +924,7 @@ function openProfileVideoModal(
       if (handledByHost) {
         setTimeout(() => {
           if (!closed && !isCommentsDrawerOpen()) {
-            openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange });
+            openFallbackCommentsSheet(itemWithCount, { user, savedProfile, onCountChange });
           }
         }, 250);
         return;
@@ -772,12 +932,12 @@ function openProfileVideoModal(
 
       window.dispatchEvent(
         new CustomEvent("vezlivo:open-comments", {
-          detail: { item: entry, source: "profile" }
+          detail: { item: itemWithCount, source: "profile", onCountChange }
         })
       );
       setTimeout(() => {
         if (!closed && !isCommentsDrawerOpen()) {
-          openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange });
+          openFallbackCommentsSheet(itemWithCount, { user, savedProfile, onCountChange });
         }
       }, 120);
     };
@@ -903,8 +1063,10 @@ function mergeUniqueProfileClips(primaryList = [], secondaryList = []) {
     const dedupe = clipDedupeKey(item);
     if (dedupe && seen.has(dedupe)) continue;
     if (dedupe) seen.add(dedupe);
+    const commentsCount = resolveItemCommentCount(item, "video");
     merged.push({
       ...item,
+      commentsCount,
       src: item.videoUrl || item.src || "",
       videoUrl: item.videoUrl || (String(item.src || "").startsWith("http") ? item.src : "")
     });
@@ -1473,29 +1635,33 @@ async function fetchLikedVideosFromBackend({ token }) {
 }
 
 function normalizeLikedVideoEntries(videos = []) {
-  return videos.map((v) => ({
-    kind: "video",
-    id: v.id,
-    uid: v.uid || v.authorUid || "",
-    author: v.author || "Creator",
-    handle: v.handle || "@member",
-    title: v.author || "Creator",
-    meta: `${v.handle || "@member"} • Reel`,
-    body: v.caption || v.text || v.title || "Video Reel",
-    src: v.videoUrl || v.src || "",
-    videoUrl: v.videoUrl || v.src || "",
-    posterUrl: v.posterUrl || v.thumbnailUrl || v.thumbUrl || v.poster || "",
-    avatarUrl: v.avatarUrl || v.avatar || v.authorAvatar || "",
-    avatar: v.avatar || v.avatarUrl || v.authorAvatar || "",
-    mediaType: v.mediaType || "video",
-    bgStyle: v.bgStyle || "",
-    soundTitle: v.soundTitle || "",
-    liked: v.liked !== undefined ? Boolean(v.liked) : true,
-    likes: Number(v.likes || 0),
-    views: Number(v.views ?? v.likes ?? 0),
-    shares: Number(v.shares || 0),
-    commentsList: filterComments(v.commentsList || v.comments)
-  }));
+  return videos.map((v) => {
+    const commentsCount = resolveItemCommentCount(v, "video");
+    return {
+      kind: "video",
+      id: v.id,
+      uid: v.uid || v.authorUid || "",
+      author: v.author || "Creator",
+      handle: v.handle || "@member",
+      title: v.author || "Creator",
+      meta: `${v.handle || "@member"} • Reel`,
+      body: v.caption || v.text || v.title || "Video Reel",
+      src: v.videoUrl || v.src || "",
+      videoUrl: v.videoUrl || v.src || "",
+      posterUrl: v.posterUrl || v.thumbnailUrl || v.thumbUrl || v.poster || "",
+      avatarUrl: v.avatarUrl || v.avatar || v.authorAvatar || "",
+      avatar: v.avatar || v.avatarUrl || v.authorAvatar || "",
+      mediaType: v.mediaType || "video",
+      bgStyle: v.bgStyle || "",
+      soundTitle: v.soundTitle || "",
+      liked: v.liked !== undefined ? Boolean(v.liked) : true,
+      likes: Number(v.likes || 0),
+      views: Number(v.views ?? v.likes ?? 0),
+      shares: Number(v.shares || 0),
+      commentsCount,
+      commentsList: filterComments(v.commentsList || v.comments)
+    };
+  });
 }
 
 export function mountProfile(container, options = {}) {
@@ -1634,6 +1800,7 @@ export function mountProfile(container, options = {}) {
         likes: Number(c.likes || 0),
         views: Number(c.views || c.likes || 0),
         shares: Number(c.shares || 0),
+        commentsCount: resolveItemCommentCount(c, "video"),
         commentsList: filterComments(c.commentsList),
         time: c.time || "",
         createdAt: c.createdAt || c.id || 0
@@ -1656,6 +1823,7 @@ export function mountProfile(container, options = {}) {
         liked: Boolean(p.liked),
         likes: Number(p.likes || 0),
         shares: Number(p.shares || 0),
+        commentsCount: resolveItemCommentCount(p, "post"),
         commentsList: filterComments(p.commentsList),
         time: p.time || "",
         createdAt: p.createdAt || p.id || 0
@@ -1664,23 +1832,27 @@ export function mountProfile(container, options = {}) {
 
   const allMyItems = buildMyItems(myClips, myPosts);
 
-  const openCommentsFromProfileModal = (entry) => {
+  const openCommentsFromProfileModal = (entry, onCountChange = null) => {
     if (!entry) return;
+    if (typeof window.openProfileCommentsSheet === "function") {
+      window.openProfileCommentsSheet(entry, { onCountChange });
+      return;
+    }
     if (typeof options.onOpenComments === "function") {
-      options.onOpenComments(entry);
+      options.onOpenComments(entry, onCountChange);
       return;
     }
     if (typeof window.vezlivoOpenComments === "function") {
-      window.vezlivoOpenComments({ item: entry, source: "profile" });
+      window.vezlivoOpenComments({ item: entry, source: "profile", onCountChange });
       return;
     }
     if (window.vezlivoComments && typeof window.vezlivoComments.open === "function") {
-      window.vezlivoComments.open({ item: entry, source: "profile" });
+      window.vezlivoComments.open({ item: entry, source: "profile", onCountChange });
       return;
     }
     window.dispatchEvent(
       new CustomEvent("vezlivo:open-comments", {
-        detail: { item: entry, source: "profile" }
+        detail: { item: entry, source: "profile", onCountChange }
       })
     );
   };
@@ -1804,6 +1976,7 @@ export function mountProfile(container, options = {}) {
       bgStyle: p.bgStyle || "",
       likes: Number(p.likes || 0),
       shares: Number(p.shares || 0),
+      commentsCount: resolveItemCommentCount(p, "post"),
       commentsList: filterComments(p.commentsList)
     }));
 
@@ -1827,6 +2000,7 @@ export function mountProfile(container, options = {}) {
       likes: Number(c.likes || 0),
       views: Number(c.views ?? c.likes ?? 0),
       shares: Number(c.shares || 0),
+      commentsCount: resolveItemCommentCount(c, "video"),
       commentsList: filterComments(c.commentsList)
     }));
 
@@ -1854,6 +2028,7 @@ export function mountProfile(container, options = {}) {
         likes: Number(c.likes || 0),
         views: Number(c.views ?? c.likes ?? 0),
         shares: Number(c.shares || 0),
+        commentsCount: resolveItemCommentCount(c, "video"),
         commentsList: filterComments(c.commentsList)
       })),
     ...savedPosts
@@ -1874,6 +2049,7 @@ export function mountProfile(container, options = {}) {
         liked: true,
         likes: Number(p.likes || 0),
         shares: Number(p.shares || 0),
+        commentsCount: resolveItemCommentCount(p, "post"),
         commentsList: filterComments(p.commentsList)
       }))
   ];
@@ -2273,6 +2449,38 @@ export function mountProfile(container, options = {}) {
   };
   bindPanelCreateButtons(initialPanelEl);
 
+  const prefetchCommentCounts = async (items = []) => {
+    const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+    if (!base || !Array.isArray(items) || !items.length) return;
+    const targets = items.slice(0, 12);
+    await Promise.all(
+      targets.map(async (it) => {
+        const id = String(it?.id || "").trim();
+        if (!id) return;
+        const kind = it?.kind === "post" ? "post" : "video";
+        try {
+          const qs = new URLSearchParams({ kind, itemId: id, limit: "1" });
+          const res = await fetch(`${base}/comments?${qs.toString()}`);
+          if (!res.ok) return;
+          const data = await res.json().catch(() => null);
+          if (!data?.ok) return;
+          const count = Number(data.count ?? (Array.isArray(data.comments) ? data.comments.length : 0));
+          setCachedCommentCount(kind, id, count);
+          savedClips = savedClips.map((c) =>
+            String(c.id) === id ? { ...c, commentsCount: count } : c
+          );
+          sessionState.clips = [...savedClips];
+          const modal = document.getElementById("vz-profile-video-modal");
+          modal?.querySelectorAll("section[data-pv-index]").forEach((section) => {
+            if (String(section.dataset.pvItemId || "") !== id) return;
+            const el = section.querySelector("[data-pv-comment-count='1']");
+            if (el) el.textContent = formatFavoriteCount(count);
+          });
+        } catch (_) {}
+      })
+    );
+  };
+
   const hydrateLikedVideos = async () => {
     if (likesHydrationInFlight || !isProfileStillActive()) return;
     const requestUid = activeUid;
@@ -2343,6 +2551,7 @@ export function mountProfile(container, options = {}) {
       const updatedItems = buildMyItems(updatedMine, myPosts);
 
       tryOpenPendingActivityItem(updatedItems);
+      void prefetchCommentCounts(updatedItems);
 
       if (nextSig !== prevSig && activeTab === "videos") {
         const panelEl = container.querySelector(".profile-tab-panel");
@@ -2377,6 +2586,43 @@ export function mountProfile(container, options = {}) {
     } catch (_) {
     } finally {
       hydrationInFlight = false;
+    }
+  };
+
+  const onEngagementUpdated = (event) => {
+    const detail = event?.detail || {};
+    const cleanId = String(detail.id ?? detail.itemId ?? "").trim();
+    if (!cleanId) return;
+    const kind = detail.kind === "post" ? "post" : "video";
+
+    if (typeof detail.commentsCount === "number") {
+      const nextCount = setCachedCommentCount(kind, cleanId, detail.commentsCount);
+      if (kind === "video") {
+        savedClips = savedClips.map((c) =>
+          String(c.id) === cleanId ? { ...c, commentsCount: nextCount } : c
+        );
+        sessionState.clips = [...savedClips];
+      } else {
+        savedPosts = savedPosts.map((p) =>
+          String(p.id) === cleanId ? { ...p, commentsCount: nextCount } : p
+        );
+        sessionState.posts = [...savedPosts];
+      }
+    }
+
+    if (typeof detail.likes === "number" || typeof detail.liked === "boolean") {
+      if (kind === "video") {
+        savedClips = savedClips.map((c) =>
+          String(c.id) === cleanId
+            ? {
+                ...c,
+                liked: typeof detail.liked === "boolean" ? detail.liked : c.liked,
+                likes: typeof detail.likes === "number" ? detail.likes : c.likes
+              }
+            : c
+        );
+        sessionState.clips = [...savedClips];
+      }
     }
   };
 
@@ -2457,12 +2703,14 @@ export function mountProfile(container, options = {}) {
     }
   };
 
+  window.addEventListener("vezlivo:engagement-updated", onEngagementUpdated);
   window.addEventListener("vezlivo:account-hydrated", onHydrated, { once: true });
   window.addEventListener("vezlivo:account-logged-out", onLoggedOut, { once: true });
 
   const cleanupProfileListeners = () => {
     if (cleanedUp) return;
     cleanedUp = true;
+    window.removeEventListener("vezlivo:engagement-updated", onEngagementUpdated);
     window.removeEventListener("vezlivo:account-hydrated", onHydrated);
     window.removeEventListener("vezlivo:account-logged-out", onLoggedOut);
     window.removeEventListener("resize", syncBioClamp);
