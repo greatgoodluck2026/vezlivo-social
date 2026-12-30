@@ -19,7 +19,6 @@ const inflightCommentSubmits = new Set();
 const recentCommentSubmits = new Map();
 
 let activeViewportCleanup = null;
-let activeDragCleanup = null;
 let lockedScrollContainers = [];
 let vvRafId = 0;
 let lastVvSig = "";
@@ -30,8 +29,6 @@ let latestCommentBinding = {
   onAfterComment: null,
   options: {}
 };
-
-let externalSheetState = null; // { kind, id, ownerUid, onCountChange }
 
 function escapeHtml(val) {
   return String(val ?? "")
@@ -254,8 +251,6 @@ function findCommentPanel(rootEl, kind, id) {
   if (!id) return null;
   const cleanKind = kind === "post" ? "post" : "video";
   const cleanId = String(id);
-  const ext = document.getElementById(`vz-ext-comments-${cleanKind}-${cleanId}`);
-  if (ext) return ext;
   const direct = document.getElementById(`home-comments-${cleanKind}-${cleanId}`);
   if (direct) return direct;
 
@@ -292,10 +287,6 @@ function emitCommentsCountSync(kind, id, count) {
   const cleanId = String(id || "").trim();
   if (!cleanId) return;
   const nextCount = Math.max(0, Number(count || 0));
-
-  try {
-    externalSheetState?.onCountChange?.(nextCount);
-  } catch (_) {}
 
   if (typeof window !== "undefined") {
     try {
@@ -543,8 +534,7 @@ function buildPanelMarkup({
   ownerUid = "",
   comments = [],
   count = 0,
-  isReel = false,
-  elementId = ""
+  isReel = false
 }) {
   const placeholder = resolveComposerPlaceholder(
     ownerUid,
@@ -553,7 +543,7 @@ function buildPanelMarkup({
   const sheetClasses = isReel
     ? "vz-comments-sheet vz-comments-sheet--reel"
     : "vz-comments-sheet";
-  const resolvedId = elementId || `home-comments-${kind}-${id}`;
+  const resolvedId = `home-comments-${kind}-${id}`;
 
   return `
     <div
@@ -562,7 +552,6 @@ function buildPanelMarkup({
       data-kind="${escapeHtml(kind)}"
       data-id="${escapeHtml(id)}"
       data-owner-uid="${escapeHtml(ownerUid)}"
-      data-external-sheet="${elementId ? "1" : "0"}"
       aria-hidden="true"
     >
       <div class="${sheetClasses}" role="dialog" aria-label="Comments">
@@ -759,76 +748,11 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   if (!panel?.classList.contains("open")) return;
 
   const panelEl = /** @type {HTMLElement} */ (panel);
-  const sheet = /** @type {HTMLElement | null} */ (panelEl.querySelector(".vz-comments-sheet"));
   const list = /** @type {HTMLElement | null} */ (panelEl.querySelector(".comments-list"));
-  const composer = /** @type {HTMLElement | null} */ (panelEl.querySelector(".vz-comments-composer"));
-  const isExternal = panelEl.getAttribute("data-external-sheet") === "1";
 
   const viewport = window.visualViewport;
   const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
   const vvHeight = viewport ? Math.round(viewport.height) : window.innerHeight;
-
-  if (isExternal) {
-    const customTop = Number(panelEl.dataset.sheetTopPx);
-    const topPx = Number.isFinite(customTop) ? Math.max(vvTop, customTop) : vvTop;
-    const heightPx = Math.max(240, vvTop + vvHeight - topPx);
-
-    panelEl.classList.remove("vz-keyboard-open");
-    panelEl.style.setProperty("display", "flex", "important");
-    panelEl.style.setProperty("position", "fixed", "important");
-    panelEl.style.setProperty("top", `${topPx}px`, "important");
-    panelEl.style.setProperty("left", "0px", "important");
-    panelEl.style.setProperty("right", "0px", "important");
-    panelEl.style.setProperty("bottom", "auto", "important");
-    panelEl.style.setProperty("width", "100vw", "important");
-    panelEl.style.setProperty("height", `${heightPx}px`, "important");
-    panelEl.style.setProperty("max-height", `${heightPx}px`, "important");
-    panelEl.style.setProperty("box-sizing", "border-box", "important");
-    panelEl.style.setProperty("z-index", "100000", "important");
-    panelEl.style.setProperty("visibility", "visible", "important");
-    panelEl.style.setProperty("opacity", "1", "important");
-    panelEl.style.setProperty("pointer-events", "auto", "important");
-    panelEl.style.setProperty("background", "transparent", "important");
-    panelEl.style.setProperty("backdrop-filter", "none", "important");
-
-    if (sheet) {
-      sheet.style.setProperty("display", "flex", "important");
-      sheet.style.setProperty("flex-direction", "column", "important");
-      sheet.style.setProperty("width", "100%", "important");
-      sheet.style.setProperty("max-width", "100%", "important");
-      sheet.style.setProperty("height", "100%", "important");
-      sheet.style.setProperty("max-height", "100%", "important");
-      sheet.style.setProperty("min-height", "0", "important");
-      sheet.style.setProperty("overflow", "hidden", "important");
-      sheet.style.setProperty("margin", "0", "important");
-      sheet.style.setProperty("transform", "none", "important");
-      sheet.style.setProperty("border-radius", topPx <= vvTop + 2 ? "0px" : "16px 16px 0 0", "important");
-      sheet.style.setProperty("box-sizing", "border-box", "important");
-      sheet.style.setProperty("background", "#ffffff", "important");
-      sheet.style.setProperty("color", "#111111", "important");
-      sheet.style.setProperty("visibility", "visible", "important");
-      sheet.style.setProperty("opacity", "1", "important");
-      sheet.style.setProperty("pointer-events", "auto", "important");
-    }
-    if (list) {
-      list.style.setProperty("flex", "1 1 auto", "important");
-      list.style.setProperty("min-height", "0", "important");
-      list.style.setProperty("overflow-y", "auto", "important");
-      list.style.setProperty("-webkit-overflow-scrolling", "touch", "important");
-      if (scrollToTop) list.scrollTop = 0;
-    }
-    if (composer) {
-      composer.style.setProperty("flex-shrink", "0", "important");
-      composer.style.setProperty("padding-bottom", "max(10px, env(safe-area-inset-bottom, 10px))", "important");
-      composer.style.setProperty("background", "#ffffff", "important");
-    }
-    const handle = panelEl.querySelector(".vz-comments-handle");
-    if (handle instanceof HTMLElement) {
-      handle.style.setProperty("touch-action", "none", "important");
-    }
-    return;
-  }
-
   const layoutHeight = window.innerHeight;
   const keyboardOpen = layoutHeight - vvHeight > 120;
 
@@ -859,68 +783,6 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   panelEl.style.pointerEvents = "auto";
 
   if (scrollToTop && list) list.scrollTop = 0;
-}
-
-function attachExternalSheetDrag(panelEl) {
-  activeDragCleanup?.();
-  const handle = panelEl.querySelector(".vz-comments-handle");
-  if (!(handle instanceof HTMLElement)) return;
-
-  let startY = 0;
-  let startTop = 0;
-  let dragging = false;
-
-  const onPointerDown = (e) => {
-    const viewport = window.visualViewport;
-    const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
-    startY = e.clientY ?? 0;
-    const currentTop = Number(panelEl.dataset.sheetTopPx);
-    startTop = Number.isFinite(currentTop) ? currentTop : vvTop;
-    dragging = true;
-    panelEl.dataset.sheetTopPx = String(startTop);
-    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
-  };
-
-  const onPointerMove = (e) => {
-    if (!dragging) return;
-    const viewport = window.visualViewport;
-    const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
-    const vvHeight = viewport ? Math.round(viewport.height) : window.innerHeight;
-    const delta = (e.clientY ?? startY) - startY;
-    const nextTop = Math.max(vvTop, Math.min(vvTop + vvHeight * 0.78, startTop + delta));
-    panelEl.dataset.sheetTopPx = String(nextTop);
-    applyDockMetricsImmediately(panelEl);
-  };
-
-  const finishDrag = () => {
-    if (!dragging) return;
-    dragging = false;
-    const viewport = window.visualViewport;
-    const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
-    const vvHeight = viewport ? Math.round(viewport.height) : window.innerHeight;
-    const topPx = Number(panelEl.dataset.sheetTopPx ?? vvTop);
-
-    if (topPx > vvTop + vvHeight * 0.52) {
-      closeExternalSheet(panelEl);
-      return;
-    }
-    panelEl.dataset.sheetTopPx = String(vvTop);
-    applyDockMetricsImmediately(panelEl);
-  };
-
-  handle.addEventListener("pointerdown", onPointerDown);
-  handle.addEventListener("pointermove", onPointerMove);
-  handle.addEventListener("pointerup", finishDrag);
-  handle.addEventListener("pointercancel", finishDrag);
-  window.addEventListener("blur", finishDrag);
-
-  activeDragCleanup = () => {
-    handle.removeEventListener("pointerdown", onPointerDown);
-    handle.removeEventListener("pointermove", onPointerMove);
-    handle.removeEventListener("pointerup", finishDrag);
-    handle.removeEventListener("pointercancel", finishDrag);
-    window.removeEventListener("blur", finishDrag);
-  };
 }
 
 function attachViewportKeyboardSync(panel) {
@@ -1050,64 +912,6 @@ async function loadAndRenderComments(kind, id) {
   }
 }
 
-export function openExternalCommentsSheet(item = {}, { onCountChange = null } = {}) {
-  const id = String(item?.id ?? item?.itemId ?? "").trim();
-  if (!id) return;
-  const kind = item?.kind === "post" ? "post" : "video";
-  const ownerUid = String(item?.uid || item?.authorUid || "").trim();
-
-  document.querySelectorAll("[data-external-sheet='1']").forEach((el) => el.remove());
-
-  const key = `${kind}:${id}`;
-  const cached = commentCache.get(key);
-  const initialComments = dedupeCommentsById(
-    cached?.comments ??
-      (Array.isArray(item?.commentsList) ? item.commentsList : [])
-  );
-  const initialCount =
-    cached?.count ??
-    Number(item?.commentsCount ?? item?.comments ?? initialComments.length ?? 0);
-
-  externalSheetState = { kind, id, ownerUid, onCountChange };
-
-  const wrapper = document.createElement("div");
-  wrapper.innerHTML = buildPanelMarkup({
-    id,
-    kind,
-    ownerUid,
-    comments: initialComments,
-    count: initialCount,
-    isReel: false,
-    elementId: `vz-ext-comments-${kind}-${id}`
-  });
-
-  const panelEl = /** @type {HTMLElement | null} */ (wrapper.firstElementChild);
-  if (!panelEl) return;
-
-  panelEl.dataset.sheetTopPx = "0";
-  document.body.appendChild(panelEl);
-  attachExternalSheetDrag(panelEl);
-  openPanel(kind, id, { focusInput: false });
-}
-
-function closeExternalSheet(panelEl) {
-  if (!panelEl) return;
-  const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
-  if (input && document.activeElement === input) input.blur();
-
-  activeDragCleanup?.();
-  activeDragCleanup = null;
-
-  panelEl.classList.remove("open", "vz-keyboard-open");
-  panelEl.setAttribute("aria-hidden", "true");
-  panelEl.remove();
-  externalSheetState = null;
-
-  activeViewportCleanup?.();
-  activeViewportCleanup = null;
-  syncBottomNavVisibility();
-}
-
 function openPanel(kind, id, { focusInput = false } = {}) {
   if (!id) return;
   const cleanKind = kind === "post" ? "post" : "video";
@@ -1123,13 +927,12 @@ function openPanel(kind, id, { focusInput = false } = {}) {
   });
 
   const panelEl = /** @type {HTMLElement} */ (panel);
-  const isExternal = panelEl.getAttribute("data-external-sheet") === "1";
   panelEl.classList.add("open");
   panelEl.setAttribute("aria-hidden", "false");
   panelEl.style.display = "flex";
   panelEl.style.position = "fixed";
   panelEl.style.inset = "0";
-  panelEl.style.zIndex = isExternal ? "100000" : "99999";
+  panelEl.style.zIndex = "99999";
   panelEl.style.visibility = "visible";
   panelEl.style.opacity = "1";
   panelEl.style.pointerEvents = "auto";
@@ -1143,9 +946,7 @@ function openPanel(kind, id, { focusInput = false } = {}) {
 
   syncReplyBanner(panelEl);
   syncSendButtonState(panelEl);
-  if (!isExternal) {
-    setDockedReelClass(panelEl, true);
-  }
+  setDockedReelClass(panelEl, true);
   attachViewportKeyboardSync(panelEl);
   syncBottomNavVisibility();
 
@@ -1165,11 +966,6 @@ function closePanel(kind, id) {
   if (!panel) return;
 
   const panelEl = /** @type {HTMLElement} */ (panel);
-  if (panelEl.getAttribute("data-external-sheet") === "1") {
-    closeExternalSheet(panelEl);
-    return;
-  }
-
   const panelId = panelEl.getAttribute("data-id");
   const panelKind = panelEl.getAttribute("data-kind");
   const anchorCard = panelKind === "video" ? findReelCardById(panelId) : null;
@@ -1470,31 +1266,26 @@ function handleGlobalCommentClick(event) {
   }
 }
 
-function ensureExternalCommentsBridgeBound() {
-  if (typeof window === "undefined" || window.__vzCommentsBridgeBound) return;
-  window.__vzCommentsBridgeBound = true;
-
-  window.addEventListener("vezlivo:open-comments", (event) => {
-    const detail = event?.detail || {};
-    const item = detail.item || detail;
-    if (!item?.id) return;
-    openExternalCommentsSheet(item, {
-      onCountChange: typeof detail.onCountChange === "function" ? detail.onCountChange : null
-    });
-  });
+function ensureHomeCommentsCleanupBound() {
+  if (typeof window === "undefined" || window.__vzHomeCommentsCleanupBound) return;
+  window.__vzHomeCommentsCleanupBound = true;
 
   window.addEventListener("vezlivo:account-logged-out", () => {
-    const ext = document.querySelector("[data-external-sheet='1']");
-    if (ext) closeExternalSheet(/** @type {HTMLElement} */ (ext));
+    document.querySelectorAll(".vz-comments-backdrop.open").forEach((el) => {
+      el.classList.remove("open", "vz-keyboard-open");
+      el.setAttribute("aria-hidden", "true");
+      if (el instanceof HTMLElement) el.style.display = "none";
+    });
+    syncBottomNavVisibility();
   });
 }
 
-ensureExternalCommentsBridgeBound();
+ensureHomeCommentsCleanupBound();
 
 export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
   if (!rootEl) return;
   latestCommentBinding = { rootEl, mutateItem, onAfterComment, options };
-  ensureExternalCommentsBridgeBound();
+  ensureHomeCommentsCleanupBound();
 
   if (!window.__vzCommentsGlobalBound) {
     window.__vzCommentsGlobalBound = true;
@@ -1516,7 +1307,6 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       const panel = target.closest(".vz-comments-backdrop");
       if (!panel) return;
       applyDockMetricsImmediately(panel);
-      if (panel.getAttribute("data-external-sheet") === "1") return;
       setTimeout(() => {
         try {
           target.scrollIntoView({ block: "nearest" });
