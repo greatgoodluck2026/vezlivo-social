@@ -1,6 +1,10 @@
 import { stopAllHomeVideos, applyExternalEngagementUpdate } from "./home.js";
 import { stopAllReelPlayback } from "./playback.js";
-import { mountSettings, setSettingsRestrictedVideos } from "./settings.js";
+import {
+  mountSettings,
+  setSettingsRestrictedVideos,
+  clearRestrictedVideoById
+} from "./settings.js";
 import { openCreateModal } from "./create.js";
 import {
   formatFavoriteCount,
@@ -49,7 +53,11 @@ function getRestrictionReason(item) {
 
 function isItemRestricted(item) {
   if (!item || typeof item !== "object") return false;
+  if (item.restricted === false) return false;
   const status = String(item.status || item.moderationStatus || "").toLowerCase();
+  if (status === "active" || status === "approved" || status === "published") {
+    return false;
+  }
   return (
     item.restricted === true ||
     status === "restricted" ||
@@ -130,7 +138,7 @@ let sessionState = {
   likedVideos: []
 };
 
-function syncRestrictedVideosToSettings(clips = []) {
+function syncRestrictedVideosToSettings(clips = [], { authoritative = false } = {}) {
   try {
     const restricted = (Array.isArray(clips) ? clips : [])
       .filter((c) => c && isItemRestricted(c))
@@ -145,7 +153,7 @@ function syncRestrictedVideosToSettings(clips = []) {
           restrictedReason: reason
         };
       });
-    setSettingsRestrictedVideos(restricted);
+    setSettingsRestrictedVideos(restricted, { authoritative });
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("vezlivo:restricted-videos", { detail: { videos: restricted } })
@@ -159,7 +167,8 @@ function applyContentModerationEvent(detail = {}) {
   const targetId = String(detail.id ?? detail.item?.id ?? "").trim();
   if (!targetId) return;
 
-  const isRestricted = detail.mode === "restricted" || detail.restricted === true;
+  const isRestored = detail.mode === "restored" || detail.restricted === false;
+  const isRestricted = !isRestored && (detail.mode === "restricted" || detail.restricted === true);
   const reason = String(
     detail.restrictedReason || detail.moderationReason || detail.reason || ""
   ).trim();
@@ -181,10 +190,26 @@ function applyContentModerationEvent(detail = {}) {
           videoUrl: ""
         };
       }
+      if (isRestored) {
+        const restoredUrl = String(detail.videoUrl || detail.src || c.videoUrl || c.src || "").trim();
+        return {
+          ...c,
+          restricted: false,
+          status: "active",
+          moderationStatus: "active",
+          moderationReason: "",
+          restrictedReason: "",
+          src: restoredUrl,
+          videoUrl: restoredUrl
+        };
+      }
       return null;
     };
     sessionState.clips = sessionState.clips.map(patchClip).filter(Boolean);
     sessionState.likedVideos = sessionState.likedVideos.map(patchClip).filter(Boolean);
+    if (isRestored) {
+      clearRestrictedVideoById(targetId);
+    }
   } else {
     const patchPost = (p) => {
       if (String(p?.id ?? "") !== targetId) return p;
@@ -199,12 +224,22 @@ function applyContentModerationEvent(detail = {}) {
           restrictedReason: resolvedReason
         };
       }
+      if (isRestored) {
+        return {
+          ...p,
+          restricted: false,
+          status: "active",
+          moderationStatus: "active",
+          moderationReason: "",
+          restrictedReason: ""
+        };
+      }
       return null;
     };
     sessionState.posts = sessionState.posts.map(patchPost).filter(Boolean);
   }
 
-  syncRestrictedVideosToSettings(sessionState.clips);
+  syncRestrictedVideosToSettings(sessionState.clips, { authoritative: isRestored });
 
   if (
     activeProfileContainer &&
@@ -1481,6 +1516,7 @@ function mergeUniqueProfileClips(primaryList = [], secondaryList = []) {
       ...item,
       restricted,
       status: restricted ? "restricted" : item.status || "active",
+      moderationStatus: restricted ? "restricted" : "active",
       moderationReason: reason,
       restrictedReason: reason,
       commentsCount,
@@ -1548,7 +1584,7 @@ export function setProfileSessionState(next = {}) {
         : sessionState.likedVideos
   };
 
-  syncRestrictedVideosToSettings(sessionState.clips);
+  syncRestrictedVideosToSettings(sessionState.clips, { authoritative: Array.isArray(next.clips) });
 }
 
 function getInitials(name) {
@@ -2230,7 +2266,7 @@ export function mountProfile(container, options = {}) {
     Array.isArray(options.clips) ? options.clips : [],
     stateMatchesUid ? sessionState.clips : []
   );
-  syncRestrictedVideosToSettings(savedClips);
+  syncRestrictedVideosToSettings(savedClips, { authoritative: Array.isArray(options.clips) });
 
   const savedDrafts = Array.isArray(options.drafts) ? [...options.drafts] : [...sessionState.drafts];
   let likedVideosCache = stateMatchesUid ? [...sessionState.likedVideos] : [];
@@ -3025,7 +3061,7 @@ export function mountProfile(container, options = {}) {
       cleanupProfileListeners();
       if (typeof activeVideoModalCleanup === "function") activeVideoModalCleanup(false);
       stopBackgroundMediaForProfile(container);
-      syncRestrictedVideosToSettings(savedClips);
+      syncRestrictedVideosToSettings(savedClips, { authoritative: true });
       mountSettings(container, {
         restrictedVideos: savedClips
           .filter((c) => c && isItemRestricted(c))
@@ -3107,7 +3143,15 @@ export function mountProfile(container, options = {}) {
         const existingByKey = new Map(savedClips.map((c) => [clipDedupeKey(c), c]));
         const enrichedRemote = remoteVideos.map((rv) => {
           const existing = existingByKey.get(clipDedupeKey(rv));
-          const restricted = isItemRestricted(rv) || Boolean(existing && isItemRestricted(existing));
+          const hasExplicitRemoteRestriction =
+            rv?.restricted === true ||
+            rv?.restricted === false ||
+            ["active", "approved", "published", "restricted", "removed_by_mod"].includes(
+              String(rv?.status || rv?.moderationStatus || "").toLowerCase()
+            );
+          const restricted = hasExplicitRemoteRestriction
+            ? isItemRestricted(rv)
+            : Boolean(existing && isItemRestricted(existing));
           const reason = restricted
             ? getRestrictionReason(rv) ||
               (existing ? getRestrictionReason(existing) : "") ||
@@ -3117,7 +3161,8 @@ export function mountProfile(container, options = {}) {
             ...existing,
             ...rv,
             restricted,
-            status: restricted ? "restricted" : rv.status || existing?.status || "active",
+            status: restricted ? "restricted" : rv.status || "active",
+            moderationStatus: restricted ? "restricted" : "active",
             moderationReason: reason,
             restrictedReason: reason
           };
@@ -3134,7 +3179,7 @@ export function mountProfile(container, options = {}) {
         const prevSig = buildClipSig(savedClips);
         savedClips = mergeUniqueProfileClips(enrichedRemote, savedClips);
         sessionState.clips = [...savedClips];
-        syncRestrictedVideosToSettings(savedClips);
+        syncRestrictedVideosToSettings(savedClips, { authoritative: true });
         const nextSig = buildClipSig(savedClips);
 
         if (activeTab === "videos" && nextSig !== prevSig) {
