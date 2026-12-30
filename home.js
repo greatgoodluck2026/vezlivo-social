@@ -39,6 +39,7 @@ import {
 import { filterComments } from "./commentfilters.js";
 
 const OWNER_EMAIL = "greatgoodluckp@gmail.com";
+const DEFAULT_RESTRICTION_REASON = "Violates community guidelines";
 const FEED_TABS = ["Following", "Community", "For You"];
 const DEFAULT_TEXT_REEL_BG =
   "linear-gradient(155deg, #2563eb 0%, #0284c7 55%, #0f172a 100%)";
@@ -145,15 +146,29 @@ function clipDedupeKey(item) {
   return `id:${String(item.id || "")}`;
 }
 
+function getRestrictionReason(item) {
+  if (!item || typeof item !== "object") return "";
+  return String(
+    item.restrictedReason || item.moderationReason || item.reason || ""
+  ).trim();
+}
+
 function isClipRestricted(item) {
   if (!item || typeof item !== "object") return false;
   const status = String(item.status || item.moderationStatus || "").toLowerCase();
-  if (item.restricted === true || status === "restricted" || status === "removed_by_mod") {
+  if (
+    item.restricted === true ||
+    status === "restricted" ||
+    status === "removed_by_mod" ||
+    Boolean(getRestrictionReason(item))
+  ) {
     return true;
   }
   const id = String(item.id || "").trim();
   const dedupe = clipDedupeKey(item);
-  return Boolean((id && restrictedClipMeta.has(`id:${id}`)) || (dedupe && restrictedClipMeta.has(dedupe)));
+  return Boolean(
+    (id && restrictedClipMeta.has(`id:${id}`)) || (dedupe && restrictedClipMeta.has(dedupe))
+  );
 }
 
 function isClipDeleted(item) {
@@ -172,8 +187,12 @@ function rememberDeletedClip(item, fallbackId = "", restrictionMeta = null) {
   if (id) deletedClipKeys.add(`id:${id}`);
   if (dedupe) deletedClipKeys.add(dedupe);
   if (restrictionMeta?.mode === "restricted") {
-    if (id) restrictedClipMeta.set(`id:${id}`, restrictionMeta);
-    if (dedupe) restrictedClipMeta.set(dedupe, restrictionMeta);
+    const normalized = {
+      ...restrictionMeta,
+      reason: String(restrictionMeta.reason || DEFAULT_RESTRICTION_REASON).trim()
+    };
+    if (id) restrictedClipMeta.set(`id:${id}`, normalized);
+    if (dedupe) restrictedClipMeta.set(dedupe, normalized);
   }
 }
 
@@ -204,7 +223,9 @@ export function setHomeSessionState({
   followed
 } = {}) {
   if (Array.isArray(nextPosts)) {
-    posts = nextPosts.filter((item) => !isDummyPost(item) && !deletedPostIds.has(String(item?.id || "")));
+    posts = nextPosts.filter(
+      (item) => !isDummyPost(item) && !deletedPostIds.has(String(item?.id || ""))
+    );
   }
   if (Array.isArray(nextClips)) clips = mergeUniqueClips(nextClips, clips);
   if (user !== undefined) activeUser = user;
@@ -340,6 +361,33 @@ if (typeof window !== "undefined") {
     };
     window.addEventListener("vezlivo:engagement-updated", onGlobalEngagement);
     window.addEventListener("vezlivo:like-updated", onGlobalEngagement);
+
+    window.addEventListener("vezlivo:content-deleted", (event) => {
+      const detail = event?.detail || {};
+      if (detail.source === "home") return;
+      const kind = detail.kind === "post" ? "post" : "video";
+      const id = String(detail.id || "").trim();
+      if (!id) return;
+      if (kind === "video") {
+        const reason = String(
+          detail.moderationReason || detail.restrictedReason || detail.reason || ""
+        ).trim();
+        const meta =
+          detail.mode === "restricted" || detail.restricted
+            ? {
+                mode: "restricted",
+                actorRole: String(detail.actorRole || "moderator"),
+                reason: reason || DEFAULT_RESTRICTION_REASON,
+                moderatedAt: new Date().toISOString()
+              }
+            : null;
+        rememberDeletedClip(detail.item, id, meta);
+        clips = clips.filter((c) => String(c.id) !== id && !isClipDeleted(c));
+      } else {
+        deletedPostIds.add(id);
+        posts = posts.filter((p) => String(p.id) !== id);
+      }
+    });
   }
 }
 
@@ -879,6 +927,11 @@ async function deleteContentBackend({ kind, item, id, mode = "deleted", reason =
       ? `${baseUrl.replace(/\/+$/, "")}/videos/${encodeURIComponent(targetId)}`
       : `${baseUrl.replace(/\/+$/, "")}/posts/${encodeURIComponent(targetId)}`;
 
+  const cleanReason =
+    mode === "restricted"
+      ? String(reason || DEFAULT_RESTRICTION_REASON).trim().slice(0, 300)
+      : "";
+
   const res = await fetch(endpoint, {
     method: "DELETE",
     headers: {
@@ -887,7 +940,7 @@ async function deleteContentBackend({ kind, item, id, mode = "deleted", reason =
     },
     body: JSON.stringify({
       mode,
-      reason: reason || null
+      reason: cleanReason || null
     })
   });
 
@@ -1133,10 +1186,13 @@ function openShareSheetModal({
       if (cancelDeleteBtn) cancelDeleteBtn.disabled = true;
       confirmDeleteBtn.textContent = isModRestrict ? "Restricting..." : "Deleting...";
       try {
+        const reason = isModRestrict
+          ? deleteReasonEl?.value?.trim() || DEFAULT_RESTRICTION_REASON
+          : "";
         await onDeleteItem({
           mode: isModRestrict ? "restricted" : "deleted",
           actorRole: isModRestrict ? "moderator" : "owner",
-          reason: deleteReasonEl?.value?.trim() || ""
+          reason
         });
         closeSheet();
       } catch (err) {
@@ -1456,7 +1512,7 @@ export function mountHome(container, ctx = {}) {
         list
           .map(
             (c) =>
-              `${clipDedupeKey(c)}:${Number(c.likes || 0)}:${Number(c.commentsCount || c.comments || 0)}:${Boolean(c.liked)}`
+              `${clipDedupeKey(c)}:${Number(c.likes || 0)}:${Number(c.commentsCount || c.comments || 0)}:${Boolean(c.liked)}:${Boolean(c.restricted)}`
           )
           .join("|");
 
@@ -1465,14 +1521,19 @@ export function mountHome(container, ctx = {}) {
       clips = mergeUniqueClips(remoteVideos, clips).map((item) => {
         const remote = remoteMap.get(clipDedupeKey(item));
         if (!remote) return item;
+        const reason = getRestrictionReason(remote);
         return {
           ...item,
           likes: remote.likes ?? item.likes,
           likesCount: remote.likesCount ?? remote.likes ?? item.likes,
-          commentsCount: remote.commentsCount ?? item.commentsCount,
+          commentsCount: remote.commentsCount ?? remote.commentsCount,
           liked: typeof remote.liked === "boolean" ? remote.liked : item.liked,
           viewerHasLiked:
-            typeof remote.viewerHasLiked === "boolean" ? remote.viewerHasLiked : remote.liked
+            typeof remote.viewerHasLiked === "boolean" ? remote.viewerHasLiked : remote.liked,
+          restricted: Boolean(remote.restricted || reason),
+          restrictedReason: reason || item.restrictedReason || "",
+          moderationReason: reason || item.moderationReason || "",
+          restrictedAt: remote.restrictedAt ?? item.restrictedAt ?? null
         };
       });
       const nextSig = buildSig(clips);
@@ -2220,12 +2281,13 @@ function renderHomeExperience(
       onDeleteItem: async ({ mode = "deleted", actorRole = "owner", reason = "" } = {}) => {
         await deleteContentBackend({ kind, item: currentItem, id, mode, reason });
 
+        const resolvedReason = String(reason || DEFAULT_RESTRICTION_REASON).trim();
         const restrictionMeta =
           mode === "restricted"
             ? {
                 mode: "restricted",
                 actorRole,
-                reason: reason || "Restricted by moderator",
+                reason: resolvedReason,
                 moderatedAt: new Date().toISOString()
               }
             : null;
@@ -2243,13 +2305,15 @@ function renderHomeExperience(
           window.dispatchEvent(
             new CustomEvent("vezlivo:content-deleted", {
               detail: {
+                source: "home",
                 kind,
                 id: String(id),
                 item: currentItem,
                 mode,
                 actorRole,
                 restricted: mode === "restricted",
-                moderationReason: reason || null
+                moderationReason: mode === "restricted" ? resolvedReason : null,
+                restrictedReason: mode === "restricted" ? resolvedReason : null
               }
             })
           );
