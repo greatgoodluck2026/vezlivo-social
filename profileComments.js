@@ -9,6 +9,7 @@ const QUICK_EMOJIS = ["🥰", "😂", "😄", "😳", "😏", "😅"];
 
 let activeState = null; // { kind, id, ownerUid, comments, count, replyTo, onCountChange }
 let inflight = false;
+const voteInflight = new Set();
 
 function escapeHtml(val) {
   return String(val ?? "")
@@ -68,10 +69,23 @@ function formatCount(n) {
   return String(num);
 }
 
+function renderThumbIcon(direction = "up", active = false) {
+  const rot = direction === "down" ? `transform="rotate(180 12 12)"` : "";
+  const fill = active ? "currentColor" : "none";
+  return `
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <g ${rot}>
+        <path d="M7 10v11"/>
+        <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>
+      </g>
+    </svg>
+  `;
+}
+
 function ensureCommentStyles() {
   if (typeof document === "undefined") return;
-  if (document.getElementById("vz-pcom-style")) return;
-  const style = document.createElement("style");
+  const existing = document.getElementById("vz-pcom-style");
+  const style = existing || document.createElement("style");
   style.id = "vz-pcom-style";
   style.textContent = `
     #vz-profile-comments-sheet.vz-pcom-backdrop {
@@ -79,6 +93,7 @@ function ensureCommentStyles() {
       inset: 0;
       width: 100vw;
       height: 100dvh;
+      max-width: none;
       z-index: 10050;
       background: #ffffff;
       display: flex;
@@ -91,12 +106,15 @@ function ensureCommentStyles() {
     #vz-profile-comments-sheet .vz-pcom-panel {
       width: 100%;
       height: 100%;
+      max-width: none;
+      max-height: none;
       background: #ffffff;
       color: #0f172a;
       border-radius: 0;
       display: flex;
       flex-direction: column;
       overflow: hidden;
+      will-change: transform;
     }
     #vz-profile-comments-sheet .vz-pcom-header {
       display: flex;
@@ -107,9 +125,10 @@ function ensureCommentStyles() {
       background: #ffffff;
       touch-action: none;
       user-select: none;
+      cursor: grab;
     }
     #vz-profile-comments-sheet .vz-pcom-handle {
-      width: 38px;
+      width: 40px;
       height: 4px;
       border-radius: 999px;
       background: #cbd5e1;
@@ -137,13 +156,18 @@ function ensureCommentStyles() {
       padding: 4px 2px;
     }
     #vz-profile-comments-sheet .vz-pcom-close {
-      background: none;
+      background: #f1f5f9;
       border: none;
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
       color: #0f172a;
-      font-size: 22px;
+      font-size: 18px;
       line-height: 1;
       cursor: pointer;
-      padding: 2px 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
     #vz-profile-comments-sheet .vz-pcom-list {
       flex: 1;
@@ -156,18 +180,18 @@ function ensureCommentStyles() {
       color: #64748b;
       font-size: 14px;
       text-align: center;
-      padding: 32px 0;
+      padding: 36px 0;
     }
     #vz-profile-comments-sheet .vz-pcom-row {
       display: flex;
       gap: 12px;
       align-items: flex-start;
-      padding: 10px 0;
+      padding: 12px 0;
     }
     #vz-profile-comments-sheet .vz-pcom-avatar {
       position: relative;
-      width: 34px;
-      height: 34px;
+      width: 36px;
+      height: 36px;
       border-radius: 999px;
       background: #e2e8f0;
       color: #0f172a;
@@ -178,6 +202,11 @@ function ensureCommentStyles() {
       justify-content: center;
       overflow: hidden;
       flex-shrink: 0;
+    }
+    #vz-profile-comments-sheet .vz-pcom-avatar--sm {
+      width: 26px;
+      height: 26px;
+      font-size: 10px;
     }
     #vz-profile-comments-sheet .vz-pcom-avatar img {
       position: absolute;
@@ -195,23 +224,34 @@ function ensureCommentStyles() {
       display: flex;
       align-items: center;
       gap: 6px;
-      font-size: 13px;
+      flex-wrap: wrap;
+      font-size: 14px;
       color: #0f172a;
+    }
+    #vz-profile-comments-sheet .vz-pcom-time {
+      color: #64748b;
+      font-size: 13px;
     }
     #vz-profile-comments-sheet .vz-pcom-badge {
       color: #2563eb;
       font-weight: 600;
-      font-size: 12px;
+      font-size: 13px;
     }
     #vz-profile-comments-sheet .vz-pcom-text {
       font-size: 15px;
       color: #0f172a;
-      margin-top: 3px;
+      margin-top: 2px;
       white-space: pre-wrap;
       word-break: break-word;
     }
-    #vz-profile-comments-sheet .vz-pcom-reply {
+    #vz-profile-comments-sheet .vz-pcom-actions-row {
       margin-top: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    #vz-profile-comments-sheet .vz-pcom-reply {
       background: none;
       border: none;
       padding: 0;
@@ -219,6 +259,46 @@ function ensureCommentStyles() {
       font-weight: 600;
       color: #475569;
       cursor: pointer;
+    }
+    #vz-profile-comments-sheet .vz-pcom-votes {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+    }
+    #vz-profile-comments-sheet .vz-pcom-vote-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: none;
+      border: none;
+      padding: 2px;
+      color: #475569;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #vz-profile-comments-sheet .vz-pcom-vote-btn.active-like {
+      color: #2563eb;
+    }
+    #vz-profile-comments-sheet .vz-pcom-vote-btn.active-dislike {
+      color: #dc2626;
+    }
+    #vz-profile-comments-sheet .vz-pcom-replies-toggle {
+      margin-top: 8px;
+      background: none;
+      border: none;
+      padding: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: #475569;
+      cursor: pointer;
+    }
+    #vz-profile-comments-sheet .vz-pcom-replies {
+      margin-top: 6px;
+      padding-left: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
     #vz-profile-comments-sheet .vz-pcom-reply-bar {
       display: flex;
@@ -248,7 +328,7 @@ function ensureCommentStyles() {
     #vz-profile-comments-sheet .vz-pcom-emoji {
       background: none;
       border: none;
-      font-size: 24px;
+      font-size: 25px;
       line-height: 1;
       cursor: pointer;
       padding: 2px;
@@ -286,53 +366,168 @@ function ensureCommentStyles() {
       justify-content: center;
     }
   `;
-  document.head.appendChild(style);
+  if (!existing) document.head.appendChild(style);
+}
+
+function normalizeComment(raw, actor) {
+  const author = String(raw?.authorName || raw?.author || raw?.user || "Member").trim() || "Member";
+  const authorUid = String(raw?.authorUid || raw?.uid || "").trim();
+  const isSelf = Boolean(actor?.uid && authorUid && actor.uid === authorUid);
+  const avatarUrl =
+    resolveAvatarUrl(
+      raw?.authorAvatar || raw?.avatarUrl || raw?.avatar || raw?.avatar_url || raw?.photoURL || ""
+    ) || (isSelf ? actor?.avatar || "" : "");
+
+  const likes = Math.max(0, Number(raw?.likes ?? raw?.likeCount ?? 0));
+  const dislikes = Math.max(0, Number(raw?.dislikes ?? raw?.dislikeCount ?? 0));
+  const userVote =
+    raw?.userVote === "like" || raw?.userVote === "dislike"
+      ? raw.userVote
+      : raw?.liked
+        ? "like"
+        : raw?.disliked
+          ? "dislike"
+          : "";
+
+  const replies = Array.isArray(raw?.replies)
+    ? raw.replies.map((r) => normalizeComment(r, actor))
+    : [];
+
+  return {
+    ...raw,
+    id: String(raw?.id ?? ""),
+    authorName: author,
+    authorUid,
+    avatarUrl,
+    text: String(raw?.text ?? raw?.body ?? ""),
+    timeLabel: String(raw?.timeLabel || raw?.time || ""),
+    likes,
+    dislikes,
+    userVote,
+    replies,
+    repliesExpanded: Boolean(raw?.repliesExpanded)
+  };
+}
+
+function renderSingleComment(c, ownerUid, isReply = false) {
+  const author = String(c.authorName || c.author || "Member").trim() || "Member";
+  const authorUid = String(c.authorUid || c.uid || "").trim();
+  const isAuthor = Boolean(ownerUid && authorUid && ownerUid === authorUid);
+  const avatarUrl = resolveAvatarUrl(c.avatarUrl || c.authorAvatar || c.avatar || "");
+  const isLiked = c.userVote === "like";
+  const isDisliked = c.userVote === "dislike";
+  const replies = Array.isArray(c.replies) ? c.replies : [];
+
+  return `
+    <div class="vz-pcom-row" data-id="${escapeHtml(c.id || "")}">
+      <div class="vz-pcom-avatar ${isReply ? "vz-pcom-avatar--sm" : ""}">
+        <span>${escapeHtml(author.slice(0, 2).toUpperCase())}</span>
+        ${
+          avatarUrl
+            ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(author)}" loading="lazy" onerror="this.remove();" />`
+            : ""
+        }
+      </div>
+      <div class="vz-pcom-body">
+        <div class="vz-pcom-meta">
+          <strong>${escapeHtml(author)}</strong>
+          ${c.timeLabel ? `<span class="vz-pcom-time">· ${escapeHtml(c.timeLabel)}</span>` : ""}
+          ${isAuthor ? `<span class="vz-pcom-badge">Author</span>` : ""}
+        </div>
+        <div class="vz-pcom-text">${escapeHtml(c.text || "")}</div>
+        <div class="vz-pcom-actions-row">
+          <button
+            type="button"
+            class="vz-pcom-reply"
+            data-comment-id="${escapeHtml(c.id || "")}"
+            data-author="${escapeHtml(author)}"
+            data-author-uid="${escapeHtml(authorUid)}"
+          >Reply</button>
+          <div class="vz-pcom-votes">
+            <button
+              type="button"
+              class="vz-pcom-vote-btn ${isLiked ? "active-like" : ""}"
+              data-vote="like"
+              data-comment-id="${escapeHtml(c.id || "")}"
+              aria-label="Like comment"
+            >
+              ${renderThumbIcon("up", isLiked)}
+              ${c.likes > 0 ? `<span>${formatCount(c.likes)}</span>` : ""}
+            </button>
+            <button
+              type="button"
+              class="vz-pcom-vote-btn ${isDisliked ? "active-dislike" : ""}"
+              data-vote="dislike"
+              data-comment-id="${escapeHtml(c.id || "")}"
+              aria-label="Dislike comment"
+            >
+              ${renderThumbIcon("down", isDisliked)}
+              ${c.dislikes > 0 ? `<span>${formatCount(c.dislikes)}</span>` : ""}
+            </button>
+          </div>
+        </div>
+        ${
+          !isReply && replies.length
+            ? `
+              <button
+                type="button"
+                class="vz-pcom-replies-toggle"
+                data-toggle-replies="${escapeHtml(c.id || "")}"
+              >${c.repliesExpanded ? "Hide replies" : `▾ View ${replies.length} ${replies.length === 1 ? "reply" : "replies"}`}</button>
+              ${
+                c.repliesExpanded
+                  ? `<div class="vz-pcom-replies">${replies
+                      .map((r) => renderSingleComment(r, ownerUid, true))
+                      .join("")}</div>`
+                  : ""
+              }
+            `
+            : ""
+        }
+      </div>
+    </div>
+  `;
 }
 
 function renderCommentsList(comments = [], ownerUid = "") {
   if (!Array.isArray(comments) || !comments.length) {
     return `<div class="vz-pcom-empty">No comments yet.</div>`;
   }
-  const actor = resolveActor();
-  return comments
-    .map((c) => {
-      const author = String(c.authorName || c.author || "Member").trim() || "Member";
-      const authorUid = String(c.authorUid || c.uid || "").trim();
-      const isAuthor = Boolean(ownerUid && authorUid && ownerUid === authorUid);
-      const isSelf = Boolean(actor.uid && authorUid && actor.uid === authorUid);
-      const avatarUrl =
-        resolveAvatarUrl(
-          c.authorAvatar || c.avatarUrl || c.avatar || c.avatar_url || c.photoURL || ""
-        ) || (isSelf ? actor.avatar : "");
+  return comments.map((c) => renderSingleComment(c, ownerUid, false)).join("");
+}
 
-      return `
-        <div class="vz-pcom-row" data-id="${escapeHtml(c.id || "")}">
-          <div class="vz-pcom-avatar">
-            <span>${escapeHtml(author.slice(0, 2).toUpperCase())}</span>
-            ${
-              avatarUrl
-                ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(author)}" loading="lazy" onerror="this.remove();" />`
-                : ""
-            }
-          </div>
-          <div class="vz-pcom-body">
-            <div class="vz-pcom-meta">
-              <strong>${escapeHtml(author)}</strong>
-              ${isAuthor ? `<span class="vz-pcom-badge">Author</span>` : ""}
-            </div>
-            <div class="vz-pcom-text">${escapeHtml(c.text || "")}</div>
-            <button
-              type="button"
-              class="vz-pcom-reply"
-              data-comment-id="${escapeHtml(c.id || "")}"
-              data-author="${escapeHtml(author)}"
-              data-author-uid="${escapeHtml(authorUid)}"
-            >Reply</button>
-          </div>
-        </div>
-      `;
-    })
-    .join("");
+function findAndMutateComment(list, commentId, fn) {
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    if (String(item.id) === String(commentId)) {
+      list[i] = fn(item);
+      return true;
+    }
+    if (Array.isArray(item.replies) && item.replies.length) {
+      if (findAndMutateComment(item.replies, commentId, fn)) return true;
+    }
+  }
+  return false;
+}
+
+async function syncCommentVote(commentId, vote) {
+  const base = apiBase();
+  if (!base || !commentId || !activeState) return null;
+  try {
+    const res = await fetch(`${base}/comments/${encodeURIComponent(commentId)}/vote`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        kind: activeState.kind,
+        itemId: activeState.id,
+        vote
+      })
+    });
+    if (!res.ok) return null;
+    return await res.json().catch(() => null);
+  } catch (_) {
+    return null;
+  }
 }
 
 function ensureSheetDom() {
@@ -415,16 +610,72 @@ function ensureSheetDom() {
   header?.addEventListener("pointerup", finishDrag);
   header?.addEventListener("pointercancel", finishDrag);
 
-  root.querySelector(".vz-pcom-list")?.addEventListener("click", (e) => {
-    const btn = e.target instanceof Element ? e.target.closest(".vz-pcom-reply") : null;
-    if (!btn || !activeState) return;
-    activeState.replyTo = {
-      id: btn.getAttribute("data-comment-id") || "",
-      authorName: btn.getAttribute("data-author") || "Member",
-      authorUid: btn.getAttribute("data-author-uid") || ""
-    };
-    renderSheet();
-    root.querySelector(".vz-pcom-input")?.focus();
+  const listEl = root.querySelector(".vz-pcom-list");
+  listEl?.addEventListener("click", async (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || !activeState) return;
+
+    const toggleBtn = target.closest("[data-toggle-replies]");
+    if (toggleBtn) {
+      const cid = toggleBtn.getAttribute("data-toggle-replies") || "";
+      findAndMutateComment(activeState.comments, cid, (c) => ({
+        ...c,
+        repliesExpanded: !c.repliesExpanded
+      }));
+      renderSheet();
+      return;
+    }
+
+    const voteBtn = target.closest(".vz-pcom-vote-btn");
+    if (voteBtn) {
+      const cid = voteBtn.getAttribute("data-comment-id") || "";
+      const voteType = voteBtn.getAttribute("data-vote") || "";
+      if (!cid || (voteType !== "like" && voteType !== "dislike")) return;
+      if (voteInflight.has(cid)) return;
+
+      let nextVote = voteType;
+      findAndMutateComment(activeState.comments, cid, (c) => {
+        const prev = c.userVote || "";
+        let likes = Number(c.likes || 0);
+        let dislikes = Number(c.dislikes || 0);
+
+        if (prev === "like") likes = Math.max(0, likes - 1);
+        if (prev === "dislike") dislikes = Math.max(0, dislikes - 1);
+
+        nextVote = prev === voteType ? "" : voteType;
+        if (nextVote === "like") likes += 1;
+        if (nextVote === "dislike") dislikes += 1;
+
+        return { ...c, userVote: nextVote, likes, dislikes };
+      });
+      renderSheet();
+
+      voteInflight.add(cid);
+      const serverData = await syncCommentVote(cid, nextVote);
+      voteInflight.delete(cid);
+
+      if (serverData && activeState) {
+        findAndMutateComment(activeState.comments, cid, (c) => ({
+          ...c,
+          userVote: serverData.userVote ?? c.userVote,
+          likes: typeof serverData.likes === "number" ? serverData.likes : c.likes,
+          dislikes: typeof serverData.dislikes === "number" ? serverData.dislikes : c.dislikes
+        }));
+        renderSheet();
+      }
+      return;
+    }
+
+    const replyBtn = target.closest(".vz-pcom-reply");
+    if (replyBtn) {
+      activeState.replyTo = {
+        id: replyBtn.getAttribute("data-comment-id") || "",
+        authorName: replyBtn.getAttribute("data-author") || "Member",
+        authorUid: replyBtn.getAttribute("data-author-uid") || ""
+      };
+      renderSheet();
+      root.querySelector(".vz-pcom-input")?.focus();
+    }
   });
 
   root.querySelector(".vz-pcom-emojis")?.addEventListener("click", (e) => {
@@ -474,15 +725,29 @@ function ensureSheetDom() {
         return;
       }
 
-      const commentWithAvatar = {
-        ...data.comment,
-        authorAvatar:
-          data.comment.authorAvatar || data.comment.avatarUrl || data.comment.avatar || actor.avatar
-      };
+      const normalized = normalizeComment(
+        {
+          ...data.comment,
+          authorAvatar:
+            data.comment.authorAvatar || data.comment.avatarUrl || data.comment.avatar || actor.avatar,
+          timeLabel: data.comment.timeLabel || "Just now"
+        },
+        actor
+      );
 
       activeState.replyTo = null;
-      activeState.comments = [commentWithAvatar, ...activeState.comments];
-      activeState.count = Number(data.count ?? activeState.comments.length);
+      if (replyTo?.id) {
+        const attached = findAndMutateComment(activeState.comments, replyTo.id, (c) => ({
+          ...c,
+          repliesExpanded: true,
+          replies: [...(c.replies || []), normalized]
+        }));
+        if (!attached) activeState.comments = [normalized, ...activeState.comments];
+      } else {
+        activeState.comments = [normalized, ...activeState.comments];
+      }
+
+      activeState.count = Number(data.count ?? activeState.count + 1);
       activeState.onCountChange?.(activeState.count);
 
       window.dispatchEvent(
@@ -558,7 +823,11 @@ async function fetchComments(kind, id) {
   if (!res.ok) return null;
   const data = await res.json().catch(() => null);
   if (!data?.ok || !Array.isArray(data.comments)) return null;
-  return { comments: data.comments, count: Number(data.count ?? data.comments.length) };
+  const actor = resolveActor();
+  return {
+    comments: data.comments.map((c) => normalizeComment(c, actor)),
+    count: Number(data.count ?? data.comments.length)
+  };
 }
 
 export function openProfileCommentsSheet(item = {}, { onCountChange = null } = {}) {
@@ -566,13 +835,18 @@ export function openProfileCommentsSheet(item = {}, { onCountChange = null } = {
   if (!id) return;
   const kind = item?.kind === "post" ? "post" : "video";
   const ownerUid = String(item?.uid || item?.authorUid || "").trim();
+  const actor = resolveActor();
+
+  const initialComments = Array.isArray(item?.commentsList)
+    ? item.commentsList.map((c) => normalizeComment(c, actor))
+    : [];
 
   activeState = {
     kind,
     id,
     ownerUid,
-    comments: Array.isArray(item?.commentsList) ? item.commentsList : [],
-    count: Number(item?.commentsCount ?? item?.comments ?? 0),
+    comments: initialComments,
+    count: Number(item?.commentsCount ?? item?.comments ?? initialComments.length ?? 0),
     replyTo: null,
     onCountChange
   };
@@ -583,6 +857,8 @@ export function openProfileCommentsSheet(item = {}, { onCountChange = null } = {
   root.classList.remove("hidden");
   root.setAttribute("aria-hidden", "false");
   document.body?.classList?.add("comments-open");
+  syncSheetViewport(root);
+
   if (panel) {
     panel.style.transition = "none";
     panel.style.transform = "translateY(100%)";
@@ -591,7 +867,6 @@ export function openProfileCommentsSheet(item = {}, { onCountChange = null } = {
       panel.style.transform = "translateY(0)";
     });
   }
-  syncSheetViewport(root);
   renderSheet();
 
   const onVv = () => syncSheetViewport(root);
