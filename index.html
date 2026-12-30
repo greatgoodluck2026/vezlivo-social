@@ -9,7 +9,7 @@
   <!-- Paste verification meta or script tags (e.g., from Bitdefender) below -->
 
   <link rel="stylesheet" href="./styles.css?v=14" />
-  <link rel="stylesheet" href="./comments.css?v=5" />
+  <link rel="stylesheet" href="./comments.css?v=6" />
   <link rel="stylesheet" href="./publicprofile.css?v=1" />
   <script>
     window.addEventListener("error", (e) => {
@@ -74,6 +74,85 @@
       </button>
     </nav>
   </div>
+
+  <!-- Temporary Dim Diagnostic Overlay -->
+  <div
+    id="vz-dim-diag"
+    style="
+      position: fixed;
+      left: 8px;
+      right: 8px;
+      top: 54px;
+      z-index: 2147483647;
+      background: #111827;
+      color: #f9fafb;
+      border: 2px solid #38bdf8;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+      pointer-events: none;
+      white-space: pre-wrap;
+      word-break: break-word;
+      display: none;
+    "
+  ></div>
+
+  <script>
+  (function () {
+    function describeEl(el) {
+      if (!el) return "none";
+      const id = el.id ? "#" + el.id : "";
+      const cls = typeof el.className === "string" && el.className.trim()
+        ? "." + el.className.trim().split(/\s+/).slice(0, 3).join(".")
+        : "";
+      const cs = getComputedStyle(el);
+      return (
+        el.tagName.toLowerCase() +
+        id +
+        cls +
+        " | z=" + cs.zIndex +
+        " | op=" + cs.opacity +
+        " | bg=" + cs.backgroundColor +
+        " | flt=" + cs.filter +
+        " | bdf=" + cs.backdropFilter
+      );
+    }
+
+    function runDiag() {
+      const diag = document.getElementById("vz-dim-diag");
+      const backdrop = document.querySelector(".vz-comments-backdrop.open");
+      if (!diag) return;
+
+      if (!backdrop) {
+        diag.style.display = "none";
+        return;
+      }
+
+      const x = Math.round(window.innerWidth / 2);
+      const y = Math.round(Math.min(window.innerHeight * 0.25, 180));
+      const stack = document.elementsFromPoint(x, y).slice(0, 6);
+      const sheet = backdrop.querySelector(".vz-comments-sheet");
+      const header = backdrop.querySelector(".vz-comments-header");
+
+      const lines = [
+        "EXT=" + backdrop.getAttribute("data-external-sheet") + " | OPEN=" + backdrop.classList.contains("open"),
+        "BACKDROP: " + describeEl(backdrop),
+        "SHEET:    " + describeEl(sheet),
+        "HEADER:   " + describeEl(header),
+        "TOP HIT:  " + describeEl(stack[0]),
+        "STACK:    " + stack.map((el) => (el.id ? "#" + el.id : el.tagName.toLowerCase() + (el.className ? "." + String(el.className).split(/\s+/)[0] : ""))).join(" -> ")
+      ];
+
+      diag.textContent = lines.join("\n");
+      diag.style.display = "block";
+    }
+
+    window.addEventListener("load", () => setTimeout(runDiag, 400));
+    document.addEventListener("click", () => setTimeout(runDiag, 120), true);
+    window.addEventListener("resize", () => setTimeout(runDiag, 120));
+    setInterval(runDiag, 1200);
+  })();
+  </script>
 
   <script type="module" src="./app.js?v=20"></script>
 </body>
