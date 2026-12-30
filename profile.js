@@ -30,6 +30,7 @@ const THUMB_CACHE_PREFIX = "vz_profile_thumb_v1:";
 const memoryThumbCache = new Map();
 
 let profileMountSeq = 0;
+let activeVideoModalCleanup = null;
 
 let sessionState = {
   uid: "",
@@ -242,6 +243,11 @@ function escapeHtml(val) {
     .replace(/'/g, "&#39;");
 }
 
+function isSafeGradient(val) {
+  const s = String(val || "").trim();
+  return /^(linear-gradient|radial-gradient)\([^;()]*(?:\([^)]*\)[^;()]*)*\)$/i.test(s);
+}
+
 async function toggleProfileVideoLikeBackend(item, { uid, token }) {
   const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
   if (!base || !token) return null;
@@ -292,6 +298,9 @@ function openProfileVideoModal(
   const firstUrl = String(queue[resolvedStart]?.videoUrl || queue[resolvedStart]?.src || "").trim();
   if (!firstUrl) return;
 
+  if (typeof activeVideoModalCleanup === "function") {
+    activeVideoModalCleanup(false);
+  }
   document.getElementById("vz-stealth-media-modal")?.remove();
   document.getElementById("vz-profile-video-modal")?.remove();
 
@@ -327,13 +336,18 @@ function openProfileVideoModal(
   ].join(";");
 
   let scrollTimer = null;
+  let closed = false;
 
-  const closeAll = () => {
+  const closeAll = (navigateBack = true) => {
+    if (closed) return;
+    closed = true;
+    activeVideoModalCleanup = null;
     if (scrollTimer) {
       clearTimeout(scrollTimer);
       scrollTimer = null;
     }
     window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("vezlivo:route-change", onRouteChange);
     track.querySelectorAll("video").forEach((v) => {
       try {
         v.pause();
@@ -342,15 +356,22 @@ function openProfileVideoModal(
       } catch (_) {}
     });
     modal.remove();
-    if (fromActivity && typeof window.vezlivoNavigate === "function") {
+    if (navigateBack && fromActivity && typeof window.vezlivoNavigate === "function") {
       window.vezlivoNavigate("activity");
     }
   };
 
-  function onKeyDown(e) {
-    if (e.key === "Escape") closeAll();
+  function onRouteChange() {
+    closeAll(false);
   }
+
+  function onKeyDown(e) {
+    if (e.key === "Escape") closeAll(true);
+  }
+
+  activeVideoModalCleanup = closeAll;
   window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("vezlivo:route-change", onRouteChange, { once: true });
 
   const slides = queue.map((entry, idx) => {
     const vUrl = String(entry.videoUrl || entry.src || "").trim();
@@ -469,10 +490,7 @@ function openProfileVideoModal(
     const paintLike = () => {
       if (likeIconEl) {
         likeIconEl.innerHTML = renderIcon("heart", 30);
-        likeIconEl.setAttribute(
-          "style",
-          `display:flex;color:${liked ? "#ef4444" : "#fff"};`
-        );
+        likeIconEl.setAttribute("style", `display:flex;color:${liked ? "#ef4444" : "#fff"};`);
         const svg = likeIconEl.querySelector("svg path");
         if (svg) svg.setAttribute("fill", liked ? "#ef4444" : "none");
       }
@@ -485,7 +503,7 @@ function openProfileVideoModal(
       else vid.pause();
     });
 
-    slide.querySelector("[data-pv-close='1']")?.addEventListener("click", closeAll);
+    slide.querySelector("[data-pv-close='1']")?.addEventListener("click", () => closeAll(true));
 
     slide.querySelector("[data-pv-like='1']")?.addEventListener("click", async () => {
       if (likeBusy) return;
@@ -543,11 +561,7 @@ function openProfileVideoModal(
         if (shareCountEl) shareCountEl.textContent = formatFavoriteCount(shareCount);
         window.dispatchEvent(
           new CustomEvent("vezlivo:engagement-updated", {
-            detail: {
-              kind: entry.kind || "video",
-              id: entry.id,
-              shares: shareCount
-            }
+            detail: { kind: entry.kind || "video", id: entry.id, shares: shareCount }
           })
         );
       } catch (_) {}
@@ -556,7 +570,7 @@ function openProfileVideoModal(
     slide.querySelector("[data-pv-avatar='1']")?.addEventListener("click", () => {
       const targetUid = entry.uid || entry.authorUid || "";
       if (targetUid && typeof onOpenCreator === "function") {
-        closeAll();
+        closeAll(false);
         onOpenCreator(targetUid);
       }
     });
@@ -886,7 +900,7 @@ function isOwnedByUser(item, user, savedProfile) {
     .filter(Boolean);
 
   const itemUid = String(item?.uid || item?.authorUid || "").trim();
-  if (itemUid && uids.includes(itemUid)) return true;
+  if (itemUid) return uids.includes(itemUid);
 
   const emails = [user?.email, savedProfile?.email, stored?.email]
     .map((v) => String(v || "").trim().toLowerCase())
@@ -900,17 +914,8 @@ function isOwnedByUser(item, user, savedProfile) {
     normalizeHandle(stored?.handle)
   ].filter(Boolean);
 
-  const names = [
-    String(user?.name || "").trim().toLowerCase(),
-    String(savedProfile?.name || "").trim().toLowerCase()
-  ].filter(Boolean);
-
   const itemHandle = normalizeHandle(item?.handle);
-  const itemAuthor = String(item?.author || "").trim().toLowerCase();
-
-  if (itemHandle && handles.includes(itemHandle)) return true;
-  if (!itemHandle && itemAuthor && names.includes(itemAuthor)) return true;
-  return false;
+  return Boolean(itemHandle && handles.includes(itemHandle));
 }
 
 function isItemLikedByUser(item, user) {
@@ -1073,8 +1078,9 @@ function renderGridTile(item) {
   }
 
   if (isTextReel) {
-    const bgStyle =
-      item.bgStyle || "linear-gradient(155deg, #27272a 0%, #18181b 55%, #09090b 100%)";
+    const bgStyle = isSafeGradient(item.bgStyle)
+      ? item.bgStyle
+      : "linear-gradient(155deg, #27272a 0%, #18181b 55%, #09090b 100%)";
     return `
       <article class="vz-profile-tile vz-profile-tile-text" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}" style="background:${escapeHtml(bgStyle)};">
         <div class="vz-profile-tile-excerpt" style="font-weight:700;color:#ffffff;">${escapeHtml(label)}</div>
@@ -1268,11 +1274,6 @@ export function mountProfile(container, options = {}) {
   stopBackgroundMediaForProfile(container);
 
   const mySeq = ++profileMountSeq;
-  const isProfileStillActive = () =>
-    mySeq === profileMountSeq &&
-    container.isConnected &&
-    Boolean(container.querySelector("[data-vz-profile-root='1']"));
-
   const storedSession = readStoredSession?.() || null;
   const activeTab = options.activeTab || "videos";
   const onNavigate = typeof options.onNavigate === "function" ? options.onNavigate : null;
@@ -1282,6 +1283,12 @@ export function mountProfile(container, options = {}) {
   const candidateProfile =
     options.profile !== undefined ? options.profile : sessionState.profile || storedSession;
   const activeUid = getUserUid(candidateUser, candidateProfile);
+
+  const isProfileStillActive = () =>
+    mySeq === profileMountSeq &&
+    container.isConnected &&
+    Boolean(container.querySelector("[data-vz-profile-root='1']")) &&
+    (!activeUid || !sessionState.uid || sessionState.uid === activeUid);
 
   if (activeUid && sessionState.uid && sessionState.uid !== activeUid) {
     sessionState = {
@@ -1325,7 +1332,6 @@ export function mountProfile(container, options = {}) {
       : sessionState.profile || storedSession;
 
   const isOwnProfile = options.isOwner !== undefined ? Boolean(options.isOwner) : true;
-
   const followedCreators = Array.isArray(options.followedCreators)
     ? options.followedCreators
     : sessionState.followedCreators;
@@ -2011,16 +2017,23 @@ export function mountProfile(container, options = {}) {
 
   const hydrateLikedVideos = async () => {
     if (likesHydrationInFlight || !isProfileStillActive()) return;
+    const requestUid = activeUid;
     const token = getUserToken(user, savedProfile);
     if (!token) return;
     likesHydrationInFlight = true;
     try {
       const remoteLiked = await fetchLikedVideosFromBackend({ token });
-      if (!Array.isArray(remoteLiked) || !isProfileStillActive()) return;
+      if (
+        !Array.isArray(remoteLiked) ||
+        !isProfileStillActive() ||
+        (requestUid && sessionState.uid && sessionState.uid !== requestUid)
+      ) {
+        return;
+      }
 
       likedVideosCache = remoteLiked;
       sessionState.likedVideos = [...remoteLiked];
-      sessionState.uid = activeUid || sessionState.uid;
+      sessionState.uid = requestUid || sessionState.uid;
 
       const likesStatEl = container.querySelector("[data-profile-likes-stat='1']");
       if (likesStatEl && activeTab === "likes" && remoteLiked.length) {
@@ -2051,7 +2064,13 @@ export function mountProfile(container, options = {}) {
     try {
       const res = await fetchVideosBackend({ uid, token });
       const remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
-      if (!remoteVideos.length || !isProfileStillActive()) return;
+      if (
+        !remoteVideos.length ||
+        !isProfileStillActive() ||
+        (uid && sessionState.uid && sessionState.uid !== uid)
+      ) {
+        return;
+      }
 
       const prevSig = savedClips
         .map((c) => `${clipDedupeKey(c)}:${c.avatarUrl || c.avatar || ""}:${c.author || ""}`)
@@ -2169,6 +2188,7 @@ export function mountProfile(container, options = {}) {
 
   const onLoggedOut = () => {
     cleanupProfileListeners();
+    if (typeof activeVideoModalCleanup === "function") activeVideoModalCleanup(false);
     setProfileSessionState({ uid: "", user: null, profile: null, likedVideos: [] });
     if (!isProfileStillActive()) return;
     stopBackgroundMediaForProfile(container);
@@ -2193,12 +2213,14 @@ export function mountProfile(container, options = {}) {
 
   container.querySelector("#profile-back-btn")?.addEventListener("click", () => {
     cleanupProfileListeners();
+    if (typeof activeVideoModalCleanup === "function") activeVideoModalCleanup(false);
     stopBackgroundMediaForProfile(container);
     if (onNavigate) onNavigate("home");
   });
 
   container.querySelector("#profile-search-btn")?.addEventListener("click", () => {
     cleanupProfileListeners();
+    if (typeof activeVideoModalCleanup === "function") activeVideoModalCleanup(false);
     stopBackgroundMediaForProfile(container);
     if (onNavigate) onNavigate("discover");
   });
@@ -2262,6 +2284,7 @@ export function mountProfile(container, options = {}) {
 
   container.querySelector("#open-settings-btn")?.addEventListener("click", () => {
     cleanupProfileListeners();
+    if (typeof activeVideoModalCleanup === "function") activeVideoModalCleanup(false);
     stopBackgroundMediaForProfile(container);
     mountSettings(container, {
       onBack: () => mountProfile(container, { ...options, activeTab }),
@@ -2293,11 +2316,17 @@ export function mountProfile(container, options = {}) {
     pendingAvatarFile = null;
     pendingAvatarKey = latestUser?.avatarKey || latestProfile?.avatarKey || "";
     if (statusEl) statusEl.textContent = "";
-    if (nameInputEl) {
-      nameInputEl.value = latestUser ? latestUser.name || displayName : "";
-    }
-    if (bioInputEl) {
-      bioInputEl.value = String(latestUser?.bio ?? latestProfile?.bio ?? "");
+    const latestName = latestUser ? latestUser.name || displayName : "";
+    if (nameInputEl) nameInputEl.value = latestName;
+    if (bioInputEl) bioInputEl.value = String(latestUser?.bio ?? latestProfile?.bio ?? "");
+    const latestAvatar = resolveAvatarUrl(extractAnyAvatar(latestUser) || extractAnyAvatar(latestProfile) || "");
+    if (avatarPreviewEl) {
+      const letter = getInitials(latestName || displayName);
+      avatarPreviewEl.innerHTML = `${renderAvatarFallbackLetter(letter, 76)}${
+        latestAvatar
+          ? `<img src="${escapeHtml(latestAvatar)}" alt="${escapeHtml(latestName || displayName)}" style="position:relative;z-index:2;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.remove();" />`
+          : ""
+      }`;
     }
     editModal.setAttribute("data-open", "true");
   };
@@ -2398,10 +2427,7 @@ export function mountProfile(container, options = {}) {
           },
           { uid, token }
         );
-      } else if (
-        pendingAvatarKey &&
-        pendingAvatarKey !== (latestUser?.avatarKey || latestProfile?.avatarKey || "")
-      ) {
+      } else if (pendingAvatarKey) {
         if (statusEl) statusEl.textContent = "Saving photo...";
         avatarKey = pendingAvatarKey;
         rawAvatarForDb = buildDefaultAvatarUrl(avatarKey);
