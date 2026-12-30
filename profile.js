@@ -38,6 +38,12 @@ if (typeof window !== "undefined") {
   window.__vzCommentCountCache = memoryCommentCountCache;
 }
 
+function isItemRestricted(item) {
+  if (!item || typeof item !== "object") return false;
+  const status = String(item.status || item.moderationStatus || "").toLowerCase();
+  return item.restricted === true || status === "restricted" || status === "removed_by_mod";
+}
+
 function commentCountKey(kind, id) {
   return `${kind === "post" ? "post" : "video"}:${String(id ?? "").trim()}`;
 }
@@ -95,6 +101,8 @@ function resolveItemCommentCount(item, fallbackKind = "video") {
 
 let profileMountSeq = 0;
 let activeVideoModalCleanup = null;
+let activeProfileContainer = null;
+let activeProfileOptions = null;
 
 let sessionState = {
   uid: "",
@@ -110,7 +118,7 @@ let sessionState = {
 
 function syncRestrictedVideosToSettings(clips = []) {
   try {
-    const restricted = (Array.isArray(clips) ? clips : []).filter((c) => c && c.restricted);
+    const restricted = (Array.isArray(clips) ? clips : []).filter((c) => c && isItemRestricted(c));
     setSettingsRestrictedVideos(restricted);
     if (typeof window !== "undefined") {
       window.dispatchEvent(
@@ -118,6 +126,75 @@ function syncRestrictedVideosToSettings(clips = []) {
       );
     }
   } catch (_) {}
+}
+
+function applyContentModerationEvent(detail = {}) {
+  const kind = detail.kind === "post" ? "post" : "video";
+  const targetId = String(detail.id ?? detail.item?.id ?? "").trim();
+  if (!targetId) return;
+
+  const isRestricted = detail.mode === "restricted" || detail.restricted === true;
+  const reason = String(detail.moderationReason || detail.reason || "").trim();
+
+  if (kind === "video") {
+    const patchClip = (c) => {
+      if (String(c?.id ?? "") !== targetId) return c;
+      if (isRestricted) {
+        return {
+          ...c,
+          restricted: true,
+          status: "restricted",
+          moderationStatus: "restricted",
+          moderationReason: reason || c.moderationReason || "Restricted by moderator",
+          moderatedAt: new Date().toISOString(),
+          src: "",
+          videoUrl: ""
+        };
+      }
+      return null;
+    };
+    sessionState.clips = sessionState.clips.map(patchClip).filter(Boolean);
+    sessionState.likedVideos = sessionState.likedVideos.map(patchClip).filter(Boolean);
+  } else {
+    const patchPost = (p) => {
+      if (String(p?.id ?? "") !== targetId) return p;
+      if (isRestricted) {
+        return {
+          ...p,
+          restricted: true,
+          status: "restricted",
+          moderationStatus: "restricted",
+          moderationReason: reason || p.moderationReason || "Restricted by moderator"
+        };
+      }
+      return null;
+    };
+    sessionState.posts = sessionState.posts.map(patchPost).filter(Boolean);
+  }
+
+  syncRestrictedVideosToSettings(sessionState.clips);
+
+  if (
+    activeProfileContainer &&
+    activeProfileContainer.isConnected &&
+    activeProfileContainer.querySelector("[data-vz-profile-root='1']")
+  ) {
+    mountProfile(activeProfileContainer, {
+      ...(activeProfileOptions || {}),
+      posts: sessionState.posts,
+      clips: sessionState.clips
+    });
+  }
+}
+
+if (typeof window !== "undefined") {
+  const listenerKey = "__vzProfileContentDeletedBound";
+  if (!/** @type {any} */ (window)[listenerKey]) {
+    /** @type {any} */ (window)[listenerKey] = true;
+    window.addEventListener("vezlivo:content-deleted", (event) => {
+      applyContentModerationEvent(event?.detail || {});
+    });
+  }
 }
 
 function readCachedThumb(dedupeKey) {
@@ -211,13 +288,25 @@ function ensureProfileSpinnerStyles() {
       align-items: center;
       justify-content: center;
       gap: 4px;
-      background: rgba(9, 9, 11, 0.92);
+      background: #09090b;
       color: #fca5a5;
       font-size: 10px;
       font-weight: 800;
       letter-spacing: 0.04em;
       padding: 8px;
       text-align: center;
+    }
+    .vz-profile-tile-restricted-sub {
+      color: #a1a1aa;
+      font-size: 9px;
+      font-weight: 600;
+      line-height: 1.25;
+      max-width: 92%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
     }
     .vz-profile-v2,
     .vz-profile-panel {
@@ -846,7 +935,7 @@ function openProfileVideoModal(
 
   const firstEntry = queue[resolvedStart];
   const firstUrl = String(firstEntry?.videoUrl || firstEntry?.src || "").trim();
-  if (!firstUrl && !firstEntry?.restricted) return;
+  if (!firstUrl && !isItemRestricted(firstEntry)) return;
 
   if (typeof activeVideoModalCleanup === "function") {
     activeVideoModalCleanup(false);
@@ -984,7 +1073,8 @@ function openProfileVideoModal(
   window.addEventListener("vezlivo:engagement-updated", onModalEngagementUpdated);
 
   const slides = queue.map((entry, idx) => {
-    const isRestricted = Boolean(entry.restricted);
+    const isRestricted = isItemRestricted(entry);
+    const restrictionReason = String(entry.moderationReason || "").trim();
     const vUrl = isRestricted ? "" : String(entry.videoUrl || entry.src || "").trim();
     const cachedThumb = readCachedThumb(clipDedupeKey(entry));
     const pUrl = isRestricted
@@ -1027,7 +1117,10 @@ function openProfileVideoModal(
         isRestricted
           ? `<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:#09090b;color:#fca5a5;">
               <div style="font-size:15px;font-weight:800;letter-spacing:0.04em;">VIDEO RESTRICTED</div>
-              <div style="font-size:13px;color:#e4e4e7;max-width:300px;">This video is currently restricted by policy and cannot be played.</div>
+              <div style="font-size:13px;color:#e4e4e7;max-width:320px;">${escapeHtml(
+                restrictionReason || "This video is currently restricted by policy and cannot be played."
+              )}</div>
+              <div style="font-size:12px;color:#a1a1aa;">Existing comments remain accessible via the comment button.</div>
             </div>`
           : `<video
               data-pv-video="1"
@@ -1351,14 +1444,18 @@ function mergeUniqueProfileClips(primaryList = [], secondaryList = []) {
     if (dedupe && seen.has(dedupe)) continue;
     if (dedupe) seen.add(dedupe);
     const commentsCount = resolveItemCommentCount(item, "video");
-    const isRestricted = Boolean(item.restricted);
-    const rawUrl = String(item.videoUrl || item.src || "").trim();
+    const restricted = isItemRestricted(item);
+    const rawUrl = restricted ? "" : String(item.videoUrl || item.src || "").trim();
     merged.push({
       ...item,
-      restricted: isRestricted,
+      restricted,
+      status: restricted ? "restricted" : item.status || "active",
+      moderationReason: restricted
+        ? String(item.moderationReason || "Restricted by moderator")
+        : item.moderationReason || "",
       commentsCount,
-      src: isRestricted ? "" : rawUrl,
-      videoUrl: isRestricted ? "" : rawUrl.startsWith("http") ? rawUrl : ""
+      src: rawUrl,
+      videoUrl: rawUrl.startsWith("http") ? rawUrl : ""
     });
   }
   return merged;
@@ -1643,15 +1740,6 @@ function isItemFavoritedByUser(item, user) {
   return item?.id != null && favoritedIds.includes(String(item.id));
 }
 
-function fileToDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error("Could not read image"));
-    reader.readAsDataURL(file);
-  });
-}
-
 function formatMemberSince(user, savedProfile) {
   const raw = user?.joinedAt || user?.createdAt || savedProfile?.joinedAt || savedProfile?.createdAt;
   if (raw) {
@@ -1735,7 +1823,8 @@ function renderEmptyVideoCard(title, subtitle) {
 
 function renderGridTile(item) {
   const isVideo = item.kind === "video";
-  const isRestricted = Boolean(item.restricted);
+  const isRestricted = isItemRestricted(item);
+  const restrictionReason = String(item.moderationReason || "").trim();
   const isTextReel = item.mediaType === "text-reel";
   const label = item.body || item.title || "Clip";
   const mediaSrc = String(item.videoUrl || item.src || "").trim();
@@ -1753,6 +1842,7 @@ function renderGridTile(item) {
       <article class="vz-profile-tile" data-kind="${escapeHtml(item.kind)}" data-id="${escapeHtml(item.id)}" style="position:relative;overflow:hidden;background:#09090b;">
         <div class="vz-profile-tile-restricted">
           <span>RESTRICTED</span>
+          ${restrictionReason ? `<span class="vz-profile-tile-restricted-sub">${escapeHtml(restrictionReason)}</span>` : ""}
         </div>
         <span class="vz-profile-tile-badge">${renderIcon("play", 11)} ${formatFavoriteCount(viewsOrLikes)}</span>
       </article>
@@ -1927,7 +2017,7 @@ function wireVideoThumbnails(rootEl) {
 
 function wireProfileTileClicks(rootEl, items = [], modalContext = {}) {
   if (!rootEl) return;
-  const playable = items.filter((it) => Boolean(it?.videoUrl || it?.src || it?.restricted));
+  const playable = items.filter((it) => Boolean(it?.videoUrl || it?.src || isItemRestricted(it)));
   const byId = new Map(playable.map((it, idx) => [String(it.id), { item: it, index: idx }]));
 
   rootEl.querySelectorAll(".vz-profile-tile").forEach((tile) => {
@@ -1965,6 +2055,7 @@ async function fetchLikedVideosFromBackend({ token }) {
 function normalizeLikedVideoEntries(videos = []) {
   return videos.map((v) => {
     const commentsCount = resolveItemCommentCount(v, "video");
+    const restricted = isItemRestricted(v);
     return {
       kind: "video",
       id: v.id,
@@ -1974,15 +2065,16 @@ function normalizeLikedVideoEntries(videos = []) {
       title: v.author || "Creator",
       meta: `${v.handle || "@member"} • Reel`,
       body: v.caption || v.text || v.title || "Video Reel",
-      src: v.videoUrl || v.src || "",
-      videoUrl: v.videoUrl || v.src || "",
-      posterUrl: v.posterUrl || v.thumbnailUrl || v.thumbUrl || v.poster || "",
+      src: restricted ? "" : v.videoUrl || v.src || "",
+      videoUrl: restricted ? "" : v.videoUrl || v.src || "",
+      posterUrl: restricted ? "" : v.posterUrl || v.thumbnailUrl || v.thumbUrl || v.poster || "",
       avatarUrl: v.avatarUrl || v.avatar || v.authorAvatar || "",
       avatar: v.avatar || v.avatarUrl || v.authorAvatar || "",
       mediaType: v.mediaType || "video",
       bgStyle: v.bgStyle || "",
       soundTitle: v.soundTitle || "",
-      restricted: Boolean(v.restricted),
+      restricted,
+      moderationReason: v.moderationReason || "",
       liked: v.liked !== undefined ? Boolean(v.liked) : true,
       likes: Number(v.likes || 0),
       views: Number(v.views ?? v.likes ?? 0),
@@ -1995,6 +2087,9 @@ function normalizeLikedVideoEntries(videos = []) {
 
 export function mountProfile(container, options = {}) {
   if (!container) return;
+
+  activeProfileContainer = container;
+  activeProfileOptions = options;
 
   if (typeof container.__vzProfileCleanup === "function") {
     container.__vzProfileCleanup();
@@ -2146,33 +2241,37 @@ export function mountProfile(container, options = {}) {
 
   const buildMyItems = (clipsList, postsList) =>
     [
-      ...clipsList.map((c) => ({
-        kind: "video",
-        id: c.id,
-        uid: c.uid || c.authorUid || activeUid,
-        author: c.author || displayName,
-        handle: c.handle || rawHandle,
-        title: c.author || displayName,
-        meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
-        body: c.caption || c.text || "Reel",
-        src: c.restricted ? "" : c.videoUrl || c.src || "",
-        videoUrl: c.restricted ? "" : c.videoUrl || c.src || "",
-        posterUrl: c.restricted ? "" : c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
-        avatarUrl: c.avatarUrl || c.avatar || avatarSrc,
-        avatar: c.avatar || c.avatarUrl || avatarSrc,
-        mediaType: c.mediaType || "video",
-        bgStyle: c.bgStyle || "",
-        soundTitle: c.soundTitle || "",
-        restricted: Boolean(c.restricted),
-        liked: Boolean(c.liked),
-        likes: Number(c.likes || 0),
-        views: Number(c.views || c.likes || 0),
-        shares: Number(c.shares || 0),
-        commentsCount: resolveItemCommentCount(c, "video"),
-        commentsList: filterComments(c.commentsList),
-        time: c.time || "",
-        createdAt: c.createdAt || c.id || 0
-      })),
+      ...clipsList.map((c) => {
+        const restricted = isItemRestricted(c);
+        return {
+          kind: "video",
+          id: c.id,
+          uid: c.uid || c.authorUid || activeUid,
+          author: c.author || displayName,
+          handle: c.handle || rawHandle,
+          title: c.author || displayName,
+          meta: `${c.handle || rawHandle} • ${c.time || "Reel"}`,
+          body: c.caption || c.text || "Reel",
+          src: restricted ? "" : c.videoUrl || c.src || "",
+          videoUrl: restricted ? "" : c.videoUrl || c.src || "",
+          posterUrl: restricted ? "" : c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+          avatarUrl: c.avatarUrl || c.avatar || avatarSrc,
+          avatar: c.avatar || c.avatarUrl || avatarSrc,
+          mediaType: c.mediaType || "video",
+          bgStyle: c.bgStyle || "",
+          soundTitle: c.soundTitle || "",
+          restricted,
+          moderationReason: c.moderationReason || "",
+          liked: Boolean(c.liked),
+          likes: Number(c.likes || 0),
+          views: Number(c.views || c.likes || 0),
+          shares: Number(c.shares || 0),
+          commentsCount: resolveItemCommentCount(c, "video"),
+          commentsList: filterComments(c.commentsList),
+          time: c.time || "",
+          createdAt: c.createdAt || c.id || 0
+        };
+      }),
       ...postsList.map((p) => ({
         kind: "post",
         id: p.id,
@@ -2188,6 +2287,8 @@ export function mountProfile(container, options = {}) {
         mediaType: p.mediaType || "text",
         bgStyle: p.bgStyle || "",
         soundTitle: p.soundTitle || "",
+        restricted: isItemRestricted(p),
+        moderationReason: p.moderationReason || "",
         liked: Boolean(p.liked),
         likes: Number(p.likes || 0),
         shares: Number(p.shares || 0),
@@ -2284,7 +2385,7 @@ export function mountProfile(container, options = {}) {
 
     const matched = matchedIdx >= 0 ? items[matchedIdx] : null;
     const queue = matched
-      ? items.filter((it) => Boolean(it?.videoUrl || it?.src || it?.restricted))
+      ? items.filter((it) => Boolean(it?.videoUrl || it?.src || isItemRestricted(it)))
       : targetUrl
         ? [{ ...pendingActivityOpenItem, src: targetUrl, videoUrl: targetUrl }]
         : [];
@@ -2347,6 +2448,8 @@ export function mountProfile(container, options = {}) {
       avatar: p.avatar || p.avatarUrl || "",
       mediaType: p.mediaType || "text",
       bgStyle: p.bgStyle || "",
+      restricted: isItemRestricted(p),
+      moderationReason: p.moderationReason || "",
       likes: Number(p.likes || 0),
       shares: Number(p.shares || 0),
       commentsCount: resolveItemCommentCount(p, "post"),
@@ -2355,35 +2458,9 @@ export function mountProfile(container, options = {}) {
 
   const favClips = savedClips
     .filter((c) => isItemFavoritedByUser(c, user))
-    .map((c) => ({
-      kind: "video",
-      id: c.id,
-      author: c.author || "Creator",
-      handle: c.handle || "@member",
-      title: c.author || "Creator",
-      meta: `${c.handle || "@member"} • Reel`,
-      body: c.caption || c.text || "Video Reel",
-      src: c.restricted ? "" : c.videoUrl || c.src || "",
-      videoUrl: c.restricted ? "" : c.videoUrl || c.src || "",
-      posterUrl: c.restricted ? "" : c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
-      avatarUrl: c.avatarUrl || c.avatar || "",
-      avatar: c.avatar || c.avatarUrl || "",
-      mediaType: c.mediaType || "video",
-      bgStyle: c.bgStyle || "",
-      restricted: Boolean(c.restricted),
-      likes: Number(c.likes || 0),
-      views: Number(c.views ?? c.likes ?? 0),
-      shares: Number(c.shares || 0),
-      commentsCount: resolveItemCommentCount(c, "video"),
-      commentsList: filterComments(c.commentsList)
-    }));
-
-  const favoriteItems = [...favClips, ...favPosts];
-
-  const fallbackLikedItems = [
-    ...savedClips
-      .filter((c) => isItemLikedByUser(c, user))
-      .map((c) => ({
+    .map((c) => {
+      const restricted = isItemRestricted(c);
+      return {
         kind: "video",
         id: c.id,
         author: c.author || "Creator",
@@ -2391,21 +2468,55 @@ export function mountProfile(container, options = {}) {
         title: c.author || "Creator",
         meta: `${c.handle || "@member"} • Reel`,
         body: c.caption || c.text || "Video Reel",
-        src: c.restricted ? "" : c.videoUrl || c.src || "",
-        videoUrl: c.restricted ? "" : c.videoUrl || c.src || "",
-        posterUrl: c.restricted ? "" : c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+        src: restricted ? "" : c.videoUrl || c.src || "",
+        videoUrl: restricted ? "" : c.videoUrl || c.src || "",
+        posterUrl: restricted ? "" : c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
         avatarUrl: c.avatarUrl || c.avatar || "",
         avatar: c.avatar || c.avatarUrl || "",
         mediaType: c.mediaType || "video",
         bgStyle: c.bgStyle || "",
-        restricted: Boolean(c.restricted),
-        liked: true,
+        restricted,
+        moderationReason: c.moderationReason || "",
         likes: Number(c.likes || 0),
         views: Number(c.views ?? c.likes ?? 0),
         shares: Number(c.shares || 0),
         commentsCount: resolveItemCommentCount(c, "video"),
         commentsList: filterComments(c.commentsList)
-      })),
+      };
+    });
+
+  const favoriteItems = [...favClips, ...favPosts];
+
+  const fallbackLikedItems = [
+    ...savedClips
+      .filter((c) => isItemLikedByUser(c, user))
+      .map((c) => {
+        const restricted = isItemRestricted(c);
+        return {
+          kind: "video",
+          id: c.id,
+          author: c.author || "Creator",
+          handle: c.handle || "@member",
+          title: c.author || "Creator",
+          meta: `${c.handle || "@member"} • Reel`,
+          body: c.caption || c.text || "Video Reel",
+          src: restricted ? "" : c.videoUrl || c.src || "",
+          videoUrl: restricted ? "" : c.videoUrl || c.src || "",
+          posterUrl: restricted ? "" : c.posterUrl || c.thumbnailUrl || c.thumbUrl || c.poster || "",
+          avatarUrl: c.avatarUrl || c.avatar || "",
+          avatar: c.avatar || c.avatarUrl || "",
+          mediaType: c.mediaType || "video",
+          bgStyle: c.bgStyle || "",
+          restricted,
+          moderationReason: c.moderationReason || "",
+          liked: true,
+          likes: Number(c.likes || 0),
+          views: Number(c.views ?? c.likes ?? 0),
+          shares: Number(c.shares || 0),
+          commentsCount: resolveItemCommentCount(c, "video"),
+          commentsList: filterComments(c.commentsList)
+        };
+      }),
     ...savedPosts
       .filter((p) => isItemLikedByUser(p, user))
       .map((p) => ({
@@ -2421,6 +2532,8 @@ export function mountProfile(container, options = {}) {
         avatar: p.avatar || p.avatarUrl || "",
         mediaType: p.mediaType || "text",
         bgStyle: p.bgStyle || "",
+        restricted: isItemRestricted(p),
+        moderationReason: p.moderationReason || "",
         liked: true,
         likes: Number(p.likes || 0),
         shares: Number(p.shares || 0),
@@ -2430,7 +2543,7 @@ export function mountProfile(container, options = {}) {
   ];
 
   const isGridItem = (item) =>
-    Boolean(item.videoUrl || item.src || item.posterUrl || item.restricted) ||
+    Boolean(item.videoUrl || item.src || item.posterUrl || isItemRestricted(item)) ||
     item.mediaType === "text-reel";
 
   const renderLikedItemsHtml = (items) => {
@@ -2861,7 +2974,7 @@ export function mountProfile(container, options = {}) {
       stopBackgroundMediaForProfile(container);
       syncRestrictedVideosToSettings(savedClips);
       mountSettings(container, {
-        restrictedVideos: savedClips.filter((c) => c && c.restricted),
+        restrictedVideos: savedClips.filter((c) => c && isItemRestricted(c)),
         onBack: () => mountProfile(container, { ...options, activeTab }),
         onAuthChange: () => mountProfile(container, { ...options, activeTab })
       });
@@ -2927,13 +3040,13 @@ export function mountProfile(container, options = {}) {
         if (!remoteVideos.length) return;
 
         const prevSig = savedClips
-          .map((c) => `${clipDedupeKey(c)}:${c.restricted ? 1 : 0}:${c.videoUrl || c.src || ""}`)
+          .map((c) => `${clipDedupeKey(c)}:${isItemRestricted(c) ? 1 : 0}:${c.videoUrl || c.src || ""}`)
           .join("|");
         savedClips = mergeUniqueProfileClips(remoteVideos, savedClips);
         sessionState.clips = [...savedClips];
         syncRestrictedVideosToSettings(savedClips);
         const nextSig = savedClips
-          .map((c) => `${clipDedupeKey(c)}:${c.restricted ? 1 : 0}:${c.videoUrl || c.src || ""}`)
+          .map((c) => `${clipDedupeKey(c)}:${isItemRestricted(c) ? 1 : 0}:${c.videoUrl || c.src || ""}`)
           .join("|");
 
         if (activeTab === "videos" && nextSig !== prevSig) {
