@@ -4,6 +4,15 @@ let activeCleanup = null;
 const posterFrameCache = new Map();
 const posterPending = new Set();
 
+const REPORT_REASONS = [
+  { value: "spam", label: "Spam or misleading" },
+  { value: "harassment", label: "Harassment or hate speech" },
+  { value: "nudity", label: "Nudity or sexual content" },
+  { value: "violence", label: "Violence or dangerous acts" },
+  { value: "misinformation", label: "False information" },
+  { value: "other", label: "Other" }
+];
+
 const VERIFIED_BADGE_SVG = `
   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
     <path d="M12 2.2l2.3 1.8 2.9-.3.9 2.8 2.6 1.4-.7 2.8 1.6 2.4-2.2 1.9.1 2.9-2.9.2-1.7 2.4-2.7-1.1-2.7 1.1-1.7-2.4-2.9-.2.1-2.9-2.2-1.9 1.6-2.4-.7-2.8 2.6-1.4.9-2.8 2.9.3L12 2.2zm-1.1 12.6l5.1-5.1-1.4-1.4-3.7 3.7-1.8-1.8-1.4 1.4 3.2 3.2z"></path>
@@ -73,6 +82,171 @@ function resolvePosterUrl(vid) {
 
 function resolveViewsCount(vid) {
   return Number(vid?.views ?? vid?.plays ?? vid?.viewCount ?? vid?.playCount ?? 0) || 0;
+}
+
+async function submitUserReport({ apiBase, token, profile, reason, details }) {
+  if (!apiBase) {
+    throw new Error("Backend URL is not configured.");
+  }
+  if (!token) {
+    throw new Error("Please sign in to submit a report.");
+  }
+
+  const targetId = normalizeUid(profile?.uid);
+  if (!targetId) {
+    throw new Error("Profile ID is missing.");
+  }
+
+  const res = await fetch(`${apiBase}/reports`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({
+      targetType: "user",
+      targetId,
+      targetOwnerUid: targetId,
+      reason,
+      details: details || null
+    })
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.ok === false) {
+    throw new Error(data?.error || `Report failed (${res.status})`);
+  }
+  return data;
+}
+
+function openProfileMoreSheet({ profile, apiBase, token }) {
+  document.getElementById("vz-public-more-backdrop")?.remove();
+
+  const profileUrl = `${window.location.origin}${window.location.pathname}`;
+  const backdrop = document.createElement("div");
+  backdrop.id = "vz-public-more-backdrop";
+  backdrop.style.cssText =
+    "position:fixed;inset:0;background:rgba(0,0,0,0.65);display:flex;align-items:flex-end;justify-content:center;z-index:10001;padding:12px;";
+
+  backdrop.innerHTML = `
+    <div style="width:100%;max-width:440px;background:#141821;color:#f9fafb;border:1px solid rgba(255,255,255,0.12);border-radius:18px;padding:16px;box-shadow:0 16px 40px rgba(0,0,0,0.45);">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+        <div style="min-width:0;">
+          <div style="font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(profile.name)}</div>
+          <div style="font-size:12px;color:#9ca3af;">${escapeHtml(profile.handle)}</div>
+        </div>
+        <button type="button" id="vz-pm-close" style="background:rgba(255,255,255,0.1);color:#fff;border:none;border-radius:999px;width:30px;height:30px;font-size:16px;cursor:pointer;">✕</button>
+      </div>
+
+      <button type="button" id="vz-pm-copy" style="width:100%;background:rgba(255,255,255,0.08);color:#f9fafb;border:1px solid rgba(255,255,255,0.14);border-radius:12px;padding:11px 12px;font-weight:600;font-size:14px;cursor:pointer;margin-bottom:10px;">
+        Copy Profile Link
+      </button>
+
+      <button type="button" id="vz-pm-report-btn" style="width:100%;background:rgba(245,158,11,0.14);color:#fde68a;border:1px solid rgba(245,158,11,0.4);border-radius:12px;padding:11px 12px;font-weight:700;font-size:14px;cursor:pointer;margin-bottom:10px;">
+        Report Profile
+      </button>
+
+      <div id="vz-pm-report-box" style="display:none;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.14);border-radius:12px;padding:12px;margin-bottom:10px;">
+        <div style="font-size:13px;font-weight:700;margin-bottom:8px;">Why are you reporting this profile?</div>
+        <select id="vz-pm-report-reason" style="width:100%;background:#0f131a;color:#f9fafb;border:1px solid rgba(255,255,255,0.18);border-radius:10px;padding:9px 10px;font-size:13px;margin-bottom:8px;">
+          ${REPORT_REASONS.map((r) => `<option value="${r.value}">${r.label}</option>`).join("")}
+        </select>
+        <textarea id="vz-pm-report-details" rows="2" maxlength="500" placeholder="Optional details..." style="width:100%;box-sizing:border-box;background:#0f131a;color:#f9fafb;border:1px solid rgba(255,255,255,0.18);border-radius:10px;padding:9px 10px;font-size:13px;margin-bottom:8px;resize:vertical;"></textarea>
+        <div style="display:flex;gap:8px;">
+          <button type="button" id="vz-pm-report-cancel" style="flex:1;background:#374151;color:#fff;border:none;border-radius:10px;padding:9px 10px;font-weight:600;font-size:13px;cursor:pointer;">Cancel</button>
+          <button type="button" id="vz-pm-report-submit" style="flex:1;background:#d97706;color:#fff;border:none;border-radius:10px;padding:9px 10px;font-weight:700;font-size:13px;cursor:pointer;">Submit Report</button>
+        </div>
+      </div>
+
+      <div id="vz-pm-status" style="min-height:18px;font-size:13px;color:#93c5fd;text-align:center;"></div>
+    </div>
+  `;
+
+  document.body.appendChild(backdrop);
+
+  const statusEl = backdrop.querySelector("#vz-pm-status");
+  let closeTimer = null;
+  const closeSheet = () => {
+    if (closeTimer) {
+      clearTimeout(closeTimer);
+      closeTimer = null;
+    }
+    backdrop.remove();
+  };
+
+  backdrop.querySelector("#vz-pm-close")?.addEventListener("click", closeSheet);
+  backdrop.addEventListener("click", (e) => {
+    if (e.target === backdrop) closeSheet();
+  });
+
+  backdrop.querySelector("#vz-pm-copy")?.addEventListener("click", async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(profileUrl);
+      }
+      if (statusEl) {
+        statusEl.style.color = "#93c5fd";
+        statusEl.textContent = "Profile link copied!";
+      }
+    } catch (_) {
+      if (statusEl) {
+        statusEl.style.color = "#93c5fd";
+        statusEl.textContent = profileUrl;
+      }
+    }
+  });
+
+  const reportBtn = /** @type {HTMLButtonElement | null} */ (backdrop.querySelector("#vz-pm-report-btn"));
+  const reportBox = /** @type {HTMLElement | null} */ (backdrop.querySelector("#vz-pm-report-box"));
+  const cancelBtn = /** @type {HTMLButtonElement | null} */ (backdrop.querySelector("#vz-pm-report-cancel"));
+  const submitBtn = /** @type {HTMLButtonElement | null} */ (backdrop.querySelector("#vz-pm-report-submit"));
+  const reasonEl = /** @type {HTMLSelectElement | null} */ (backdrop.querySelector("#vz-pm-report-reason"));
+  const detailsEl = /** @type {HTMLTextAreaElement | null} */ (backdrop.querySelector("#vz-pm-report-details"));
+
+  reportBtn?.addEventListener("click", () => {
+    reportBtn.style.display = "none";
+    if (reportBox) reportBox.style.display = "block";
+  });
+
+  cancelBtn?.addEventListener("click", () => {
+    if (reportBox) reportBox.style.display = "none";
+    if (reportBtn) reportBtn.style.display = "block";
+  });
+
+  submitBtn?.addEventListener("click", async () => {
+    submitBtn.disabled = true;
+    if (cancelBtn) cancelBtn.disabled = true;
+    submitBtn.textContent = "Submitting...";
+    try {
+      const result = await submitUserReport({
+        apiBase,
+        token,
+        profile,
+        reason: reasonEl?.value || "other",
+        details: detailsEl?.value?.trim() || ""
+      });
+      if (statusEl) {
+        statusEl.style.color = "#86efac";
+        statusEl.textContent = result?.message || "Profile report submitted for review.";
+      }
+      reportBox?.remove();
+      if (reportBtn) {
+        reportBtn.disabled = true;
+        reportBtn.textContent = "Reported";
+        reportBtn.style.display = "block";
+      }
+      closeTimer = setTimeout(closeSheet, 1100);
+    } catch (err) {
+      submitBtn.disabled = false;
+      if (cancelBtn) cancelBtn.disabled = false;
+      submitBtn.textContent = "Submit Report";
+      if (statusEl) {
+        statusEl.style.color = "#fca5a5";
+        statusEl.textContent =
+          err instanceof Error ? err.message : "Could not submit profile report.";
+      }
+    }
+  });
 }
 
 function captureVideoPoster(videoUrl, onFrame, isCancelled) {
@@ -663,6 +837,9 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
   document.body.classList.add("vz-public-profile-active");
 
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const apiBase = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+  const token = String(getStoredAuthToken?.() || session?.token || "").trim();
+
   let cancelled = false;
   let isFollowing = false;
   let activeTab = "grid";
@@ -705,6 +882,16 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
             detail: { profile: currentProfile }
           })
         );
+      });
+    });
+
+    container.querySelectorAll("[data-public-more]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openProfileMoreSheet({
+          profile: currentProfile,
+          apiBase,
+          token
+        });
       });
     });
 
@@ -751,13 +938,12 @@ export async function mountPublicProfile(container, { uid, fallbackUser = null, 
     controller?.abort();
     document.body.classList.remove("vz-public-profile-active");
     document.getElementById("vz-public-player-backdrop")?.remove();
+    document.getElementById("vz-public-more-backdrop")?.remove();
   };
 
   container.innerHTML = renderLoadingHtml(currentProfile);
   bindBack();
 
-  const apiBase = String(getBackendUrl?.() || "").replace(/\/+$/, "");
-  const token = String(getStoredAuthToken?.() || session?.token || "").trim();
   if (!apiBase) {
     renderAndBind();
     return;
