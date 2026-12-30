@@ -68,11 +68,10 @@ function setCachedCommentCount(kind, id, count) {
   const clean = Math.max(0, Number(count || 0));
   const key = commentCountKey(kind, cleanId);
   memoryCommentCountCache.set(key, clean);
-  if (typeof localStorage !== "undefined") {
-    try {
-      localStorage.setItem(`${COMMENT_COUNT_CACHE_PREFIX}${key}`, String(clean));
-    } catch (_) {}
-  }
+  if (typeof localStorage === "undefined") return clean;
+  try {
+    localStorage.setItem(`${COMMENT_COUNT_CACHE_PREFIX}${key}`, String(clean));
+  } catch (_) {}
   return clean;
 }
 
@@ -335,14 +334,18 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
   if (typeof document === "undefined" || !entry) return;
   document.getElementById("vz-profile-comments-sheet")?.remove();
 
-  const comments = Array.isArray(entry.commentsList)
+  let comments = Array.isArray(entry.commentsList)
     ? [...filterComments(entry.commentsList)]
     : [];
   const authorName =
     user?.name || savedProfile?.name || sessionState.user?.name || "Member";
+  const viewerUid = getUserUid(user, savedProfile);
+  const viewerToken = getUserToken(user, savedProfile);
+  const ownerUid = String(entry.ownerUid || entry.uid || entry.authorUid || "").trim();
   const kind = entry.kind === "post" ? "post" : "video";
   const itemId = String(entry.id || "");
   let currentCount = resolveItemCommentCount(entry, kind);
+  const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
 
   const overlay = document.createElement("div");
   overlay.id = "vz-profile-comments-sheet";
@@ -406,22 +409,8 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
         <button type="button" data-cs-close="1" aria-label="Close comments" style="background:#f1f5f9;border:none;width:32px;height:32px;border-radius:999px;color:#0f172a;font-size:18px;cursor:pointer;padding:0;">✕</button>
       </div>
     </div>
-    <div data-cs-list="1" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 16px;display:flex;flex-direction:column;gap:10px;background:#ffffff;">
-      ${
-        comments.length
-          ? comments
-              .map(
-                (c) => `
-            <div style="padding:8px 10px;border-radius:10px;background:#f8fafc;">
-              <div style="font-size:12px;font-weight:700;color:#0f172a;">${escapeHtml(c.author || c.user || "Member")}</div>
-              <div style="font-size:13px;color:#334155;margin-top:2px;white-space:pre-wrap;">${escapeHtml(c.text || c.body || "")}</div>
-            </div>
-          `
-              )
-              .join("")
-          : `<div style="color:#64748b;font-size:13px;padding:18px 0;text-align:center;">No comments yet. Be the first to comment.</div>`
-      }
-    </div>
+    <div data-cs-status="1" style="display:none;padding:6px 16px;font-size:12px;color:#b91c1c;background:#fef2f2;border-bottom:1px solid #fecaca;"></div>
+    <div data-cs-list="1" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 16px;display:flex;flex-direction:column;gap:10px;background:#ffffff;"></div>
     <form data-cs-form="1" style="display:flex;gap:8px;padding:10px 14px calc(10px + env(safe-area-inset-bottom, 0px));border-top:1px solid #e2e8f0;background:#ffffff;">
       <input type="text" data-cs-input="1" placeholder="Add a comment..." style="flex:1;border-radius:999px;border:1px solid #e2e8f0;background:#f1f5f9;color:#0f172a;padding:10px 14px;font-size:14px;outline:none;" />
       <button type="submit" style="border:none;border-radius:999px;background:#2563eb;color:#fff;font-weight:700;font-size:13px;padding:0 16px;cursor:pointer;">Post</button>
@@ -436,6 +425,150 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
   });
 
   const handleEl = /** @type {HTMLElement | null} */ (sheet.querySelector("[data-cs-drag-handle='1']"));
+  const listEl = sheet.querySelector("[data-cs-list='1']");
+  const statusEl = /** @type {HTMLElement | null} */ (sheet.querySelector("[data-cs-status='1']"));
+  const titleEl = sheet.querySelector("[data-cs-title='1']");
+  const formEl = /** @type {HTMLFormElement | null} */ (sheet.querySelector("[data-cs-form='1']"));
+  const inputEl = /** @type {HTMLInputElement | null} */ (sheet.querySelector("[data-cs-input='1']"));
+
+  const setStatus = (msg, isError = false) => {
+    if (!statusEl) return;
+    if (!msg) {
+      statusEl.style.display = "none";
+      statusEl.textContent = "";
+      return;
+    }
+    statusEl.style.display = "block";
+    statusEl.style.color = isError ? "#b91c1c" : "#0f172a";
+    statusEl.style.background = isError ? "#fef2f2" : "#f1f5f9";
+    statusEl.style.borderBottomColor = isError ? "#fecaca" : "#e2e8f0";
+    statusEl.textContent = msg;
+  };
+
+  const renderCommentsList = () => {
+    if (!listEl) return;
+    if (!comments.length) {
+      listEl.innerHTML = `<div style="color:#64748b;font-size:13px;padding:18px 0;text-align:center;">No comments yet. Be the first to comment.</div>`;
+      return;
+    }
+    listEl.innerHTML = "";
+    comments.forEach((c) => {
+      const commentId = String(c?.id ?? c?.commentId ?? "");
+      const commentAuthorUid = String(c?.authorUid ?? c?.author_uid ?? c?.uid ?? "").trim();
+      const canDelete = Boolean(
+        viewerUid && ((commentAuthorUid && commentAuthorUid === viewerUid) || (ownerUid && ownerUid === viewerUid))
+      );
+
+      const row = document.createElement("div");
+      row.style.cssText = "padding:8px 10px;border-radius:10px;background:#f8fafc;user-select:none;";
+      row.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="font-size:12px;font-weight:700;color:#0f172a;">${escapeHtml(c.authorName || c.author || c.user || "Member")}</div>
+          ${
+            commentId
+              ? `<div style="display:flex;gap:8px;font-size:11px;">
+                  ${canDelete ? `<button type="button" data-cs-delete="1" style="background:none;border:none;color:#dc2626;font-weight:600;cursor:pointer;padding:0;">Delete</button>` : ""}
+                  <button type="button" data-cs-report="1" style="background:none;border:none;color:#64748b;font-weight:600;cursor:pointer;padding:0;">Report</button>
+                </div>`
+              : ""
+          }
+        </div>
+        <div style="font-size:13px;color:#334155;margin-top:2px;white-space:pre-wrap;">${escapeHtml(c.text || c.body || "")}</div>
+      `;
+
+      const handleDelete = async () => {
+        if (!commentId || !base || !viewerToken) return;
+        setStatus("");
+        try {
+          const res = await fetch(`${base}/comments/${encodeURIComponent(commentId)}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${viewerToken}` }
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setStatus(data?.error || `Could not delete comment (${res.status})`, true);
+            return;
+          }
+          comments = comments.filter((x) => String(x?.id ?? x?.commentId ?? "") !== commentId);
+          currentCount =
+            typeof data?.count === "number"
+              ? Math.max(0, data.count)
+              : Math.max(0, currentCount - 1);
+          entry.commentsList = [...comments];
+          entry.commentsCount = currentCount;
+          setCachedCommentCount(kind, itemId, currentCount);
+          if (titleEl) titleEl.textContent = `Comments ${formatFavoriteCount(currentCount)}`;
+          renderCommentsList();
+          onCountChange?.(currentCount);
+          window.dispatchEvent(
+            new CustomEvent("vezlivo:engagement-updated", {
+              detail: {
+                kind,
+                id: itemId,
+                commentsCount: currentCount,
+                deletedCommentId: commentId,
+                source: "profile-comments"
+              }
+            })
+          );
+        } catch (_) {
+          setStatus("Network error deleting comment.", true);
+        }
+      };
+
+      const handleReport = async () => {
+        if (!commentId || !base || !viewerToken) {
+          requestAuthPrompt("login");
+          return;
+        }
+        setStatus("");
+        try {
+          const res = await fetch(`${base}/comments/${encodeURIComponent(commentId)}/report`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${viewerToken}`
+            },
+            body: JSON.stringify({ reason: "inappropriate" })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setStatus(data?.error || `Could not report comment (${res.status})`, true);
+            return;
+          }
+          setStatus(data?.duplicate ? "Already reported." : "Comment reported.", false);
+        } catch (_) {
+          setStatus("Network error reporting comment.", true);
+        }
+      };
+
+      row.querySelector("[data-cs-delete='1']")?.addEventListener("click", handleDelete);
+      row.querySelector("[data-cs-report='1']")?.addEventListener("click", handleReport);
+
+      let pressTimer = null;
+      row.addEventListener("pointerdown", (e) => {
+        if (/** @type {HTMLElement} */ (e.target).closest("button")) return;
+        pressTimer = setTimeout(() => {
+          if (canDelete) void handleDelete();
+          else void handleReport();
+        }, 550);
+      });
+      const clearPress = () => {
+        if (pressTimer) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+      };
+      row.addEventListener("pointerup", clearPress);
+      row.addEventListener("pointercancel", clearPress);
+      row.addEventListener("pointerleave", clearPress);
+
+      listEl.appendChild(row);
+    });
+  };
+
+  renderCommentsList();
+
   let dragging = false;
   let startY = 0;
   let startTime = 0;
@@ -479,34 +612,18 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
   sheet.querySelector("[data-cs-cancel='1']")?.addEventListener("click", closeSheet);
   sheet.querySelector("[data-cs-close='1']")?.addEventListener("click", closeSheet);
 
-  const listEl = sheet.querySelector("[data-cs-list='1']");
-  const titleEl = sheet.querySelector("[data-cs-title='1']");
-  const formEl = /** @type {HTMLFormElement | null} */ (sheet.querySelector("[data-cs-form='1']"));
-  const inputEl = /** @type {HTMLInputElement | null} */ (sheet.querySelector("[data-cs-input='1']"));
-
-  const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
   if (base && itemId) {
     void fetch(`${base}/comments?${new URLSearchParams({ kind, itemId, limit: "50" }).toString()}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!data?.ok || !Array.isArray(data.comments) || closed) return;
-        currentCount = Number(data.count ?? data.comments.length);
+        comments = filterComments(data.comments);
+        currentCount = Number(data.count ?? comments.length);
         setCachedCommentCount(kind, itemId, currentCount);
-        entry.commentsList = data.comments;
+        entry.commentsList = [...comments];
         entry.commentsCount = currentCount;
         if (titleEl) titleEl.textContent = `Comments ${formatFavoriteCount(currentCount)}`;
-        if (listEl && data.comments.length) {
-          listEl.innerHTML = data.comments
-            .map(
-              (c) => `
-            <div style="padding:8px 10px;border-radius:10px;background:#f8fafc;">
-              <div style="font-size:12px;font-weight:700;color:#0f172a;">${escapeHtml(c.authorName || c.author || "Member")}</div>
-              <div style="font-size:13px;color:#334155;margin-top:2px;white-space:pre-wrap;">${escapeHtml(c.text || "")}</div>
-            </div>
-          `
-            )
-            .join("");
-        }
+        renderCommentsList();
         onCountChange?.(currentCount);
         window.dispatchEvent(
           new CustomEvent("vezlivo:engagement-updated", {
@@ -521,23 +638,69 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
     e.preventDefault();
     const text = (inputEl?.value || "").trim();
     if (!text) return;
-    const newComment = { author: authorName, text, createdAt: Date.now() };
-    comments.unshift(newComment);
+    setStatus("");
+
+    if (base && itemId && viewerToken) {
+      try {
+        const res = await fetch(`${base}/comments`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${viewerToken}`
+          },
+          body: JSON.stringify({
+            kind,
+            itemId,
+            ownerUid: ownerUid || viewerUid,
+            text
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 403 && data?.code === "COMMENT_MUTED") {
+          setStatus(data?.error || "You are temporarily muted from commenting.", true);
+          return;
+        }
+        if (!res.ok) {
+          setStatus(data?.error || `Could not post comment (${res.status})`, true);
+          return;
+        }
+        const created = data?.comment || {
+          id: data?.id || String(Date.now()),
+          authorUid: viewerUid,
+          authorName,
+          text,
+          createdAt: Date.now()
+        };
+        comments = [created, ...comments];
+        currentCount =
+          typeof data?.count === "number" ? Math.max(0, data.count) : currentCount + 1;
+        entry.commentsList = [...comments];
+        entry.commentsCount = currentCount;
+        setCachedCommentCount(kind, itemId, currentCount);
+        if (titleEl) titleEl.textContent = `Comments ${formatFavoriteCount(currentCount)}`;
+        renderCommentsList();
+        if (inputEl) inputEl.value = "";
+        onCountChange?.(currentCount);
+        window.dispatchEvent(
+          new CustomEvent("vezlivo:engagement-updated", {
+            detail: { kind, id: itemId, commentsCount: currentCount, source: "profile-comments" }
+          })
+        );
+        return;
+      } catch (_) {
+        setStatus("Network error posting comment.", true);
+        return;
+      }
+    }
+
+    const newComment = { id: String(Date.now()), author: authorName, authorUid: viewerUid, text, createdAt: Date.now() };
+    comments = [newComment, ...comments];
     currentCount += 1;
     entry.commentsList = [...comments];
     entry.commentsCount = currentCount;
     setCachedCommentCount(kind, itemId, currentCount);
     if (titleEl) titleEl.textContent = `Comments ${formatFavoriteCount(currentCount)}`;
-    if (listEl) {
-      if (comments.length === 1) listEl.innerHTML = "";
-      const row = document.createElement("div");
-      row.style.cssText = "padding:8px 10px;border-radius:10px;background:#f8fafc;";
-      row.innerHTML = `
-        <div style="font-size:12px;font-weight:700;color:#0f172a;">${escapeHtml(authorName)}</div>
-        <div style="font-size:13px;color:#334155;margin-top:2px;white-space:pre-wrap;">${escapeHtml(text)}</div>
-      `;
-      listEl.prepend(row);
-    }
+    renderCommentsList();
     if (inputEl) inputEl.value = "";
     onCountChange?.(currentCount);
     window.dispatchEvent(
@@ -676,6 +839,17 @@ function openProfileVideoModal(
     const targetId = String(detail.id ?? detail.itemId ?? "").trim();
     if (!targetId) return;
     const targetKind = detail.kind === "post" ? "post" : "video";
+
+    if (detail.deletedCommentId) {
+      const deletedId = String(detail.deletedCommentId);
+      queue.forEach((entry) => {
+        if (String(entry?.id ?? "") === targetId && Array.isArray(entry.commentsList)) {
+          entry.commentsList = entry.commentsList.filter(
+            (cm) => String(cm?.id ?? cm?.commentId ?? "") !== deletedId
+          );
+        }
+      });
+    }
 
     if (typeof detail.commentsCount === "number") {
       const nextCount = setCachedCommentCount(targetKind, targetId, detail.commentsCount);
@@ -2615,6 +2789,35 @@ export function mountProfile(container, options = {}) {
     const cleanId = String(detail.id ?? detail.itemId ?? "").trim();
     if (!cleanId) return;
     const kind = detail.kind === "post" ? "post" : "video";
+
+    if (detail.deletedCommentId) {
+      const deletedId = String(detail.deletedCommentId);
+      if (kind === "video") {
+        savedClips = savedClips.map((c) =>
+          String(c.id) === cleanId
+            ? {
+                ...c,
+                commentsList: Array.isArray(c.commentsList)
+                  ? c.commentsList.filter((cm) => String(cm?.id ?? cm?.commentId ?? "") !== deletedId)
+                  : c.commentsList
+              }
+            : c
+        );
+        sessionState.clips = [...savedClips];
+      } else {
+        savedPosts = savedPosts.map((p) =>
+          String(p.id) === cleanId
+            ? {
+                ...p,
+                commentsList: Array.isArray(p.commentsList)
+                  ? p.commentsList.filter((cm) => String(cm?.id ?? cm?.commentId ?? "") !== deletedId)
+                  : p.commentsList
+              }
+            : p
+        );
+        sessionState.posts = [...savedPosts];
+      }
+    }
 
     if (typeof detail.commentsCount === "number") {
       const nextCount = setCachedCommentCount(kind, cleanId, detail.commentsCount);
