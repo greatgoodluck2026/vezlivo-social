@@ -7,6 +7,7 @@ import {
 const OWNER_EMAIL = "greatgoodluckp@gmail.com";
 const MAX_STRIKES = 5;
 const RESTRICTED_VIDEOS_STORAGE_PREFIX = "vz_restricted_videos_v1:";
+const DEFAULT_RESTRICTION_REASON = "Restricted by moderator";
 
 const DEFAULT_SETTINGS = {
   darkMode: true,
@@ -85,6 +86,13 @@ function writePersistedRestrictedVideos(videos = [], uid = "") {
   } catch (_) {}
 }
 
+function getRestrictedVideoReason(video) {
+  if (!video || typeof video !== "object") return "";
+  return String(
+    video.restrictedReason || video.moderationReason || video.reason || ""
+  ).trim();
+}
+
 function normalizeRestrictedVideosList(videos = []) {
   const map = new Map();
   for (const v of Array.isArray(videos) ? videos : []) {
@@ -93,10 +101,26 @@ function normalizeRestrictedVideosList(videos = []) {
     if (!id) continue;
     const isRestricted = v.restricted === undefined ? true : Boolean(v.restricted);
     if (!isRestricted) continue;
+    const existing = map.get(id);
+    const reason =
+      getRestrictedVideoReason(v) ||
+      (existing ? getRestrictedVideoReason(existing) : "") ||
+      DEFAULT_RESTRICTION_REASON;
+    const restrictedAt =
+      v.restrictedAt ||
+      v.restricted_at ||
+      v.moderatedAt ||
+      v.moderated_at ||
+      existing?.restrictedAt ||
+      "";
     map.set(id, {
       id,
-      caption: v.caption || v.title || "",
-      title: v.title || v.caption || `Video ${id}`,
+      caption: v.caption || v.title || existing?.caption || "",
+      title: v.title || v.caption || existing?.title || `Video ${id}`,
+      reason,
+      moderationReason: reason,
+      restrictedReason: reason,
+      restrictedAt,
       restricted: true
     });
   }
@@ -423,9 +447,11 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
   const pct = Math.min(100, Math.round((mod.strikes / mod.maxStrikes) * 100));
   const palette = getSeverityPalette(mod.strikes, mod.banned);
 
-  const restrictedVideos = sessionRestrictedVideos.length
-    ? sessionRestrictedVideos
-    : readPersistedRestrictedVideos(resolveUserUid(user));
+  const restrictedVideos = normalizeRestrictedVideosList(
+    sessionRestrictedVideos.length
+      ? sessionRestrictedVideos
+      : readPersistedRestrictedVideos(resolveUserUid(user))
+  );
 
   const standingCard = isClean
     ? `
@@ -505,12 +531,15 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
           .map((vid) => {
             const id = String(vid.id || "");
             const title = vid.caption || vid.title || `Video ${id}`;
+            const reason = getRestrictedVideoReason(vid) || DEFAULT_RESTRICTION_REASON;
+            const dateLabel = vid.restrictedAt ? ` • ${formatDateShort(vid.restrictedAt)}` : "";
             const pending = sessionAppealedVideoIds.has(id);
             return `
               <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #fee2e2;">
                 <div style="min-width:0;">
                   <div style="font-size:13px;font-weight:700;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Video ${escapeHtml(id)}</div>
-                  <div style="font-size:11px;color:#64748b;">ID: ${escapeHtml(id)}${title && title !== `Video ${id}` ? ` • ${escapeHtml(title)}` : ""}</div>
+                  <div style="font-size:11px;color:#991b1b;font-weight:600;margin-top:2px;">Reason: ${escapeHtml(reason)}</div>
+                  <div style="font-size:11px;color:#64748b;">ID: ${escapeHtml(id)}${dateLabel}${title && title !== `Video ${id}` ? ` • ${escapeHtml(title)}` : ""}</div>
                 </div>
                 <button
                   type="button"
@@ -1675,7 +1704,13 @@ export function mountSettings(container, options = {}) {
     if (!container.isConnected) return;
     const detail = event?.detail || {};
     if (detail.user) sessionUser = detail.user;
-    if (detail.moderation) sessionModeration = detail.moderation;
+    if (detail.moderation) {
+      sessionModeration = detail.moderation;
+      const modVideos = detail.moderation.restrictedVideos || detail.moderation.restricted_videos;
+      if (Array.isArray(modVideos) && modVideos.length) {
+        setSettingsRestrictedVideos(modVideos);
+      }
+    }
     if (Array.isArray(detail.restrictedVideos)) {
       setSettingsRestrictedVideos(detail.restrictedVideos);
     }
