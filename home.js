@@ -62,6 +62,10 @@ let activeUser = null;
 let savedProfile = null;
 /** @type {string[]} */
 let followedHandles = [];
+/** @type {Set<string>} */
+const deletedClipKeys = new Set();
+/** @type {Set<string>} */
+const deletedPostIds = new Set();
 
 let activeTab = "For You";
 let homeMountSeq = 0;
@@ -139,11 +143,27 @@ function clipDedupeKey(item) {
   return `id:${String(item.id || "")}`;
 }
 
+function isClipDeleted(item) {
+  if (!item || typeof item !== "object") return false;
+  const id = String(item.id || "").trim();
+  const dedupe = clipDedupeKey(item);
+  if (id && deletedClipKeys.has(`id:${id}`)) return true;
+  if (dedupe && deletedClipKeys.has(dedupe)) return true;
+  return false;
+}
+
+function rememberDeletedClip(item, fallbackId = "") {
+  const id = String(item?.id || fallbackId || "").trim();
+  const dedupe = clipDedupeKey(item);
+  if (id) deletedClipKeys.add(`id:${id}`);
+  if (dedupe) deletedClipKeys.add(dedupe);
+}
+
 function mergeUniqueClips(primaryList = [], secondaryList = []) {
   const seen = new Set();
   const merged = [];
   for (const item of [...primaryList, ...secondaryList]) {
-    if (!item || isDummyClip(item)) continue;
+    if (!item || isDummyClip(item) || isClipDeleted(item)) continue;
     const dedupe = clipDedupeKey(item);
     if (dedupe && seen.has(dedupe)) continue;
     if (dedupe) seen.add(dedupe);
@@ -165,7 +185,9 @@ export function setHomeSessionState({
   session,
   followed
 } = {}) {
-  if (Array.isArray(nextPosts)) posts = nextPosts.filter((item) => !isDummyPost(item));
+  if (Array.isArray(nextPosts)) {
+    posts = nextPosts.filter((item) => !isDummyPost(item) && !deletedPostIds.has(String(item?.id || "")));
+  }
   if (Array.isArray(nextClips)) clips = mergeUniqueClips(nextClips, clips);
   if (user !== undefined) activeUser = user;
   else if (session !== undefined) activeUser = session;
@@ -810,6 +832,44 @@ async function submitContentReport({ targetType, item, reason, details }) {
   return data;
 }
 
+async function deleteContentBackend({ kind, item, id }) {
+  const baseUrl = getBackendBaseSafe();
+  if (!baseUrl) {
+    throw new Error("Backend URL is not configured.");
+  }
+  const token = getAuthTokenSafe();
+  if (!token) {
+    throw new Error("Please sign in to delete content.");
+  }
+
+  const targetId =
+    kind === "video"
+      ? String(item?.id || item?.videoKey || item?.key || id || "").trim()
+      : String(item?.id || id || "").trim();
+
+  if (!targetId) {
+    throw new Error("Missing item identifier.");
+  }
+
+  const endpoint =
+    kind === "video"
+      ? `${baseUrl.replace(/\/+$/, "")}/videos/${encodeURIComponent(targetId)}`
+      : `${baseUrl.replace(/\/+$/, "")}/posts/${encodeURIComponent(targetId)}`;
+
+  const res = await fetch(endpoint, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${token}`
+    }
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.ok === false) {
+    throw new Error(data?.error || `Delete failed (${res.status})`);
+  }
+  return data;
+}
+
 function openShareSheetModal({
   item,
   kind,
@@ -1326,16 +1386,21 @@ export function mountHome(container, ctx = {}) {
 
     try {
       let res = await fetchVideosBackend({ allUsers: true, token });
-      let remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
+      let remoteVideos = Array.isArray(res?.videos)
+        ? res.videos.filter((v) => !isClipDeleted(v))
+        : [];
 
       if (!remoteVideos.length && (uid || token)) {
         res = await fetchVideosBackend({ uid, token });
-        remoteVideos = Array.isArray(res?.videos) ? res.videos : [];
+        remoteVideos = Array.isArray(res?.videos)
+          ? res.videos.filter((v) => !isClipDeleted(v))
+          : [];
       }
 
       if (reqSeq !== hydrateSeq || !isHomeStillActive() || isCommentsSheetOpen()) return;
 
       if (!remoteVideos.length) {
+        clips = clips.filter((c) => !isClipDeleted(c));
         if (!clips.length && !posts.length && feedEl) {
           feedEl.innerHTML = `<div class="empty-state">No videos or posts yet. Tap + to create one.</div>`;
         }
@@ -1679,12 +1744,17 @@ function renderHomeExperience(
   };
 
   const orderedClips = applyTabOrderingAndFilter(
-    clips.filter((c) => matchesSearch(c, true)),
+    clips.filter((c) => !isClipDeleted(c) && matchesSearch(c, true)),
     activeTab
   );
 
   const standalonePosts = applyTabOrderingAndFilter(
-    posts.filter((p) => p.mediaType !== "text-reel" && matchesSearch(p, false)),
+    posts.filter(
+      (p) =>
+        p.mediaType !== "text-reel" &&
+        !deletedPostIds.has(String(p?.id || "")) &&
+        matchesSearch(p, false)
+    ),
     activeTab
   );
 
@@ -2103,11 +2173,25 @@ function renderHomeExperience(
           details
         }),
       onDeleteItem: async () => {
+        await deleteContentBackend({ kind, item: currentItem, id });
+
         if (kind === "video") {
-          clips = clips.filter((c) => String(c.id) !== String(id));
+          rememberDeletedClip(currentItem, id);
+          clips = clips.filter((c) => String(c.id) !== String(id) && !isClipDeleted(c));
         } else {
+          const cleanPostId = String(currentItem?.id || id || "").trim();
+          if (cleanPostId) deletedPostIds.add(cleanPostId);
           posts = posts.filter((p) => String(p.id) !== String(id));
         }
+
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("vezlivo:content-deleted", {
+              detail: { kind, id: String(id), item: currentItem }
+            })
+          );
+        }
+
         if (isHomeStillActive()) {
           renderHomeExperience(
             listEl,
