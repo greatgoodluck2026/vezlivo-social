@@ -39,7 +39,15 @@ import {
 import { filterComments } from "./commentfilters.js";
 
 const OWNER_EMAIL = "greatgoodluckp@gmail.com";
-const DEFAULT_RESTRICTION_REASON = "Violates community guidelines";
+const DEFAULT_RESTRICTION_REASON =
+  "This video is restricted because it violates our safety standards.";
+const RESTRICTION_REASON_OPTIONS = [
+  "This video is restricted because it violates our safety standards.",
+  "This video is restricted because it contains hate speech or harassment.",
+  "This video is restricted because it contains nudity or explicit content.",
+  "This video is restricted because it promotes violence or dangerous acts.",
+  "This video is restricted because it contains spam or misleading claims."
+];
 const FEED_TABS = ["Following", "Community", "For You"];
 const DEFAULT_TEXT_REEL_BG =
   "linear-gradient(155deg, #2563eb 0%, #0284c7 55%, #0f172a 100%)";
@@ -974,44 +982,44 @@ function openShareSheetModal({
     ? `Restrict ${kind === "video" ? "Video" : "Post"} (Owner Black Tile)`
     : `Delete ${kind === "video" ? "Video" : "Post"}`;
   const confirmPrompt = isModRestrict
-    ? `Remove this ${itemLabel} from Home and mark it restricted (black card) on the owner's profile?`
+    ? `Choose the restriction reason the user will see on their ${itemLabel}:`
     : `Are you sure you want to delete this ${itemLabel}?`;
 
   const backdrop = document.createElement("div");
   backdrop.id = "vz-share-sheet-backdrop";
   backdrop.style.cssText =
-    "position:fixed;inset:0;background:rgba(0,0,0,0.65);display:flex;align-items:flex-end;justify-content:center;z-index:9999;padding:12px;";
+    "position:fixed;inset:0;background:rgba(15,23,42,0.55);display:flex;align-items:flex-end;justify-content:center;z-index:9999;padding:12px;";
 
   backdrop.innerHTML = `
-    <div style="width:100%;max-width:440px;background:#141821;color:#f9fafb;border:1px solid rgba(255,255,255,0.12);border-radius:18px;padding:16px;box-shadow:0 16px 40px rgba(0,0,0,0.45);">
+    <div style="width:100%;max-width:440px;background:#ffffff;color:#0f172a;border:1px solid #e2e8f0;border-radius:20px;padding:16px;box-shadow:0 18px 44px rgba(15,23,42,0.24);">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-        <div style="font-weight:700;font-size:16px;">Share ${kind === "video" ? "Video" : "Post"}</div>
-        <button type="button" id="vz-share-close" style="background:rgba(255,255,255,0.1);color:#fff;border:none;border-radius:999px;width:30px;height:30px;font-size:16px;cursor:pointer;">✕</button>
+        <div style="font-weight:700;font-size:16px;color:#0f172a;">Share ${kind === "video" ? "Video" : "Post"}</div>
+        <button type="button" id="vz-share-close" style="background:#f1f5f9;color:#0f172a;border:1px solid #e2e8f0;border-radius:999px;width:30px;height:30px;font-size:16px;cursor:pointer;">✕</button>
       </div>
 
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;">
         <button type="button" id="vz-share-whatsapp" style="background:#16a34a;color:#fff;border:none;border-radius:12px;padding:12px 8px;font-weight:700;font-size:13px;cursor:pointer;">WhatsApp</button>
         <button type="button" id="vz-share-facebook" style="background:#2563eb;color:#fff;border:none;border-radius:12px;padding:12px 8px;font-weight:700;font-size:13px;cursor:pointer;">Facebook</button>
-        <button type="button" id="vz-share-friends" style="background:#374151;color:#fff;border:none;border-radius:12px;padding:12px 8px;font-weight:700;font-size:13px;cursor:pointer;">Friends</button>
+        <button type="button" id="vz-share-friends" style="background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;border-radius:12px;padding:12px 8px;font-weight:700;font-size:13px;cursor:pointer;">Friends</button>
       </div>
 
-      <button type="button" id="vz-share-copy" style="width:100%;background:rgba(255,255,255,0.08);color:#f9fafb;border:1px solid rgba(255,255,255,0.14);border-radius:12px;padding:11px 12px;font-weight:600;font-size:14px;cursor:pointer;margin-bottom:10px;">
+      <button type="button" id="vz-share-copy" style="width:100%;background:#f8fafc;color:#0f172a;border:1px solid #cbd5e1;border-radius:12px;padding:11px 12px;font-weight:600;font-size:14px;cursor:pointer;margin-bottom:10px;">
         Copy Link
       </button>
 
       ${
         showReport
-          ? `<button type="button" id="vz-share-report-btn" style="width:100%;background:rgba(245,158,11,0.14);color:#fde68a;border:1px solid rgba(245,158,11,0.4);border-radius:12px;padding:11px 12px;font-weight:700;font-size:14px;cursor:pointer;margin-bottom:10px;">
+          ? `<button type="button" id="vz-share-report-btn" style="width:100%;background:#fffbeb;color:#92400e;border:1px solid #fcd34d;border-radius:12px;padding:11px 12px;font-weight:700;font-size:14px;cursor:pointer;margin-bottom:10px;">
                Report ${kind === "video" ? "Video" : "Post"}
              </button>
-             <div id="vz-report-box" style="display:none;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.14);border-radius:12px;padding:12px;margin-bottom:10px;">
-               <div style="font-size:13px;font-weight:700;margin-bottom:8px;">Why are you reporting this ${itemLabel}?</div>
-               <select id="vz-report-reason" style="width:100%;background:#0f131a;color:#f9fafb;border:1px solid rgba(255,255,255,0.18);border-radius:10px;padding:9px 10px;font-size:13px;margin-bottom:8px;">
+             <div id="vz-report-box" style="display:none;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;margin-bottom:10px;">
+               <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:8px;">Why are you reporting this ${itemLabel}?</div>
+               <select id="vz-report-reason" style="width:100%;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:10px;padding:9px 10px;font-size:13px;margin-bottom:8px;">
                  ${REPORT_REASONS.map((r) => `<option value="${r.value}">${r.label}</option>`).join("")}
                </select>
-               <textarea id="vz-report-details" rows="2" maxlength="500" placeholder="Optional details..." style="width:100%;box-sizing:border-box;background:#0f131a;color:#f9fafb;border:1px solid rgba(255,255,255,0.18);border-radius:10px;padding:9px 10px;font-size:13px;margin-bottom:8px;resize:vertical;"></textarea>
+               <textarea id="vz-report-details" rows="2" maxlength="500" placeholder="Optional details..." style="width:100%;box-sizing:border-box;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:10px;padding:9px 10px;font-size:13px;margin-bottom:8px;resize:vertical;"></textarea>
                <div style="display:flex;gap:8px;">
-                 <button type="button" id="vz-report-cancel-btn" style="flex:1;background:#374151;color:#fff;border:none;border-radius:10px;padding:9px 10px;font-weight:600;font-size:13px;cursor:pointer;">Cancel</button>
+                 <button type="button" id="vz-report-cancel-btn" style="flex:1;background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;border-radius:10px;padding:9px 10px;font-weight:600;font-size:13px;cursor:pointer;">Cancel</button>
                  <button type="button" id="vz-report-submit-btn" style="flex:1;background:#d97706;color:#fff;border:none;border-radius:10px;padding:9px 10px;font-weight:700;font-size:13px;cursor:pointer;">Submit Report</button>
                </div>
              </div>`
@@ -1023,22 +1031,34 @@ function openShareSheetModal({
           ? `<button type="button" id="vz-share-delete-btn" style="width:100%;background:#dc2626;color:#fff;border:none;border-radius:12px;padding:11px 12px;font-weight:700;font-size:14px;cursor:pointer;margin-bottom:10px;">
                ${actionButtonLabel}
              </button>
-             <div id="vz-delete-confirm-box" style="display:none;background:rgba(220,38,38,0.12);border:1px solid rgba(248,113,113,0.45);border-radius:12px;padding:12px;margin-bottom:10px;">
-               <div style="font-size:14px;font-weight:600;color:#fecaca;margin-bottom:10px;">${confirmPrompt}</div>
+             <div id="vz-delete-confirm-box" style="display:none;background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:12px;margin-bottom:10px;">
+               <div style="font-size:13px;font-weight:700;color:#991b1b;margin-bottom:8px;">${confirmPrompt}</div>
                ${
                  isModRestrict
-                   ? `<input type="text" id="vz-delete-reason" maxlength="200" placeholder="Reason shown on owner's profile (optional)" style="width:100%;box-sizing:border-box;background:#0f131a;color:#f9fafb;border:1px solid rgba(255,255,255,0.18);border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:10px;" />`
+                   ? `<div id="vz-restrict-options" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">
+                        ${RESTRICTION_REASON_OPTIONS.map(
+                          (opt, idx) => `
+                          <button
+                            type="button"
+                            class="vz-restrict-reason-opt"
+                            data-reason="${escapeHtml(opt)}"
+                            style="text-align:left;width:100%;padding:9px 10px;border-radius:10px;border:1px solid ${idx === 0 ? "#dc2626" : "#e2e8f0"};background:${idx === 0 ? "#fee2e2" : "#ffffff"};color:#0f172a;font-size:12px;font-weight:${idx === 0 ? "700" : "500"};cursor:pointer;line-height:1.35;"
+                          >${escapeHtml(opt)}</button>
+                        `
+                        ).join("")}
+                      </div>
+                      <input type="text" id="vz-delete-reason" maxlength="200" value="${escapeHtml(DEFAULT_RESTRICTION_REASON)}" placeholder="Reason shown on owner's profile" style="width:100%;box-sizing:border-box;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:10px;" />`
                    : ""
                }
                <div style="display:flex;gap:8px;">
-                 <button type="button" id="vz-delete-cancel-btn" style="flex:1;background:#374151;color:#fff;border:none;border-radius:10px;padding:9px 10px;font-weight:600;font-size:13px;cursor:pointer;">Cancel</button>
+                 <button type="button" id="vz-delete-cancel-btn" style="flex:1;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:10px;padding:9px 10px;font-weight:600;font-size:13px;cursor:pointer;">Cancel</button>
                  <button type="button" id="vz-delete-confirm-btn" style="flex:1;background:#dc2626;color:#fff;border:none;border-radius:10px;padding:9px 10px;font-weight:700;font-size:13px;cursor:pointer;">${isModRestrict ? "Confirm Restrict" : "Confirm Delete"}</button>
                </div>
              </div>`
           : ""
       }
 
-      <div id="vz-share-status" style="min-height:18px;font-size:13px;color:#93c5fd;text-align:center;"></div>
+      <div id="vz-share-status" style="min-height:18px;font-size:13px;color:#1d4ed8;text-align:center;"></div>
     </div>
   `;
 
@@ -1137,7 +1157,7 @@ function openShareSheetModal({
           details: reportDetailsEl?.value?.trim() || ""
         });
         if (statusEl) {
-          statusEl.style.color = "#86efac";
+          statusEl.style.color = "#15803d";
           statusEl.textContent = result?.message || "Report submitted for review.";
         }
         reportBox?.remove();
@@ -1152,7 +1172,7 @@ function openShareSheetModal({
         if (reportCancelBtn) reportCancelBtn.disabled = false;
         reportSubmitBtn.textContent = "Submit Report";
         if (statusEl) {
-          statusEl.style.color = "#fca5a5";
+          statusEl.style.color = "#b91c1c";
           statusEl.textContent =
             err instanceof Error ? err.message : `Could not report ${itemLabel}.`;
         }
@@ -1165,6 +1185,19 @@ function openShareSheetModal({
   const cancelDeleteBtn = /** @type {HTMLButtonElement | null} */ (backdrop.querySelector("#vz-delete-cancel-btn"));
   const confirmDeleteBtn = /** @type {HTMLButtonElement | null} */ (backdrop.querySelector("#vz-delete-confirm-btn"));
   const deleteReasonEl = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#vz-delete-reason"));
+
+  backdrop.querySelectorAll(".vz-restrict-reason-opt").forEach((optBtn) => {
+    optBtn.addEventListener("click", () => {
+      const picked = optBtn.getAttribute("data-reason") || DEFAULT_RESTRICTION_REASON;
+      if (deleteReasonEl) deleteReasonEl.value = picked;
+      backdrop.querySelectorAll(".vz-restrict-reason-opt").forEach((el) => {
+        const active = el === optBtn;
+        /** @type {HTMLElement} */ (el).style.borderColor = active ? "#dc2626" : "#e2e8f0";
+        /** @type {HTMLElement} */ (el).style.background = active ? "#fee2e2" : "#ffffff";
+        /** @type {HTMLElement} */ (el).style.fontWeight = active ? "700" : "500";
+      });
+    });
+  });
 
   if (deleteBtn && confirmBox) {
     deleteBtn.addEventListener("click", () => {
@@ -1200,7 +1233,7 @@ function openShareSheetModal({
         if (cancelDeleteBtn) cancelDeleteBtn.disabled = false;
         confirmDeleteBtn.textContent = isModRestrict ? "Confirm Restrict" : "Confirm Delete";
         if (statusEl) {
-          statusEl.style.color = "#fca5a5";
+          statusEl.style.color = "#b91c1c";
           statusEl.textContent =
             err instanceof Error ? err.message : `Could not delete ${itemLabel}.`;
         }
