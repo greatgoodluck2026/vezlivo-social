@@ -11,6 +11,26 @@ import {
 
 const OWNER_EMAILS = new Set(["greatgoodluckp@gmail.com"]);
 
+const MODERATION_OPTIONS = [
+  { value: "resolve", label: "Resolve (No penalty)" },
+  { value: "dismiss", label: "Dismiss (False / fake report)" },
+  { value: "warn_user", label: "Warn user" },
+  { value: "restrict_video", label: "Restrict this video" },
+  { value: "restrict_posting", label: "Restrict posting videos" },
+  { value: "restrict_commenting", label: "Restrict commenting" },
+  { value: "restrict_liking", label: "Restrict liking" },
+  { value: "delete_post", label: "Delete post" },
+  { value: "ban_user", label: "Ban account (permanent)" }
+];
+
+const DURATION_OPTIONS = [
+  { hours: 24, label: "24 hours" },
+  { hours: 72, label: "3 days" },
+  { hours: 168, label: "7 days" },
+  { hours: 720, label: "30 days" },
+  { hours: 0, label: "Permanent / until lifted" }
+];
+
 export function normalizeEmail(email) {
   return String(email || "").trim().toLowerCase();
 }
@@ -174,6 +194,38 @@ function resolveReportMedia(report, token) {
   return { url, key, isVideo, isScreenshot };
 }
 
+function buildActionPayload({ report, action, durationHours, reason }) {
+  const postId = report?.post_id || report?.postId || undefined;
+  const targetUserId =
+    report?.target_user_id ||
+    report?.targetUserId ||
+    report?.user_id ||
+    report?.userId ||
+    undefined;
+
+  const hours = Number.isFinite(Number(durationHours)) ? Number(durationHours) : 24;
+  const expiresAt =
+    hours > 0 ? new Date(Date.now() + hours * 3600 * 1000).toISOString() : null;
+
+  const restrictionMap = {
+    restrict_video: "video",
+    restrict_posting: "posting",
+    restrict_commenting: "commenting",
+    restrict_liking: "liking"
+  };
+
+  return {
+    reportId: report?.id,
+    action,
+    restrictionType: restrictionMap[action] || null,
+    durationHours: action === "ban_user" ? null : hours,
+    expiresAt: action === "ban_user" ? null : expiresAt,
+    reason: String(reason || "").trim() || undefined,
+    postId,
+    targetUserId
+  };
+}
+
 export async function renderAdminProfilePanel({
   container,
   email,
@@ -194,6 +246,20 @@ export async function renderAdminProfilePanel({
   let error = "";
   let inviteEmail = "";
   let lightboxUrl = "";
+
+  // Per-report draft state so selections survive re-renders
+  const drafts = new Map();
+  const getDraft = (reportId) => {
+    const key = String(reportId ?? "");
+    if (!drafts.has(key)) {
+      drafts.set(key, {
+        action: "restrict_video",
+        durationHours: 24,
+        reason: ""
+      });
+    }
+    return drafts.get(key);
+  };
 
   const toast = (msg) => {
     if (typeof onToast === "function") onToast(msg);
@@ -259,6 +325,15 @@ export async function renderAdminProfilePanel({
                           ${reports
                             .map((r) => {
                               const media = resolveReportMedia(r, resolvedToken);
+                              const draft = getDraft(r.id);
+                              const showDuration = [
+                                "restrict_video",
+                                "restrict_posting",
+                                "restrict_commenting",
+                                "restrict_liking"
+                              ].includes(draft.action);
+                              const isBan = draft.action === "ban_user";
+
                               const badgeLabel = media.url
                                 ? media.isScreenshot
                                   ? "Screenshot attached"
@@ -266,6 +341,7 @@ export async function renderAdminProfilePanel({
                                     ? "Video attached"
                                     : "Media attached"
                                 : "No screenshot proof";
+
                               const mediaBlock = media.url
                                 ? media.isVideo
                                   ? `<video src="${escapeHtml(media.url)}" controls preload="metadata" playsinline style="width:100%;max-height:220px;border-radius:10px;background:#000;margin-bottom:8px;"></video>`
@@ -280,25 +356,67 @@ export async function renderAdminProfilePanel({
                                       />
                                     </div>
                                   `
-                                : `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:6px 10px;border-radius:8px;margin-bottom:8px;">No screenshot proof attached — double-check before banning.</div>`;
+                                : `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:6px 10px;border-radius:8px;margin-bottom:8px;">No screenshot proof attached — prefer Resolve, Dismiss, or a temporary restriction.</div>`;
+
+                              const targetId =
+                                r.post_id || r.postId || r.target_user_id || r.targetUserId || "";
 
                               return `
-                                <article style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#fafafa;">
+                                <article data-report-card="${escapeHtml(r.id)}" style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#fafafa;">
                                   <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;">
                                     <strong style="color:#111827;">${escapeHtml(r.reason || "Report")}</strong>
                                     <span style="font-size:12px;color:#6b7280;">${escapeHtml(r.status || "open")} · ${escapeHtml(badgeLabel)}</span>
                                   </div>
                                   <div style="font-size:13px;color:#374151;margin-bottom:8px;">
-                                    Post: <code>${escapeHtml(r.post_id || r.postId || "")}</code>
+                                    Target: <code>${escapeHtml(targetId)}</code>
                                     ${media.key ? ` · R2: <code>${escapeHtml(media.key)}</code>` : ""}
                                     ${r.details ? `— ${escapeHtml(r.details)}` : ""}
                                   </div>
                                   ${mediaBlock}
-                                  <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                                    <button type="button" data-action="resolve" data-report-id="${escapeHtml(r.id)}" style="padding:5px 10px;border-radius:8px;border:0;background:#059669;color:#fff;font-size:12px;cursor:pointer;">Resolve</button>
-                                    <button type="button" data-action="dismiss" data-report-id="${escapeHtml(r.id)}" style="padding:5px 10px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#374151;font-size:12px;cursor:pointer;">Dismiss</button>
-                                    <button type="button" data-action="delete_post" data-report-id="${escapeHtml(r.id)}" data-post-id="${escapeHtml(r.post_id || r.postId || "")}" style="padding:5px 10px;border-radius:8px;border:0;background:#dc2626;color:#fff;font-size:12px;cursor:pointer;">Delete Post</button>
-                                    <button type="button" data-action="ban_user" data-report-id="${escapeHtml(r.id)}" data-user-id="${escapeHtml(r.target_user_id || r.targetUserId || "")}" style="padding:5px 10px;border-radius:8px;border:0;background:#111827;color:#fff;font-size:12px;cursor:pointer;">Ban User</button>
+                                  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                                    <select
+                                      data-action-select="${escapeHtml(r.id)}"
+                                      aria-label="Moderation action"
+                                      style="flex:1;min-width:190px;padding:6px 8px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#111827;font-size:12px;"
+                                    >
+                                      ${MODERATION_OPTIONS.map(
+                                        (opt) =>
+                                          `<option value="${opt.value}" ${draft.action === opt.value ? "selected" : ""}>${escapeHtml(opt.label)}</option>`
+                                      ).join("")}
+                                    </select>
+
+                                    ${
+                                      showDuration
+                                        ? `
+                                          <select
+                                            data-duration-select="${escapeHtml(r.id)}"
+                                            aria-label="Restriction duration"
+                                            style="padding:6px 8px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#111827;font-size:12px;"
+                                          >
+                                            ${DURATION_OPTIONS.map(
+                                              (d) =>
+                                                `<option value="${d.hours}" ${Number(draft.durationHours) === d.hours ? "selected" : ""}>${escapeHtml(d.label)}</option>`
+                                            ).join("")}
+                                          </select>
+                                        `
+                                        : ""
+                                    }
+
+                                    <input
+                                      type="text"
+                                      data-reason-input="${escapeHtml(r.id)}"
+                                      value="${escapeHtml(draft.reason)}"
+                                      placeholder="Optional note / reason"
+                                      style="flex:1;min-width:140px;padding:6px 8px;border-radius:8px;border:1px solid #d1d5db;background:#fff;font-size:12px;"
+                                    />
+
+                                    <button
+                                      type="button"
+                                      data-apply-action="${escapeHtml(r.id)}"
+                                      style="padding:6px 12px;border-radius:8px;border:0;background:${isBan ? "#dc2626" : "#111827"};color:#fff;font-size:12px;font-weight:600;cursor:pointer;"
+                                    >
+                                      ${isBan ? "Confirm Ban" : "Apply"}
+                                    </button>
                                   </div>
                                 </article>
                               `;
@@ -367,20 +485,58 @@ export async function renderAdminProfilePanel({
       });
     });
 
-    container.querySelectorAll("[data-action]").forEach((btn) => {
+    container.querySelectorAll("[data-action-select]").forEach((sel) => {
+      sel.addEventListener("change", (e) => {
+        const id = sel.getAttribute("data-action-select") || "";
+        const draft = getDraft(id);
+        draft.action = /** @type {HTMLSelectElement} */ (e.target).value;
+        paint();
+      });
+    });
+
+    container.querySelectorAll("[data-duration-select]").forEach((sel) => {
+      sel.addEventListener("change", (e) => {
+        const id = sel.getAttribute("data-duration-select") || "";
+        const draft = getDraft(id);
+        draft.durationHours = Number(/** @type {HTMLSelectElement} */ (e.target).value);
+      });
+    });
+
+    container.querySelectorAll("[data-reason-input]").forEach((inp) => {
+      inp.addEventListener("input", (e) => {
+        const id = inp.getAttribute("data-reason-input") || "";
+        const draft = getDraft(id);
+        draft.reason = /** @type {HTMLInputElement} */ (e.target).value;
+      });
+    });
+
+    container.querySelectorAll("[data-apply-action]").forEach((btn) => {
       btn.addEventListener("click", async () => {
+        const reportId = btn.getAttribute("data-apply-action") || "";
+        const report = reports.find((item) => String(item.id) === String(reportId));
+        if (!report) return;
+
+        const draft = getDraft(reportId);
+        if (draft.action === "ban_user") {
+          const ok =
+            typeof window === "undefined" ||
+            window.confirm(
+              `Permanently ban this account for report ${reportId}? Consider a temporary restriction first.`
+            );
+          if (!ok) return;
+        }
+
         /** @type {HTMLButtonElement} */ (btn).disabled = true;
         try {
-          await sendAdminAction(
-            {
-              reportId: btn.getAttribute("data-report-id"),
-              action: btn.getAttribute("data-action"),
-              postId: btn.getAttribute("data-post-id") || undefined,
-              targetUserId: btn.getAttribute("data-user-id") || undefined
-            },
-            resolvedToken
-          );
-          toast("Action applied.");
+          const payload = buildActionPayload({
+            report,
+            action: draft.action,
+            durationHours: draft.durationHours,
+            reason: draft.reason
+          });
+          await sendAdminAction(payload, resolvedToken);
+          drafts.delete(String(reportId));
+          toast(`Applied: ${draft.action.replace(/_/g, " ")}.`);
           await load();
         } catch (err) {
           error = err?.message || "Action failed.";
