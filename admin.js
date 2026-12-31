@@ -1,4 +1,3 @@
-
 // admin.js (frontend root — not under src/)
 // Replaces the Profile "Videos" panel with a Reports, Appeals & Moderation console for admins.
 
