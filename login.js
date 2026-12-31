@@ -4,6 +4,7 @@ import {
   writeStoredSession as writePlatformSession,
   clearStoredSession,
   hydrateAccountSession,
+  logoutAccount,
   readVaultedAvatar,
   saveVaultedAvatar
 } from "./platform.js";
@@ -149,7 +150,6 @@ function writeStoredSession(session) {
       clearStoredSession?.();
       return;
     }
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
     writePlatformSession?.(session);
   } catch (_) {}
 }
@@ -159,12 +159,7 @@ function getCurrentSession() {
   if (fromPlatform && (fromPlatform.token || fromPlatform.uid || fromPlatform.email)) {
     return fromPlatform;
   }
-  try {
-    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch (_) {
-    return null;
-  }
+  return null;
 }
 
 function emitSessionEvent(name, detail = {}) {
@@ -318,14 +313,13 @@ export async function hydrateSessionOnBoot() {
       uid: baseHydrated.uid,
       token: baseHydrated.token
     });
-    if (serverHydrated) {
-      finalSession = buildNormalizedSession(
-        serverHydrated,
-        serverHydrated.email || baseHydrated.email,
-        serverHydrated.avatarKey || baseHydrated.avatarKey
-      );
-      writeStoredSession(finalSession);
-    }
+    if (!serverHydrated) return null;
+    finalSession = buildNormalizedSession(
+      serverHydrated,
+      serverHydrated.email || baseHydrated.email,
+      serverHydrated.avatarKey || baseHydrated.avatarKey
+    );
+    writeStoredSession(finalSession);
   }
 
   emitHydrated(finalSession);
@@ -466,16 +460,16 @@ export function mountAuthModal(rootEl = document.body) {
   const titleEl = screen.querySelector("#vz-login-title");
   const subtitleEl = screen.querySelector("#vz-login-subtitle");
   const formEl = screen.querySelector("#vz-login-form");
-  const emailEl = screen.querySelector("#vz-login-email");
+  const emailEl = /** @type {HTMLInputElement | null} */ (screen.querySelector("#vz-login-email"));
   const setupTokenRow = screen.querySelector("#vz-setup-token-row");
-  const setupTokenEl = screen.querySelector("#vz-setup-token");
-  const passEl = screen.querySelector("#vz-login-password");
+  const setupTokenEl = /** @type {HTMLInputElement | null} */ (screen.querySelector("#vz-setup-token"));
+  const passEl = /** @type {HTMLInputElement | null} */ (screen.querySelector("#vz-login-password"));
   const presetRow = screen.querySelector("#vz-avatar-preset-row");
   const togglePassBtn = screen.querySelector("#vz-toggle-pass");
-  const resendCodeBtn = screen.querySelector("#vz-send-setup-code");
-  const forgotBtn = screen.querySelector("#vz-forgot-pass");
-  const submitBtn = screen.querySelector("#vz-login-submit");
-  const googleBtn = screen.querySelector("#vz-google-btn");
+  const resendCodeBtn = /** @type {HTMLButtonElement | null} */ (screen.querySelector("#vz-send-setup-code"));
+  const forgotBtn = /** @type {HTMLButtonElement | null} */ (screen.querySelector("#vz-forgot-pass"));
+  const submitBtn = /** @type {HTMLButtonElement | null} */ (screen.querySelector("#vz-login-submit"));
+  const googleBtn = /** @type {HTMLButtonElement | null} */ (screen.querySelector("#vz-google-btn"));
   const switchTextEl = screen.querySelector("#vz-switch-text");
   const switchModeBtn = screen.querySelector("#vz-switch-mode");
   const skipBtn = screen.querySelector("#vz-login-skip");
@@ -569,8 +563,9 @@ export function mountAuthModal(rootEl = document.body) {
 
   const open = (mode = "login") => {
     applyMode(mode);
-    const existing = getCurrentSession();
-    if (emailEl && existing?.email) emailEl.value = existing.email;
+    if (emailEl) emailEl.value = "";
+    if (passEl) passEl.value = "";
+    if (setupTokenEl) setupTokenEl.value = "";
     screen.style.display = "flex";
     screen.setAttribute("aria-hidden", "false");
   };
@@ -613,11 +608,11 @@ export function mountAuthModal(rootEl = document.body) {
   });
 
   forgotBtn?.addEventListener("click", () => {
-    startPasswordSetup(emailEl?.value);
+    void startPasswordSetup(emailEl?.value);
   });
 
   resendCodeBtn?.addEventListener("click", () => {
-    startPasswordSetup(emailEl?.value);
+    void startPasswordSetup(emailEl?.value);
   });
 
   googleBtn?.addEventListener("click", async () => {
@@ -672,7 +667,9 @@ export function mountAuthModal(rootEl = document.body) {
 
     const password = String(passEl?.value || "");
     const selectedAvatarKey =
-      screen.querySelector('input[name="vzAvatarKey"]:checked')?.value || AVATAR_KEYS.primary;
+      /** @type {HTMLInputElement | null} */ (
+        screen.querySelector('input[name="vzAvatarKey"]:checked')
+      )?.value || AVATAR_KEYS.primary;
 
     setError("");
     setStatus("");
@@ -757,10 +754,16 @@ export function mountAuthModal(rootEl = document.body) {
     close,
     skipToHome,
     isOpen: () => screen.style.display === "flex",
-    logout: () => {
-      writeStoredSession(null);
+    logout: async () => {
+      const current = getCurrentSession();
+      try {
+        await logoutAccount({ token: current?.token || "" });
+      } catch (_) {
+        writeStoredSession(null);
+      }
+      close();
       window.vezlivoSession = null;
-      emitSessionEvent("vezlivo:account-logged-out", {});
+      emitSessionEvent("vezlivo:logged-out", {});
     }
   };
 
