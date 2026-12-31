@@ -184,6 +184,7 @@ export function resetProfileSessionState() {
     activeVideoModalCleanup(false);
   }
   document.getElementById("vz-profile-comments-sheet")?.remove();
+  document.body?.classList?.remove("comments-open", "vz-comments-open");
 }
 
 function syncRestrictedVideosToSettings(clips = [], { authoritative = false } = {}) {
@@ -292,6 +293,7 @@ function applyContentModerationEvent(detail = {}) {
   if (
     activeProfileContainer &&
     activeProfileContainer.isConnected &&
+    document.body?.dataset?.vzPage === "profile" &&
     activeProfileContainer.querySelector("[data-vz-profile-root='1']")
   ) {
     void mountProfile(activeProfileContainer, {
@@ -702,7 +704,7 @@ function openFallbackCommentsSheet(entry, { user, savedProfile, onCountChange } 
     if (closed) return;
     closed = true;
     window.removeEventListener("keydown", onKey);
-    document.body?.classList?.remove("comments-open");
+    document.body?.classList?.remove("comments-open", "vz-comments-open");
     sheet.style.transition = "transform 180ms ease-in";
     sheet.style.transform = "translateY(100%)";
     setTimeout(() => {
@@ -1130,6 +1132,7 @@ function openProfileVideoModal(
     window.removeEventListener("vezlivo:route-change", onRouteChange);
     window.removeEventListener("vezlivo:engagement-updated", onModalEngagementUpdated);
     document.getElementById("vz-profile-comments-sheet")?.remove();
+    document.body?.classList?.remove("comments-open", "vz-comments-open");
     track.querySelectorAll("video").forEach((v) => {
       try {
         v.pause();
@@ -1138,7 +1141,12 @@ function openProfileVideoModal(
       } catch (_) {}
     });
     modal.remove();
-    if (navigateBack && fromActivity && typeof window.vezlivoNavigate === "function") {
+    if (
+      navigateBack &&
+      fromActivity &&
+      document.body?.dataset?.vzPage === "profile" &&
+      typeof window.vezlivoNavigate === "function"
+    ) {
       window.vezlivoNavigate("activity");
     }
   };
@@ -1690,6 +1698,11 @@ function stopBackgroundMediaForProfile(rootContainer = null) {
       }
     } catch (_) {}
   });
+  const nav = document.getElementById("main-nav");
+  if (nav instanceof HTMLElement) {
+    nav.style.display = "";
+    nav.classList.remove("hidden");
+  }
 }
 
 function buildDefaultAvatarUrl(key) {
@@ -2255,6 +2268,7 @@ export async function mountProfile(container, options = {}) {
   const isProfileStillActive = () =>
     mySeq === profileMountSeq &&
     container.isConnected &&
+    document.body?.dataset?.vzPage === "profile" &&
     Boolean(container.querySelector("[data-vz-profile-root='1']")) &&
     (!activeUid || !sessionState.uid || sessionState.uid === activeUid);
 
