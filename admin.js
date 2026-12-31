@@ -3,6 +3,7 @@
 
 import {
   adminRequest,
+  getBackendUrl,
   getStoredAuthToken,
   invalidateVideosCache,
   readStoredSession
@@ -77,6 +78,61 @@ function escapeHtml(value) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function sanitizeMediaUrl(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  if (/^https?:\/\//i.test(clean) || clean.startsWith("/")) {
+    return clean;
+  }
+  return "";
+}
+
+function resolveReportMedia(report, token) {
+  const directUrl = sanitizeMediaUrl(
+    report?.previewUrl ||
+      report?.preview_url ||
+      report?.mediaUrl ||
+      report?.media_url ||
+      report?.posterUrl ||
+      report?.poster_url ||
+      report?.thumbnailUrl ||
+      report?.thumbnail_url ||
+      report?.videoUrl ||
+      report?.video_url
+  );
+
+  const key = String(
+    report?.r2Key ||
+      report?.r2_key ||
+      report?.storageKey ||
+      report?.storage_key ||
+      report?.mediaKey ||
+      report?.media_key ||
+      report?.videoKey ||
+      report?.video_key ||
+      ""
+  )
+    .trim()
+    .replace(/^\/+/, "");
+
+  const base = String(getBackendUrl?.() || "").trim().replace(/\/+$/, "");
+  const proxyUrl =
+    !directUrl && key && base
+      ? `${base}/api/admin/media?key=${encodeURIComponent(key)}${
+          token ? `&token=${encodeURIComponent(token)}` : ""
+        }`
+      : "";
+
+  const url = directUrl || proxyUrl;
+  const kindRaw = String(report?.mediaKind || report?.media_kind || "").toLowerCase();
+  const isVideo =
+    kindRaw === "video" ||
+    /\.(mp4|mov|webm|m3u8)(\?|$)/i.test(url) ||
+    Boolean(report?.videoUrl || report?.video_url || report?.videoKey || report?.video_key);
+
+  return { url, key, isVideo };
 }
 
 export async function renderAdminProfilePanel({
@@ -161,8 +217,15 @@ export async function renderAdminProfilePanel({
                       : `
                         <div style="display:flex;flex-direction:column;gap:10px;">
                           ${reports
-                            .map(
-                              (r) => `
+                            .map((r) => {
+                              const media = resolveReportMedia(r, resolvedToken);
+                              const mediaBlock = media.url
+                                ? media.isVideo
+                                  ? `<video src="${escapeHtml(media.url)}" controls preload="metadata" playsinline style="width:100%;max-height:220px;border-radius:10px;background:#000;margin-bottom:8px;"></video>`
+                                  : `<img src="${escapeHtml(media.url)}" alt="Reported upload preview" loading="lazy" style="width:100%;max-height:220px;object-fit:cover;border-radius:10px;background:#f3f4f6;margin-bottom:8px;" />`
+                                : "";
+
+                              return `
                                 <article style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#fafafa;">
                                   <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;">
                                     <strong style="color:#111827;">${escapeHtml(r.reason || "Report")}</strong>
@@ -170,8 +233,10 @@ export async function renderAdminProfilePanel({
                                   </div>
                                   <div style="font-size:13px;color:#374151;margin-bottom:8px;">
                                     Post: <code>${escapeHtml(r.post_id || r.postId || "")}</code>
+                                    ${media.key ? ` · R2: <code>${escapeHtml(media.key)}</code>` : ""}
                                     ${r.details ? `— ${escapeHtml(r.details)}` : ""}
                                   </div>
+                                  ${mediaBlock}
                                   <div style="display:flex;flex-wrap:wrap;gap:6px;">
                                     <button type="button" data-action="resolve" data-report-id="${escapeHtml(r.id)}" style="padding:5px 10px;border-radius:8px;border:0;background:#059669;color:#fff;font-size:12px;cursor:pointer;">Resolve</button>
                                     <button type="button" data-action="dismiss" data-report-id="${escapeHtml(r.id)}" style="padding:5px 10px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#374151;font-size:12px;cursor:pointer;">Dismiss</button>
@@ -179,8 +244,8 @@ export async function renderAdminProfilePanel({
                                     <button type="button" data-action="ban_user" data-report-id="${escapeHtml(r.id)}" data-user-id="${escapeHtml(r.target_user_id || r.targetUserId || "")}" style="padding:5px 10px;border-radius:8px;border:0;background:#111827;color:#fff;font-size:12px;cursor:pointer;">Ban User</button>
                                   </div>
                                 </article>
-                              `
-                            )
+                              `;
+                            })
                             .join("")}
                         </div>
                       `
