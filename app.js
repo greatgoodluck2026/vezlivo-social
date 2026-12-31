@@ -219,7 +219,18 @@ const PAGES = {
     })
 };
 
+function ensureMainNavVisible() {
+  const nav = document.getElementById("main-nav");
+  if (!(nav instanceof HTMLElement)) return;
+  if (nav.style.display === "none") {
+    nav.style.display = "";
+  }
+  nav.classList.remove("hidden");
+  nav.removeAttribute("aria-hidden");
+}
+
 function setActiveNav(pageName, navButtons, visualPageName = pageName) {
+  ensureMainNavVisible();
   const navTarget =
     visualPageName === "public-profile" || visualPageName === "admin"
       ? "profile"
@@ -283,6 +294,7 @@ function closeStealthOverlay() {
   }
   removeMediaModalById("vz-stealth-media-modal");
   stealthReturnPage = null;
+  ensureMainNavVisible();
 }
 
 function getNotificationIcon(kind) {
@@ -477,6 +489,7 @@ document.addEventListener("DOMContentLoaded", () => {
   try {
     document.body.classList.toggle("vezlivo-native", isNativeApp());
     document.body.classList.add("vz-purple-theme");
+    ensureMainNavVisible();
 
     window.vezlivoRequireAuth = requireAuth;
     window.vezlivoForceLogout = () => {
@@ -505,6 +518,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       activePage = pageName;
+      document.body.dataset.vzPage = pageName;
       homeSessionActive = pageName === "home" && !document.hidden;
       setActiveNav(pageName, navButtons, visualNavPage);
 
@@ -524,6 +538,15 @@ document.addEventListener("DOMContentLoaded", () => {
         ...extraCtx,
         onNavigate: (targetPage) => navigateTo(targetPage)
       });
+
+      if (pageName === "home" && !document.hidden) {
+        requestAnimationFrame(() => {
+          if (seqAtStart === navigationSeq && activePage === "home" && !document.hidden) {
+            homeSessionActive = true;
+            window.dispatchEvent(new CustomEvent("vezlivo:page-shown", { detail: { page: "home" } }));
+          }
+        });
+      }
     };
 
     const remountNonHomeOrInitialPage = () => {
@@ -555,6 +578,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!stealth) {
         closeStealthOverlay();
         removeMediaModalById("vz-profile-video-modal");
+        document.body.classList.remove("vz-comments-open");
         pendingOpenItem = null;
         stealthReturnPage = null;
       }
@@ -586,7 +610,8 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
 
-      const returnPage = activePage === "public-profile" ? publicProfileTarget?.returnPage || "home" : activePage;
+      const returnPage =
+        activePage === "public-profile" ? publicProfileTarget?.returnPage || "home" : activePage;
       publicProfileTarget = { uid: targetUid, fallbackUser, returnPage };
 
       void navigateTo("public-profile", {
@@ -758,7 +783,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       const seq = ++navigationSeq;
-      if (activePage === "home") {
+      if (activePage === "home" && uidChanged) {
         stopActiveVideos(viewContainer, { unload: false });
         viewContainer.innerHTML = "";
       }
@@ -791,10 +816,12 @@ document.addEventListener("DOMContentLoaded", () => {
     window.addEventListener("vezlivo:create-closed", () => {
       if (activePage === "create") {
         activePage = "home";
+        document.body.dataset.vzPage = "home";
         setActiveNav("home", navButtons);
       }
       if (activePage === "home" && !document.hidden) {
         homeSessionActive = true;
+        window.dispatchEvent(new CustomEvent("vezlivo:page-shown", { detail: { page: "home" } }));
       }
     });
 
@@ -852,6 +879,7 @@ document.addEventListener("DOMContentLoaded", () => {
         silenceAllDocumentMedia({ unload: false });
       } else if (activePage === "home") {
         homeSessionActive = true;
+        window.dispatchEvent(new CustomEvent("vezlivo:page-shown", { detail: { page: "home" } }));
       }
     });
 
@@ -881,6 +909,7 @@ document.addEventListener("DOMContentLoaded", () => {
         publicProfileTarget = null;
         stealthReturnPage = null;
         activePage = "create";
+        document.body.dataset.vzPage = "create";
         homeSessionActive = false;
         setActiveNav("create", navButtons);
         stopActiveVideos(viewContainer, { unload: true });
