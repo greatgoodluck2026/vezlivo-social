@@ -75,6 +75,169 @@
     </nav>
   </div>
 
+  <!-- Bottom-Bar Watchdog (placed before app.js so boot mutations are captured) -->
+  <script>
+  (() => {
+    const KEY = "__vzNavWatchdog";
+    if (window[KEY]) return;
+
+    const events = [];
+    let banner = null;
+
+    const describeEl = (el) => {
+      if (!el) return null;
+      const cls = String(el.className || "").trim().split(/\s+/).filter(Boolean).slice(0, 3).join(".");
+      return `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""}${cls ? "." + cls : ""}`;
+    };
+
+    const ensureBanner = () => {
+      if (banner && banner.isConnected) return banner;
+      banner = document.createElement("div");
+      banner.id = "vz-nav-watchdog-banner";
+      banner.style.cssText =
+        "position:fixed;left:8px;right:8px;bottom:78px;z-index:999998;" +
+        "background:#7f1d1d;color:#fef2f2;border:1px solid #fca5a5;" +
+        "border-radius:8px;padding:6px 10px;font:11px/1.35 monospace;" +
+        "display:none;box-shadow:0 6px 20px rgba(0,0,0,.45);";
+      (document.body || document.documentElement).appendChild(banner);
+      return banner;
+    };
+
+    const record = (code, detail = {}) => {
+      const nav = document.getElementById("main-nav");
+      const shell = document.querySelector(".app-shell");
+      const rect = nav ? nav.getBoundingClientRect() : null;
+      const cs = nav ? getComputedStyle(nav) : null;
+      const shellCs = shell ? getComputedStyle(shell) : null;
+
+      let hit = null;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        const cx = Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
+        const cy = Math.min(window.innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
+        hit = document.elementFromPoint(cx, cy);
+      }
+
+      const coveredBy = hit && nav && hit !== nav && !nav.contains(hit) ? describeEl(hit) : null;
+      const entry = {
+        t: Math.round(performance.now()),
+        code,
+        page: document.body?.dataset?.vzPage || "",
+        navExists: Boolean(nav),
+        navInShell: Boolean(shell && nav && shell.contains(nav)),
+        navRect: rect ? { y: Math.round(rect.y), h: Math.round(rect.height), bottom: Math.round(rect.bottom) } : null,
+        viewportH: window.innerHeight,
+        navDisplay: cs?.display || null,
+        navVisibility: cs?.visibility || null,
+        navOpacity: cs?.opacity || null,
+        navPosition: cs?.position || null,
+        navZ: cs?.zIndex || null,
+        shellOverflowY: shellCs?.overflowY || null,
+        coveredBy,
+        overlayClasses: [
+          document.documentElement?.classList.contains("vz-comments-open") && "html.vz-comments-open",
+          document.documentElement?.classList.contains("comments-open") && "html.comments-open",
+          document.body?.classList.contains("vz-comments-open") && "body.vz-comments-open",
+          document.body?.classList.contains("comments-open") && "body.comments-open"
+        ].filter(Boolean),
+        stack: (new Error().stack || "").split("\n").slice(2, 6).map((s) => s.trim()),
+        ...detail
+      };
+
+      events.push(entry);
+      if (events.length > 60) events.shift();
+      console.error("[VZ_NAV_WATCHDOG]", code, entry);
+
+      const b = ensureBanner();
+      b.style.display = "block";
+      b.textContent =
+        `Nav issue: ${code}` +
+        (coveredBy ? ` | covered by ${coveredBy}` : "") +
+        (rect ? ` | rect=${Math.round(rect.y)}..${Math.round(rect.bottom)} (vh=${window.innerHeight})` : "") +
+        ` | run __vzNavWatchdog.dump()`;
+    };
+
+    const audit = (trigger) => {
+      const nav = document.getElementById("main-nav");
+      if (!nav) {
+        record(`MISSING_NAV:${trigger}`);
+        return;
+      }
+      const rect = nav.getBoundingClientRect();
+      const cs = getComputedStyle(nav);
+      const reasons = [];
+      if (nav.classList.contains("hidden")) reasons.push("class.hidden");
+      if (nav.hasAttribute("hidden")) reasons.push("attr.hidden");
+      if (cs.display === "none") reasons.push("display:none");
+      if (cs.visibility === "hidden") reasons.push("visibility:hidden");
+      if (Number(cs.opacity) === 0) reasons.push("opacity:0");
+      if (rect.height < 24) reasons.push(`height=${Math.round(rect.height)}`);
+      if (rect.top >= window.innerHeight || rect.bottom <= 0) {
+        reasons.push(`offscreen(${Math.round(rect.top)}..${Math.round(rect.bottom)})`);
+      }
+
+      let hit = null;
+      if (rect.width > 0 && rect.height > 0) {
+        const cx = Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
+        const cy = Math.min(window.innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
+        hit = document.elementFromPoint(cx, cy);
+      }
+      if (hit && hit !== nav && !nav.contains(hit)) {
+        reasons.push(`coveredBy:${describeEl(hit)}`);
+      }
+      if (
+        document.documentElement?.classList.contains("vz-comments-open") ||
+        document.body?.classList.contains("vz-comments-open") ||
+        document.body?.classList.contains("comments-open")
+      ) {
+        reasons.push("comments-open-class");
+      }
+
+      if (reasons.length) {
+        record(`${reasons.join(",")}:${trigger}`);
+      }
+    };
+
+    const origRemove = Element.prototype.remove;
+    Element.prototype.remove = function (...args) {
+      if (this && this.id === "main-nav") record("NAV_REMOVED");
+      return origRemove.apply(this, args);
+    };
+
+    const mo = new MutationObserver((muts) => {
+      for (const m of muts) {
+        const el = m.target instanceof Element ? m.target : null;
+        if (!el) continue;
+        if (el === document.documentElement || el === document.body || el.id === "main-nav" || el.classList.contains("app-shell")) {
+          audit(`mut:${el.id || el.tagName.toLowerCase()}:${m.attributeName || m.type}`);
+        }
+      }
+    });
+
+    document.addEventListener("DOMContentLoaded", () => {
+      mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
+      mo.observe(document.body, { attributes: true, attributeFilter: ["class", "style", "data-vz-page"] });
+      const shell = document.querySelector(".app-shell");
+      if (shell) mo.observe(shell, { attributes: true, childList: true, attributeFilter: ["class", "style"] });
+      const nav = document.getElementById("main-nav");
+      if (nav) mo.observe(nav, { attributes: true, attributeFilter: ["class", "style", "hidden", "aria-hidden"] });
+      audit("domcontentloaded");
+    }, { once: true });
+
+    window.addEventListener("popstate", () => setTimeout(() => audit("popstate"), 30));
+    window.addEventListener("vezlivo:page-shown", () => setTimeout(() => audit("page-shown"), 50));
+    setInterval(() => audit("poll"), 1200);
+
+    window[KEY] = {
+      events,
+      last: () => events[events.length - 1],
+      dump: () => (console.table(events.map(({ t, code, page, coveredBy, navDisplay, navRect }) => ({
+        t, code, page, coveredBy, display: navDisplay, rect: navRect && `${navRect.y}..${navRect.bottom}(h=${navRect.h})`
+      }))), events),
+      hideBanner: () => { if (banner) banner.style.display = "none"; }
+    };
+  })();
+  </script>
+
   <script type="module" src="./app.js?v=20"></script>
 
   <script>
