@@ -1,3 +1,9 @@
+import {
+  getBackendUrl,
+  getStoredAuthToken,
+  readStoredSession
+} from "./platform.js";
+
 export const VEZLIVO_SAFETY_STANDARDS = {
   title: "Vezlivo Safety Standards",
   tagline: "Our community. Our responsibility.",
@@ -192,7 +198,142 @@ function escapeHtml(str = "") {
     .replace(/"/g, "&quot;");
 }
 
-export function renderSafetyStandardsHTML(doc = VEZLIVO_SAFETY_STANDARDS) {
+function resolveAuthToken(explicitToken) {
+  if (explicitToken) return String(explicitToken).trim();
+  const stored = String(getStoredAuthToken?.() || "").trim();
+  if (stored) return stored;
+  const session = readStoredSession?.();
+  return String(session?.token || session?.idToken || "").trim();
+}
+
+export async function fetchMyModeration(token) {
+  const bearer = resolveAuthToken(token);
+  if (!bearer) return null;
+
+  const base = String(getBackendUrl?.() || "").trim().replace(/\/+$/, "");
+  const res = await fetch(`${base}/me/moderation`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${bearer}`
+    }
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.error || "Unable to load moderation history.");
+  }
+  return data;
+}
+
+function formatDate(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString();
+}
+
+export function renderModerationStatusHTML(moderation, errorMsg = "") {
+  if (errorMsg) {
+    return `
+      <section class="vs-status vs-status--error" style="padding:14px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;margin:12px 0;">
+        <strong>Moderation History</strong>
+        <div style="font-size:13px;margin-top:4px;">${escapeHtml(errorMsg)}</div>
+      </section>
+    `;
+  }
+
+  if (!moderation) {
+    return `
+      <section class="vs-status" style="padding:14px;border-radius:12px;background:#f9fafb;border:1px solid #e5e7eb;color:#4b5563;margin:12px 0;">
+        Sign in to view your private strikes, restrictions, and appeal status.
+      </section>
+    `;
+  }
+
+  const strikes = Number(moderation.strikes ?? 0);
+  const maxStrikes = Number(moderation.maxStrikes ?? 5);
+  const remaining = Number(
+    moderation.remainingStrikes ?? Math.max(0, maxStrikes - strikes)
+  );
+  const records = Array.isArray(moderation.records) ? moderation.records : [];
+  const appeals = Array.isArray(moderation.appeals) ? moderation.appeals : [];
+
+  const statusBadge = moderation.banned
+    ? `<span style="padding:2px 8px;border-radius:999px;background:#fee2e2;color:#991b1b;font-size:12px;font-weight:600;">Banned</span>`
+    : moderation.isMuted
+      ? `<span style="padding:2px 8px;border-radius:999px;background:#fef3c7;color:#92400e;font-size:12px;font-weight:600;">Restricted until ${escapeHtml(formatDate(moderation.mutedUntil))}</span>`
+      : `<span style="padding:2px 8px;border-radius:999px;background:#dcfce7;color:#166534;font-size:12px;font-weight:600;">Good standing</span>`;
+
+  const recordsHtml = records.length
+    ? `
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
+        ${records
+          .map(
+            (r) => `
+              <div style="padding:10px 12px;border-radius:10px;background:#fff;border:1px solid #e5e7eb;font-size:13px;">
+                <div style="display:flex;justify-content:space-between;gap:8px;">
+                  <strong>${escapeHtml(r.reason || "Policy enforcement")}</strong>
+                  <span style="font-size:12px;color:#6b7280;">${escapeHtml(r.status || "active")}</span>
+                </div>
+                <div style="font-size:12px;color:#4b5563;margin-top:4px;">
+                  Action: <code>${escapeHtml(r.actionTaken || "-")}</code>
+                  ${r.targetType ? ` · Target: <code>${escapeHtml(r.targetType)}</code>` : ""}
+                  ${r.createdAt ? ` · ${escapeHtml(formatDate(r.createdAt))}` : ""}
+                </div>
+                ${
+                  r.commentText
+                    ? `<blockquote style="margin:6px 0 0;padding:6px 10px;border-left:3px solid #9ca3af;background:#f9fafb;color:#374151;font-size:12px;">${escapeHtml(r.commentText)}</blockquote>`
+                    : ""
+                }
+              </div>
+            `
+          )
+          .join("")}
+      </div>
+    `
+    : `<div style="font-size:13px;color:#6b7280;margin-top:8px;">No strikes or warnings on your record.</div>`;
+
+  const appealsHtml = appeals.length
+    ? `
+      <div style="margin-top:14px;">
+        <div style="font-weight:600;font-size:13px;color:#111827;margin-bottom:6px;">Your Appeals</div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${appeals
+            .map(
+              (a) => `
+                <div style="padding:10px 12px;border-radius:10px;background:#fff;border:1px solid #e5e7eb;font-size:13px;">
+                  <div style="display:flex;justify-content:space-between;gap:8px;">
+                    <strong>${escapeHtml(a.reason || "Appeal")}</strong>
+                    <span style="font-size:12px;color:#6b7280;">${escapeHtml(a.status || "pending")}</span>
+                  </div>
+                  ${a.adminNote ? `<div style="font-size:12px;color:#374151;margin-top:4px;">Admin note: ${escapeHtml(a.adminNote)}</div>` : ""}
+                </div>
+              `
+            )
+            .join("")}
+        </div>
+      </div>
+    `
+    : "";
+
+  return `
+    <section class="vs-status" style="padding:16px;border-radius:14px;background:#f9fafb;border:1px solid #e5e7eb;margin:12px 0 18px;">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+        <div>
+          <div style="font-weight:700;font-size:15px;color:#111827;">Your Moderation Record</div>
+          <div style="font-size:13px;color:#4b5563;margin-top:2px;">
+            Strikes Total: <strong>${strikes} / ${maxStrikes}</strong> · <strong>${remaining}</strong> left before ban
+          </div>
+        </div>
+        ${statusBadge}
+      </div>
+      ${moderation.banReason ? `<div style="margin-top:8px;font-size:13px;color:#991b1b;">Reason: ${escapeHtml(moderation.banReason)}</div>` : ""}
+      ${recordsHtml}
+      ${appealsHtml}
+    </section>
+  `;
+}
+
+export function renderSafetyStandardsHTML(doc = VEZLIVO_SAFETY_STANDARDS, moderationSlotHtml = "") {
   const introHtml = doc.intro.map((p) => `<p class="vs-p">${escapeHtml(p)}</p>`).join("");
 
   const sectionsHtml = doc.sections
@@ -219,6 +360,7 @@ export function renderSafetyStandardsHTML(doc = VEZLIVO_SAFETY_STANDARDS) {
         <h2 class="vs-title">${escapeHtml(doc.title)}</h2>
         <p class="vs-tagline">${escapeHtml(doc.tagline)}</p>
       </header>
+      <div data-vs-moderation-slot>${moderationSlotHtml}</div>
       ${introHtml}
       ${sectionsHtml}
       <footer class="vs-footer">${escapeHtml(doc.footer)}</footer>
@@ -226,12 +368,16 @@ export function renderSafetyStandardsHTML(doc = VEZLIVO_SAFETY_STANDARDS) {
   `;
 }
 
-export function mountSafetyStandards(container, options = {}) {
+export async function mountSafetyStandards(container, options = {}) {
   const target =
     typeof container === "string" ? document.querySelector(container) : container;
   if (!target) return;
 
-  target.innerHTML = renderSafetyStandardsHTML(options.doc || VEZLIVO_SAFETY_STANDARDS);
+  const doc = options.doc || VEZLIVO_SAFETY_STANDARDS;
+  target.innerHTML = renderSafetyStandardsHTML(
+    doc,
+    options.moderation ? renderModerationStatusHTML(options.moderation) : ""
+  );
 
   if (options.searchInput) {
     const input =
@@ -247,13 +393,31 @@ export function mountSafetyStandards(container, options = {}) {
       });
     });
   }
+
+  if (options.loadModeration !== false) {
+    const slot = target.querySelector("[data-vs-moderation-slot]");
+    try {
+      const moderation = await fetchMyModeration(options.token);
+      if (slot && moderation) {
+        slot.innerHTML = renderModerationStatusHTML(moderation);
+      }
+    } catch (err) {
+      if (slot) {
+        slot.innerHTML = renderModerationStatusHTML(
+          null,
+          err?.message || "Unable to load moderation history."
+        );
+      }
+    }
+  }
 }
 
 if (typeof window !== "undefined") {
   window.VezlivoSafetyStandard = {
     VEZLIVO_SAFETY_STANDARDS,
+    fetchMyModeration,
+    renderModerationStatusHTML,
     renderSafetyStandardsHTML,
     mountSafetyStandards
   };
 }
-
