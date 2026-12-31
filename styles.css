@@ -3492,3 +3492,19 @@ body.vz-purple-theme [data-vz-profile-root="1"].vz-profile-mono {
 #vz-profile-video-modal .reel-right-rail {
   bottom: calc(28px + env(safe-area-inset-bottom, 0px));
 }
+
+/* Guardrail: keep #main-nav visible and anchored unless explicitly .hidden */
+#main-nav.bottom-nav:not(.hidden) {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  position: fixed !important;
+  bottom: 0 !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  width: 100% !important;
+  max-width: var(--shell-max-w) !important;
+  height: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)) !important;
+  z-index: 9000 !important;
+}
