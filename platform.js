@@ -9,9 +9,31 @@ const SESSION_STORAGE_KEYS = [
   "vz_session_user"
 ];
 
+const EXTRA_AUTH_KEYS = ["vezlivo_auth", "vezlivo_auth_user", "vz_auth_token"];
+const LOGGED_OUT_FLAG_KEY = "vezlivo_logged_out_v1";
 const AVATAR_VAULT_KEY = "vezlivo_avatar_vault_v1";
 const VIDEOS_CACHE_TTL_MS = 30000;
 const videosCache = new Map();
+
+function isExplicitlyLoggedOut() {
+  if (typeof window === "undefined") return false;
+  try {
+    return sessionStorage.getItem(LOGGED_OUT_FLAG_KEY) === "1";
+  } catch (_) {
+    return false;
+  }
+}
+
+function setExplicitLoggedOutFlag(loggedOut) {
+  if (typeof window === "undefined") return;
+  try {
+    if (loggedOut) {
+      sessionStorage.setItem(LOGGED_OUT_FLAG_KEY, "1");
+    } else {
+      sessionStorage.removeItem(LOGGED_OUT_FLAG_KEY);
+    }
+  } catch (_) {}
+}
 
 export function isNativeApp() {
   return Boolean(
@@ -199,6 +221,7 @@ export function getBackendUrl() {
 }
 
 export function getStoredAuthToken() {
+  if (isExplicitlyLoggedOut()) return "";
   const stored = readStoredSession();
   const fromSession = String(stored?.token || "").trim();
   if (fromSession) return fromSession;
@@ -217,6 +240,8 @@ export function getStoredAuthToken() {
 
 export function readStoredSession() {
   if (typeof window === "undefined") return null;
+  if (isExplicitlyLoggedOut()) return null;
+
   for (const key of SESSION_STORAGE_KEYS) {
     for (const store of [localStorage, sessionStorage]) {
       try {
@@ -274,11 +299,21 @@ export function readStoredSession() {
   return null;
 }
 
-export function writeStoredSession(session = {}) {
+export function writeStoredSession(session = null) {
   if (typeof window === "undefined") return;
-  const existing = readStoredSession() || {};
+  if (!session || typeof session !== "object") {
+    clearStoredSession();
+    return;
+  }
+
+  const wasLoggedOut = isExplicitlyLoggedOut();
+  const existing = wasLoggedOut ? {} : readStoredSession() || {};
+
   const uid = String(
     session.uid || session.user?.uid || session.profile?.uid || existing.uid || ""
+  ).trim();
+  const token = String(
+    session.token || session.user?.token || (wasLoggedOut ? "" : existing.token) || ""
   ).trim();
   const email = String(session.email || session.user?.email || existing.email || "")
     .trim()
@@ -286,6 +321,13 @@ export function writeStoredSession(session = {}) {
   const handle = String(
     session.handle || session.user?.handle || session.profile?.handle || existing.handle || ""
   ).trim();
+
+  if (!uid && !token && !email) {
+    clearStoredSession();
+    return;
+  }
+
+  setExplicitLoggedOutFlag(false);
 
   const vaulted = readVaultedAvatar({ uid, email, handle });
   const avatarKey = String(
@@ -314,7 +356,7 @@ export function writeStoredSession(session = {}) {
     ...existing,
     ...session,
     uid,
-    token: String(session.token || session.user?.token || existing.token || "").trim(),
+    token,
     email,
     handle,
     avatar: incomingAvatar,
@@ -345,13 +387,14 @@ export function writeStoredSession(session = {}) {
 
 export function clearStoredSession() {
   if (typeof window === "undefined") return;
-  for (const key of [...SESSION_STORAGE_KEYS, "vezlivo_auth", "vz_auth_token"]) {
+  for (const key of [...SESSION_STORAGE_KEYS, ...EXTRA_AUTH_KEYS]) {
     for (const store of [localStorage, sessionStorage]) {
       try {
         store?.removeItem(key);
       } catch (_) {}
     }
   }
+  setExplicitLoggedOutFlag(true);
   try {
     window.__VEZLIVO_UID__ = "";
     window.__VEZLIVO_AUTH_TOKEN__ = "";
@@ -372,13 +415,14 @@ export async function backendRequest(
     headers["Content-Type"] = "application/json";
   }
 
-  const stored = readStoredSession();
+  const loggedOut = isExplicitlyLoggedOut();
+  const stored = loggedOut ? null : readStoredSession();
   const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
-  const effectiveUid = String(uid || stored?.uid || "").trim();
+  const effectiveUid = String(uid || (loggedOut ? "" : stored?.uid) || "").trim();
 
   if (effectiveToken) {
     headers["Authorization"] = `Bearer ${effectiveToken}`;
-  } else if (effectiveUid) {
+  } else if (effectiveUid && !loggedOut) {
     headers["X-User-Id"] = effectiveUid;
   }
 
@@ -430,12 +474,12 @@ export function adminRequest(
 }
 
 export async function hydrateAccountSession({ uid, token, timeoutMs = 25000 } = {}) {
-  const stored = readStoredSession();
-  if (!stored) return null;
+  if (isExplicitlyLoggedOut() && !token) return null;
 
-  const effectiveUid = String(uid || stored.uid || "").trim();
-  const effectiveToken = String(token || stored.token || "").trim();
-  if (!effectiveUid && !effectiveToken) return stored;
+  const stored = readStoredSession();
+  const effectiveUid = String(uid || stored?.uid || "").trim();
+  const effectiveToken = String(token || stored?.token || "").trim();
+  if (!effectiveUid && !effectiveToken) return null;
 
   try {
     const me = await fetchMeBackend({ uid: effectiveUid, token: effectiveToken, timeoutMs });
@@ -443,11 +487,11 @@ export async function hydrateAccountSession({ uid, token, timeoutMs = 25000 } = 
     const meProfile = me?.profile && typeof me.profile === "object" ? me.profile : {};
 
     const resolvedUid = String(meUser.uid || meProfile.uid || me?.uid || effectiveUid).trim();
-    const resolvedEmail = String(meUser.email || meProfile.email || me?.email || stored.email || "")
+    const resolvedEmail = String(meUser.email || meProfile.email || me?.email || stored?.email || "")
       .trim()
       .toLowerCase();
     const resolvedHandle = String(
-      meUser.handle || meProfile.handle || me?.handle || stored.handle || ""
+      meUser.handle || meProfile.handle || me?.handle || stored?.handle || ""
     ).trim();
 
     const vaulted = readVaultedAvatar({
@@ -460,7 +504,7 @@ export async function hydrateAccountSession({ uid, token, timeoutMs = 25000 } = 
       me?.avatarKey ||
         meUser.avatarKey ||
         meProfile.avatarKey ||
-        stored.avatarKey ||
+        stored?.avatarKey ||
         vaulted.avatarKey ||
         ""
     ).trim();
@@ -469,8 +513,8 @@ export async function hydrateAccountSession({ uid, token, timeoutMs = 25000 } = 
       extractAvatarUrl(me) ||
       extractAvatarUrl(meUser) ||
       extractAvatarUrl(meProfile) ||
-      stored.avatarUrl ||
-      stored.avatar ||
+      stored?.avatarUrl ||
+      stored?.avatar ||
       vaulted.avatarUrl ||
       (avatarKey ? buildAvatarUrlFromKey(avatarKey) : "");
 
@@ -479,12 +523,12 @@ export async function hydrateAccountSession({ uid, token, timeoutMs = 25000 } = 
       me?.updatedAt ||
       meUser.avatarUpdatedAt ||
       meProfile.avatarUpdatedAt ||
-      stored.avatarUpdatedAt ||
+      stored?.avatarUpdatedAt ||
       vaulted.avatarUpdatedAt ||
       "";
 
     const merged = {
-      ...stored,
+      ...(stored || {}),
       ...meProfile,
       ...meUser,
       uid: resolvedUid,
@@ -633,16 +677,21 @@ export async function logoutAccount({ token, timeoutMs = 10000 } = {}) {
       }
     );
   }
-  const effectiveToken = String(token || stored?.token || "").trim();
+  const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
   try {
-    await backendRequest("/auth/logout", {
-      method: "POST",
-      token: effectiveToken,
-      timeoutMs
-    });
+    if (effectiveToken) {
+      await backendRequest("/auth/logout", {
+        method: "POST",
+        token: effectiveToken,
+        timeoutMs
+      });
+    }
   } catch (_) {}
   invalidateVideosCache();
   clearStoredSession();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("vezlivo:account-logged-out"));
+  }
 }
 
 export async function fetchMeBackend({ uid, token, timeoutMs = 25000 } = {}) {
