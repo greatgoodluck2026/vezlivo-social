@@ -1,17 +1,36 @@
 // admin.js (frontend root — not under src/)
 // Replaces the Profile "Videos" panel with a Reports & Moderation console for admins.
 
-const API_BASE = "https://vezlivo-api.vezlivo-api.workers.dev";
+import { getBackendUrl, getStoredAuthToken, readStoredSession } from "./platform.js";
+
+const FALLBACK_API_BASE = "https://vezlive-backend.vezlivo-api.workers.dev";
 const OWNER_EMAILS = new Set(["greatgoodluckp@gmail.com"]);
 
 export function normalizeEmail(email) {
   return String(email || "").trim().toLowerCase();
 }
 
+function getApiBase() {
+  const fromPlatform = String(getBackendUrl?.() || "").trim().replace(/\/+$/, "");
+  if (fromPlatform && !fromPlatform.includes("zlivo-social.")) {
+    return fromPlatform;
+  }
+  return FALLBACK_API_BASE;
+}
+
+function resolveToken(sessionToken) {
+  if (sessionToken) return String(sessionToken).trim();
+  const storedToken = String(getStoredAuthToken?.() || "").trim();
+  if (storedToken) return storedToken;
+  const session = readStoredSession?.();
+  return String(session?.token || session?.idToken || "").trim();
+}
+
 function getHeaders(sessionToken) {
   const headers = { "Content-Type": "application/json" };
-  if (sessionToken) {
-    headers.Authorization = `Bearer ${sessionToken}`;
+  const token = resolveToken(sessionToken);
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
   return headers;
 }
@@ -19,11 +38,12 @@ function getHeaders(sessionToken) {
 export async function isAdminAccount(email, sessionToken) {
   const normalized = normalizeEmail(email);
   if (!normalized) return false;
+  const token = resolveToken(sessionToken);
 
   try {
     const res = await fetch(
-      `${API_BASE}/api/admin/me?email=${encodeURIComponent(normalized)}`,
-      { headers: getHeaders(sessionToken) }
+      `${getApiBase()}/api/admin/me?email=${encodeURIComponent(normalized)}`,
+      { headers: getHeaders(token) }
     );
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
@@ -35,14 +55,14 @@ export async function isAdminAccount(email, sessionToken) {
     // Fall back to owner allowlist check only when authenticated
   }
 
-  return Boolean(sessionToken) && OWNER_EMAILS.has(normalized);
+  return Boolean(token) && OWNER_EMAILS.has(normalized);
 }
 
 export async function addAdminByEmail(email, sessionToken) {
   const normalized = normalizeEmail(email);
   if (!normalized) throw new Error("Enter a valid email address.");
 
-  const res = await fetch(`${API_BASE}/api/admin/admins`, {
+  const res = await fetch(`${getApiBase()}/api/admin/admins`, {
     method: "POST",
     headers: getHeaders(sessionToken),
     body: JSON.stringify({ email: normalized }),
@@ -53,7 +73,7 @@ export async function addAdminByEmail(email, sessionToken) {
 
 export async function getAdminReports(status = "open", sessionToken) {
   const res = await fetch(
-    `${API_BASE}/api/admin/reports?status=${encodeURIComponent(status)}`,
+    `${getApiBase()}/api/admin/reports?status=${encodeURIComponent(status)}`,
     { headers: getHeaders(sessionToken) }
   );
   if (!res.ok) throw new Error(`Failed to fetch reports (${res.status})`);
@@ -62,7 +82,7 @@ export async function getAdminReports(status = "open", sessionToken) {
 }
 
 export async function sendAdminAction(payload, sessionToken) {
-  const res = await fetch(`${API_BASE}/api/admin/actions`, {
+  const res = await fetch(`${getApiBase()}/api/admin/actions`, {
     method: "POST",
     headers: getHeaders(sessionToken),
     body: JSON.stringify(payload),
@@ -88,7 +108,8 @@ export async function renderAdminProfilePanel({
 }) {
   if (!container) return false;
 
-  const allowed = await isAdminAccount(email, sessionToken);
+  const resolvedToken = resolveToken(sessionToken);
+  const allowed = await isAdminAccount(email, resolvedToken);
   if (!allowed) return false;
 
   let activeStatus = "open";
@@ -199,14 +220,14 @@ export async function renderAdminProfilePanel({
     });
 
     const form = container.querySelector("[data-add-admin]");
-    const input = container.querySelector("[data-invite-input]");
+    const input = /** @type {HTMLInputElement | null} */ (container.querySelector("[data-invite-input]"));
     input?.addEventListener("input", (e) => {
-      inviteEmail = e.target.value;
+      inviteEmail = /** @type {HTMLInputElement} */ (e.target).value;
     });
     form?.addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
-        await addAdminByEmail(inviteEmail, sessionToken);
+        await addAdminByEmail(inviteEmail, resolvedToken);
         toast(`Added ${normalizeEmail(inviteEmail)} as admin.`);
         inviteEmail = "";
         paint();
@@ -224,7 +245,7 @@ export async function renderAdminProfilePanel({
 
     container.querySelectorAll("[data-action]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        btn.disabled = true;
+        /** @type {HTMLButtonElement} */ (btn).disabled = true;
         try {
           await sendAdminAction(
             {
@@ -233,7 +254,7 @@ export async function renderAdminProfilePanel({
               postId: btn.getAttribute("data-post-id") || undefined,
               targetUserId: btn.getAttribute("data-user-id") || undefined,
             },
-            sessionToken
+            resolvedToken
           );
           toast("Action applied.");
           await load();
@@ -251,7 +272,7 @@ export async function renderAdminProfilePanel({
     error = "";
     paint();
     try {
-      reports = await getAdminReports(activeStatus, sessionToken);
+      reports = await getAdminReports(activeStatus, resolvedToken);
     } catch (err) {
       error = err?.message || "Unable to load reports.";
       reports = [];
@@ -269,7 +290,7 @@ export async function mountAdmin(container, ctx = {}) {
   if (!container) return false;
   const session = ctx?.currentUser || {};
   const email = session.email || ctx?.email || "";
-  const sessionToken = session.token || ctx?.sessionToken || "";
+  const sessionToken = resolveToken(session.token || ctx?.sessionToken || "");
 
   const mounted = await renderAdminProfilePanel({
     container,
