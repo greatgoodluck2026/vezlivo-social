@@ -328,6 +328,27 @@ function resolveUserUid(user) {
   ).trim();
 }
 
+function getAppealForStrike(record, appeals = []) {
+  const recId = String(record?.id ?? record?.recordId ?? record?.record_id ?? "").trim();
+  const recTarget = String(record?.targetId ?? record?.target_id ?? "").trim();
+
+  return (
+    appeals.find((a) => {
+      const aRecId = String(a?.recordId ?? a?.record_id ?? "").trim();
+      return recId && aRecId === recId;
+    }) ||
+    appeals.find((a) => {
+      const aTarget = String(a?.targetId ?? a?.target_id ?? "").trim();
+      return recId && aTarget === recId;
+    }) ||
+    appeals.find((a) => {
+      const aTarget = String(a?.targetId ?? a?.target_id ?? "").trim();
+      return recTarget && aTarget === recTarget;
+    }) ||
+    null
+  );
+}
+
 function normalizeModerationRecord(raw, user) {
   const previewRaw = window.__vzPreviewStrikes;
   const previewStrikes =
@@ -524,23 +545,57 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
 
   const recordRows = mod.records.length
     ? mod.records
-        .map((rec) => {
+        .map((rec, idx) => {
           const status = String(rec.status || "active").toLowerCase();
           const badgeBg = status === "expired" ? "#f1f5f9" : "#fef2f2";
           const badgeColor = status === "expired" ? "#475569" : "#dc2626";
           const commentText = rec.commentText || rec.comment_text || "";
           const createdAt = rec.createdAt || rec.created_at;
           const expiresAt = rec.expiresAt || rec.expires_at;
+          const recId = String(rec.id ?? rec.recordId ?? rec.record_id ?? idx);
+          const recTargetType = String(rec.targetType ?? rec.target_type ?? "account");
+          const recTargetId = String(rec.targetId ?? rec.target_id ?? recId);
+
+          const matchedAppeal = getAppealForStrike(rec, mod.appeals);
+          const appealStatus = String(matchedAppeal?.status || "").toLowerCase();
+
+          let appealActionHtml = "";
+          if (appealStatus === "pending") {
+            appealActionHtml = `<span style="padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;background:#fef3c7;color:#92400e;border:1px solid #fde68a;">In Progress</span>`;
+          } else if (appealStatus === "approved") {
+            appealActionHtml = `<span style="padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;background:#dcfce7;color:#166534;border:1px solid #86efac;">Approved</span>`;
+          } else if (appealStatus === "rejected") {
+            appealActionHtml = `<span style="padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;">Rejected</span>`;
+          } else if (status !== "expired") {
+            appealActionHtml = `
+              <button
+                type="button"
+                data-appeal-strike="${escapeHtml(recId)}"
+                data-target-type="${escapeHtml(recTargetType)}"
+                data-target-id="${escapeHtml(recTargetId)}"
+                data-strike-reason="${escapeHtml(rec.reason || "Safety Violation")}"
+                style="padding:4px 12px;border-radius:999px;border:1px solid #cbd5e1;background:#ffffff;color:#0f172a;font-size:11px;font-weight:700;cursor:pointer;"
+              >
+                Appeal
+              </button>
+            `;
+          }
+
           return `
             <div style="padding:12px 0;border-bottom:1px solid #f1f5f9;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                 <strong style="font-size:14px;color:#0f172a;">${escapeHtml(rec.reason || "Safety Violation")}</strong>
-                <span style="font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:${badgeBg};color:${badgeColor};">${escapeHtml(rec.status || "Active")}</span>
+                <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                  <span style="font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:${badgeBg};color:${badgeColor};">${escapeHtml(rec.status || "Active")}</span>
+                </div>
               </div>
               ${commentText ? `<div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:#f8fafc;color:#334155;font-size:12px;">Reported comment: "${escapeHtml(commentText)}"</div>` : ""}
-              <div style="margin-top:6px;display:flex;justify-content:space-between;font-size:11px;color:#64748b;">
-                <span>${escapeHtml(formatDateShort(createdAt))}</span>
-                <span>${expiresAt ? `Clears ${escapeHtml(formatDateShort(expiresAt))}` : "Permanent record unless appealed"}</span>
+              <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:#64748b;">
+                <div>
+                  <span>${escapeHtml(formatDateShort(createdAt))}</span>
+                  <span style="margin-left:8px;">${expiresAt ? `Clears ${escapeHtml(formatDateShort(expiresAt))}` : "Permanent record unless appealed"}</span>
+                </div>
+                ${appealActionHtml}
               </div>
             </div>
           `;
@@ -575,7 +630,7 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
                   data-appeal-video-id="${escapeHtml(id)}"
                   data-appeal-video-title="${escapeHtml(title)}"
                   style="border:none;border-radius:999px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;flex-shrink:0;background:${pending ? "#fef9c3" : "#991b1b"};color:${pending ? "#a16207" : "#ffffff"};"
-                >${pending ? "Appeal pending" : "Appeal video"}</button>
+                >${pending ? "In Progress" : "Appeal video"}</button>
               </div>
             `;
           })
@@ -596,11 +651,12 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
             const tType = String(ap.targetType ?? ap.target_type ?? "").toLowerCase();
             const tId = String(ap.targetId ?? ap.target_id ?? "").trim();
             const targetTag = tType === "video" && tId ? ` [Video ${escapeHtml(tId)}]` : "";
+            const badgeText = st === "pending" ? "In Progress" : ap.status || "pending";
             return `
               <div style="padding:10px 0;border-bottom:1px solid #f1f5f9;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                   <span style="font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(ap.reason || "Appeal")}${targetTag}</span>
-                  <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:${bg};color:${fg};">${escapeHtml(ap.status || "pending")}</span>
+                  <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:${bg};color:${fg};flex-shrink:0;">${escapeHtml(badgeText)}</span>
                 </div>
                 ${ap.adminNote || ap.admin_note ? `<div style="font-size:12px;color:#475569;margin-top:4px;">Note: ${escapeHtml(ap.adminNote || ap.admin_note)}</div>` : ""}
                 <div style="font-size:11px;color:#64748b;margin-top:4px;">${escapeHtml(formatDateShort(ap.createdAt || ap.created_at))}</div>
@@ -618,7 +674,9 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
         <div style="font-size:14px;font-weight:800;color:#0f172a;">${
           appealState.targetType === "video" && appealState.targetId
             ? `Appeal Restricted Video (${escapeHtml(appealState.targetId)})`
-            : "Submit an Appeal"
+            : appealState.recordId
+              ? `Appeal Strike (${escapeHtml(appealState.targetLabel || appealState.recordId)})`
+              : "Submit an Appeal"
         }</div>
         <div style="font-size:12px;color:#475569;">Explain why the video restriction or account action was a mistake.</div>
         <textarea id="vz-appeal-reason" rows="4" required placeholder="Explain what happened or attach context..." style="width:100%;border:1px solid #cbd5e1;border-radius:12px;padding:12px;font-size:14px;line-height:1.45;color:#0f172a;background:#ffffff;box-sizing:border-box;outline:none;"></textarea>
@@ -749,7 +807,7 @@ export function mountSettings(container, options = {}) {
 
   let activeSubView = null;
   let statusMessage = "";
-  let appealState = { open: false, message: "", targetType: "account", targetId: "", targetLabel: "" };
+  let appealState = { open: false, message: "", targetType: "account", targetId: "", targetLabel: "", recordId: "" };
   let appealPreviewUrl = "";
   let moderationFetchedForUid = "";
 
@@ -1245,7 +1303,7 @@ export function mountSettings(container, options = {}) {
         resetAppealPreview();
         setBottomNavHiddenForKeyboard(false);
         activeSubView = null;
-        appealState = { open: false, message: "", targetType: "account", targetId: "", targetLabel: "" };
+        appealState = { open: false, message: "", targetType: "account", targetId: "", targetLabel: "", recordId: "" };
         statusMessage = "";
         render();
       });
@@ -1275,7 +1333,27 @@ export function mountSettings(container, options = {}) {
       container.querySelectorAll("[data-open-appeal-box]").forEach((btn) => {
         btn.addEventListener("click", () => {
           resetAppealPreview();
-          appealState = { open: true, message: "", targetType: "account", targetId: "", targetLabel: "" };
+          appealState = { open: true, message: "", targetType: "account", targetId: "", targetLabel: "", recordId: "" };
+          render();
+          focusAppealForm();
+        });
+      });
+
+      container.querySelectorAll("[data-appeal-strike]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const recordId = btn.getAttribute("data-appeal-strike") || "";
+          const targetType = btn.getAttribute("data-target-type") || "account";
+          const targetId = btn.getAttribute("data-target-id") || recordId;
+          const targetLabel = btn.getAttribute("data-strike-reason") || recordId;
+          resetAppealPreview();
+          appealState = {
+            open: true,
+            message: "",
+            targetType,
+            targetId,
+            targetLabel,
+            recordId
+          };
           render();
           focusAppealForm();
         });
@@ -1291,7 +1369,8 @@ export function mountSettings(container, options = {}) {
             message: `Appealing restricted video: ${targetId}`,
             targetType: "video",
             targetId,
-            targetLabel
+            targetLabel,
+            recordId: ""
           };
           render();
           focusAppealForm();
@@ -1334,7 +1413,7 @@ export function mountSettings(container, options = {}) {
       container.querySelector("#vz-appeal-cancel")?.addEventListener("click", () => {
         resetAppealPreview(fileEl);
         setBottomNavHiddenForKeyboard(false);
-        appealState = { open: false, message: "", targetType: "account", targetId: "", targetLabel: "" };
+        appealState = { open: false, message: "", targetType: "account", targetId: "", targetLabel: "", recordId: "" };
         render();
       });
 
@@ -1348,14 +1427,20 @@ export function mountSettings(container, options = {}) {
         const token = String(getStoredAuthToken?.() || user?.token || "").trim();
         const file = fileEl?.files?.[0] || null;
         const isVideoAppeal = appealState.targetType === "video" && appealState.targetId;
+        const isStrikeAppeal = Boolean(appealState.recordId);
 
         try {
           if (base && token) {
             const fd = new FormData();
             fd.append("reason", reason);
-            if (isVideoAppeal) {
-              fd.append("targetType", "video");
+            if (appealState.targetType) {
+              fd.append("targetType", appealState.targetType);
+            }
+            if (appealState.targetId) {
               fd.append("targetId", appealState.targetId);
+            }
+            if (isStrikeAppeal) {
+              fd.append("recordId", appealState.recordId);
             }
             if (file) fd.append("evidence", file);
             const res = await fetch(`${base}/me/appeals`, {
@@ -1373,8 +1458,9 @@ export function mountSettings(container, options = {}) {
               id: created?.id || String(Date.now()),
               reason,
               status: "pending",
-              targetType: isVideoAppeal ? "video" : "account",
-              targetId: isVideoAppeal ? appealState.targetId : "",
+              targetType: isVideoAppeal ? "video" : appealState.targetType || "account",
+              targetId: appealState.targetId || "",
+              recordId: appealState.recordId || "",
               createdAt: Date.now()
             };
             sessionModeration = {
@@ -1394,9 +1480,12 @@ export function mountSettings(container, options = {}) {
           resetAppealPreview(fileEl);
           setBottomNavHiddenForKeyboard(false);
           appealState = {
-            ...appealState,
-            open: true,
-            message: "Appeal submitted for manual review. You will see updates in your pinned safety notifications."
+            open: false,
+            message: "Appeal submitted for manual review. Status is now In Progress.",
+            targetType: "account",
+            targetId: "",
+            targetLabel: "",
+            recordId: ""
           };
           render();
         } catch (_) {
