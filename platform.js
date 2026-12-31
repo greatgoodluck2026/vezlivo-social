@@ -422,6 +422,13 @@ export async function backendRequest(
   }
 }
 
+export function adminRequest(
+  path,
+  { method = "GET", body, uid, token, timeoutMs = 25000 } = {}
+) {
+  return backendRequest(path, { method, body, uid, token, timeoutMs });
+}
+
 export async function hydrateAccountSession({ uid, token, timeoutMs = 25000 } = {}) {
   const stored = readStoredSession();
   if (!stored) return null;
