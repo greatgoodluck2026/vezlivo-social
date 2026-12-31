@@ -1,5 +1,5 @@
 // admin.js (frontend root — not under src/)
-// Replaces the Profile "Videos" panel with a Reports & Moderation console for admins.
+// Replaces the Profile "Videos" panel with a Reports, Appeals & Moderation console for admins.
 
 import {
   adminRequest,
@@ -11,8 +11,8 @@ import {
 
 const OWNER_EMAILS = new Set(["greatgoodluckp@gmail.com"]);
 
-const MODERATION_OPTIONS = [
-  { value: "resolve", label: "Resolve (No penalty)" },
+const REPORT_MODERATION_OPTIONS = [
+  { value: "resolve", label: "Resolve & clear issue" },
   { value: "dismiss", label: "Dismiss (False / fake report)" },
   { value: "warn_user", label: "Warn user" },
   { value: "restrict_video", label: "Restrict this video" },
@@ -21,6 +21,13 @@ const MODERATION_OPTIONS = [
   { value: "restrict_liking", label: "Restrict liking" },
   { value: "delete_post", label: "Delete post" },
   { value: "ban_user", label: "Ban account (permanent)" }
+];
+
+const APPEAL_MODERATION_OPTIONS = [
+  { value: "approve_appeal", label: "Approve appeal & lift restriction" },
+  { value: "clear_restrictions", label: "Clear all restrictions on user/video" },
+  { value: "reject_appeal", label: "Reject appeal (keep restriction)" },
+  { value: "shorten_restriction", label: "Shorten restriction duration" }
 ];
 
 const DURATION_OPTIONS = [
@@ -75,19 +82,59 @@ export async function addAdminByEmail(email, sessionToken) {
 }
 
 export async function getAdminReports(status = "open", sessionToken) {
+  const token = resolveToken(sessionToken);
+  if (status === "appeals") {
+    try {
+      const data = await adminRequest("/api/admin/appeals?status=open", {
+        method: "GET",
+        token
+      });
+      if (Array.isArray(data?.appeals)) {
+        return data.appeals.map((a) => ({ ...a, _kind: "appeal" }));
+      }
+    } catch {
+      // Fallback if backend exposes appeals inside /api/admin/reports?status=appeals
+    }
+  }
+
   const data = await adminRequest(
     `/api/admin/reports?status=${encodeURIComponent(status)}`,
-    { method: "GET", token: resolveToken(sessionToken) }
+    { method: "GET", token }
   );
-  return Array.isArray(data?.reports) ? data.reports : [];
+  const list = Array.isArray(data?.reports)
+    ? data.reports
+    : Array.isArray(data?.appeals)
+      ? data.appeals
+      : [];
+  return list.map((item) => ({
+    ...item,
+    _kind: status === "appeals" || item?.appeal_id || item?.appealId ? "appeal" : "report"
+  }));
 }
 
 export async function sendAdminAction(payload, sessionToken) {
-  const data = await adminRequest("/api/admin/actions", {
-    method: "POST",
-    token: resolveToken(sessionToken),
-    body: payload
-  });
+  const token = resolveToken(sessionToken);
+  const endpoint =
+    payload?.kind === "appeal" ? "/api/admin/appeals/actions" : "/api/admin/actions";
+
+  let data;
+  try {
+    data = await adminRequest(endpoint, {
+      method: "POST",
+      token,
+      body: payload
+    });
+  } catch (err) {
+    if (payload?.kind === "appeal" && (err?.status === 404 || err?.status === 405)) {
+      data = await adminRequest("/api/admin/actions", {
+        method: "POST",
+        token,
+        body: payload
+      });
+    } else {
+      throw err;
+    }
+  }
   invalidateVideosCache();
   return data;
 }
@@ -194,13 +241,14 @@ function resolveReportMedia(report, token) {
   return { url, key, isVideo, isScreenshot };
 }
 
-function buildActionPayload({ report, action, durationHours, reason }) {
-  const postId = report?.post_id || report?.postId || undefined;
+function buildActionPayload({ item, action, durationHours, reason }) {
+  const isAppeal = item?._kind === "appeal";
+  const postId = item?.post_id || item?.postId || item?.video_id || item?.videoId || undefined;
   const targetUserId =
-    report?.target_user_id ||
-    report?.targetUserId ||
-    report?.user_id ||
-    report?.userId ||
+    item?.target_user_id ||
+    item?.targetUserId ||
+    item?.user_id ||
+    item?.userId ||
     undefined;
 
   const hours = Number.isFinite(Number(durationHours)) ? Number(durationHours) : 24;
@@ -215,8 +263,12 @@ function buildActionPayload({ report, action, durationHours, reason }) {
   };
 
   return {
-    reportId: report?.id,
+    kind: isAppeal ? "appeal" : "report",
+    reportId: isAppeal ? undefined : item?.id,
+    appealId: isAppeal ? item?.appeal_id || item?.appealId || item?.id : undefined,
     action,
+    liftRestriction:
+      action === "approve_appeal" || action === "clear_restrictions" || action === "resolve",
     restrictionType: restrictionMap[action] || null,
     durationHours: action === "ban_user" ? null : hours,
     expiresAt: action === "ban_user" ? null : expiresAt,
@@ -247,13 +299,12 @@ export async function renderAdminProfilePanel({
   let inviteEmail = "";
   let lightboxUrl = "";
 
-  // Per-report draft state so selections survive re-renders
   const drafts = new Map();
-  const getDraft = (reportId) => {
-    const key = String(reportId ?? "");
+  const getDraft = (item) => {
+    const key = `${item?._kind || "report"}:${String(item?.id ?? "")}`;
     if (!drafts.has(key)) {
       drafts.set(key, {
-        action: "restrict_video",
+        action: item?._kind === "appeal" ? "approve_appeal" : "resolve",
         durationHours: 24,
         reason: ""
       });
@@ -266,6 +317,13 @@ export async function renderAdminProfilePanel({
   };
 
   const paint = () => {
+    const tabs = [
+      { id: "open", label: "Open" },
+      { id: "appeals", label: "Appeals" },
+      { id: "resolved", label: "Resolved" },
+      { id: "dismissed", label: "Dismissed" }
+    ];
+
     container.innerHTML = `
       <section data-vezlivo-admin="1" style="padding:16px;border-radius:16px;background:#fff;border:1px solid #e5e7eb;text-align:left;">
         <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;margin-bottom:12px;">
@@ -301,12 +359,12 @@ export async function renderAdminProfilePanel({
               </div>
             `
             : `
-              <div style="display:flex;gap:8px;margin-bottom:12px;">
-                ${["open", "resolved", "dismissed"]
+              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+                ${tabs
                   .map(
-                    (status) => `
-                      <button type="button" data-status="${status}" style="padding:6px 12px;border-radius:999px;border:1px solid #d1d5db;background:${activeStatus === status ? "#111827" : "#fff"};color:${activeStatus === status ? "#fff" : "#374151"};font-size:13px;cursor:pointer;">
-                        ${status[0].toUpperCase() + status.slice(1)}
+                    (tab) => `
+                      <button type="button" data-status="${tab.id}" style="padding:6px 12px;border-radius:999px;border:1px solid #d1d5db;background:${activeStatus === tab.id ? "#111827" : "#fff"};color:${activeStatus === tab.id ? "#fff" : "#374151"};font-size:13px;cursor:pointer;">
+                        ${tab.label}
                       </button>
                     `
                   )
@@ -315,22 +373,27 @@ export async function renderAdminProfilePanel({
 
               ${
                 loading
-                  ? `<div style="padding:24px;text-align:center;color:#6b7280;">Loading reports...</div>`
+                  ? `<div style="padding:24px;text-align:center;color:#6b7280;">Loading ${escapeHtml(activeStatus)}...</div>`
                   : error
                     ? `<div style="padding:14px;border-radius:12px;background:#fef2f2;color:#991b1b;">${escapeHtml(error)}</div>`
                     : reports.length === 0
-                      ? `<div style="padding:24px;text-align:center;color:#6b7280;">No ${escapeHtml(activeStatus)} reports.</div>`
+                      ? `<div style="padding:24px;text-align:center;color:#6b7280;">No ${escapeHtml(activeStatus)} items.</div>`
                       : `
                         <div style="display:flex;flex-direction:column;gap:10px;">
                           ${reports
                             .map((r) => {
+                              const isAppeal = r._kind === "appeal";
+                              const options = isAppeal
+                                ? APPEAL_MODERATION_OPTIONS
+                                : REPORT_MODERATION_OPTIONS;
                               const media = resolveReportMedia(r, resolvedToken);
-                              const draft = getDraft(r.id);
+                              const draft = getDraft(r);
                               const showDuration = [
                                 "restrict_video",
                                 "restrict_posting",
                                 "restrict_commenting",
-                                "restrict_liking"
+                                "restrict_liking",
+                                "shorten_restriction"
                               ].includes(draft.action);
                               const isBan = draft.action === "ban_user";
 
@@ -340,7 +403,9 @@ export async function renderAdminProfilePanel({
                                   : media.isVideo
                                     ? "Video attached"
                                     : "Media attached"
-                                : "No screenshot proof";
+                                : isAppeal
+                                  ? "Appeal request"
+                                  : "No screenshot proof";
 
                               const mediaBlock = media.url
                                 ? media.isVideo
@@ -349,47 +414,63 @@ export async function renderAdminProfilePanel({
                                     <div style="margin-bottom:8px;">
                                       <img
                                         src="${escapeHtml(media.url)}"
-                                        alt="User report screenshot"
+                                        alt="Report or appeal evidence"
                                         loading="lazy"
                                         data-zoom-src="${escapeHtml(media.url)}"
                                         style="width:100%;max-height:240px;object-fit:contain;border-radius:10px;background:#111827;cursor:zoom-in;"
                                       />
                                     </div>
                                   `
-                                : `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:6px 10px;border-radius:8px;margin-bottom:8px;">No screenshot proof attached — prefer Resolve, Dismiss, or a temporary restriction.</div>`;
+                                : isAppeal
+                                  ? ""
+                                  : `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:6px 10px;border-radius:8px;margin-bottom:8px;">No screenshot proof attached — prefer Resolve, Dismiss, or a temporary restriction.</div>`;
 
                               const targetId =
-                                r.post_id || r.postId || r.target_user_id || r.targetUserId || "";
+                                r.post_id ||
+                                r.postId ||
+                                r.video_id ||
+                                r.target_user_id ||
+                                r.targetUserId ||
+                                r.user_id ||
+                                "";
+
+                              const draftKey = `${r._kind || "report"}:${String(r.id ?? "")}`;
 
                               return `
                                 <article data-report-card="${escapeHtml(r.id)}" style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#fafafa;">
                                   <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;">
-                                    <strong style="color:#111827;">${escapeHtml(r.reason || "Report")}</strong>
+                                    <strong style="color:#111827;">${escapeHtml(
+                                      isAppeal
+                                        ? r.appeal_reason || r.reason || "Restriction Appeal"
+                                        : r.reason || "Report"
+                                    )}</strong>
                                     <span style="font-size:12px;color:#6b7280;">${escapeHtml(r.status || "open")} · ${escapeHtml(badgeLabel)}</span>
                                   </div>
                                   <div style="font-size:13px;color:#374151;margin-bottom:8px;">
                                     Target: <code>${escapeHtml(targetId)}</code>
                                     ${media.key ? ` · R2: <code>${escapeHtml(media.key)}</code>` : ""}
-                                    ${r.details ? `— ${escapeHtml(r.details)}` : ""}
+                                    ${r.details || r.message ? `— ${escapeHtml(r.details || r.message)}` : ""}
                                   </div>
                                   ${mediaBlock}
                                   <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                                     <select
-                                      data-action-select="${escapeHtml(r.id)}"
+                                      data-action-select="${escapeHtml(draftKey)}"
                                       aria-label="Moderation action"
                                       style="flex:1;min-width:190px;padding:6px 8px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#111827;font-size:12px;"
                                     >
-                                      ${MODERATION_OPTIONS.map(
-                                        (opt) =>
-                                          `<option value="${opt.value}" ${draft.action === opt.value ? "selected" : ""}>${escapeHtml(opt.label)}</option>`
-                                      ).join("")}
+                                      ${options
+                                        .map(
+                                          (opt) =>
+                                            `<option value="${opt.value}" ${draft.action === opt.value ? "selected" : ""}>${escapeHtml(opt.label)}</option>`
+                                        )
+                                        .join("")}
                                     </select>
 
                                     ${
                                       showDuration
                                         ? `
                                           <select
-                                            data-duration-select="${escapeHtml(r.id)}"
+                                            data-duration-select="${escapeHtml(draftKey)}"
                                             aria-label="Restriction duration"
                                             style="padding:6px 8px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#111827;font-size:12px;"
                                           >
@@ -404,7 +485,7 @@ export async function renderAdminProfilePanel({
 
                                     <input
                                       type="text"
-                                      data-reason-input="${escapeHtml(r.id)}"
+                                      data-reason-input="${escapeHtml(draftKey)}"
                                       value="${escapeHtml(draft.reason)}"
                                       placeholder="Optional note / reason"
                                       style="flex:1;min-width:140px;padding:6px 8px;border-radius:8px;border:1px solid #d1d5db;background:#fff;font-size:12px;"
@@ -412,7 +493,7 @@ export async function renderAdminProfilePanel({
 
                                     <button
                                       type="button"
-                                      data-apply-action="${escapeHtml(r.id)}"
+                                      data-apply-action="${escapeHtml(draftKey)}"
                                       style="padding:6px 12px;border-radius:8px;border:0;background:${isBan ? "#dc2626" : "#111827"};color:#fff;font-size:12px;font-weight:600;cursor:pointer;"
                                     >
                                       ${isBan ? "Confirm Ban" : "Apply"}
@@ -433,7 +514,7 @@ export async function renderAdminProfilePanel({
             ? `
               <div data-lightbox style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.88);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;">
                 <button type="button" data-close-lightbox style="align-self:flex-end;margin-bottom:10px;padding:6px 14px;border-radius:999px;border:0;background:#fff;color:#111827;font-weight:600;cursor:pointer;">Close</button>
-                <img src="${escapeHtml(lightboxUrl)}" alt="Expanded screenshot proof" style="max-width:100%;max-height:82vh;object-fit:contain;border-radius:12px;" />
+                <img src="${escapeHtml(lightboxUrl)}" alt="Expanded evidence" style="max-width:100%;max-height:82vh;object-fit:contain;border-radius:12px;" />
               </div>
             `
             : ""
@@ -487,8 +568,10 @@ export async function renderAdminProfilePanel({
 
     container.querySelectorAll("[data-action-select]").forEach((sel) => {
       sel.addEventListener("change", (e) => {
-        const id = sel.getAttribute("data-action-select") || "";
-        const draft = getDraft(id);
+        const key = sel.getAttribute("data-action-select") || "";
+        const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
+        if (!item) return;
+        const draft = getDraft(item);
         draft.action = /** @type {HTMLSelectElement} */ (e.target).value;
         paint();
       });
@@ -496,32 +579,36 @@ export async function renderAdminProfilePanel({
 
     container.querySelectorAll("[data-duration-select]").forEach((sel) => {
       sel.addEventListener("change", (e) => {
-        const id = sel.getAttribute("data-duration-select") || "";
-        const draft = getDraft(id);
+        const key = sel.getAttribute("data-duration-select") || "";
+        const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
+        if (!item) return;
+        const draft = getDraft(item);
         draft.durationHours = Number(/** @type {HTMLSelectElement} */ (e.target).value);
       });
     });
 
     container.querySelectorAll("[data-reason-input]").forEach((inp) => {
       inp.addEventListener("input", (e) => {
-        const id = inp.getAttribute("data-reason-input") || "";
-        const draft = getDraft(id);
+        const key = inp.getAttribute("data-reason-input") || "";
+        const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
+        if (!item) return;
+        const draft = getDraft(item);
         draft.reason = /** @type {HTMLInputElement} */ (e.target).value;
       });
     });
 
     container.querySelectorAll("[data-apply-action]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const reportId = btn.getAttribute("data-apply-action") || "";
-        const report = reports.find((item) => String(item.id) === String(reportId));
-        if (!report) return;
+        const key = btn.getAttribute("data-apply-action") || "";
+        const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
+        if (!item) return;
 
-        const draft = getDraft(reportId);
+        const draft = getDraft(item);
         if (draft.action === "ban_user") {
           const ok =
             typeof window === "undefined" ||
             window.confirm(
-              `Permanently ban this account for report ${reportId}? Consider a temporary restriction first.`
+              `Permanently ban this account for report ${item.id}? Consider a temporary restriction first.`
             );
           if (!ok) return;
         }
@@ -529,13 +616,13 @@ export async function renderAdminProfilePanel({
         /** @type {HTMLButtonElement} */ (btn).disabled = true;
         try {
           const payload = buildActionPayload({
-            report,
+            item,
             action: draft.action,
             durationHours: draft.durationHours,
             reason: draft.reason
           });
           await sendAdminAction(payload, resolvedToken);
-          drafts.delete(String(reportId));
+          drafts.delete(key);
           toast(`Applied: ${draft.action.replace(/_/g, " ")}.`);
           await load();
         } catch (err) {
@@ -554,7 +641,7 @@ export async function renderAdminProfilePanel({
     try {
       reports = await getAdminReports(activeStatus, resolvedToken);
     } catch (err) {
-      error = err?.message || "Unable to load reports.";
+      error = err?.message || "Unable to load items.";
       reports = [];
     } finally {
       loading = false;
