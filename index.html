@@ -76,5 +76,90 @@
   </div>
 
   <script type="module" src="./app.js?v=20"></script>
+
+  <script>
+  (function () {
+    if (window.__vezlivoAppealDiagInstalled) return;
+    window.__vezlivoAppealDiagInstalled = true;
+
+    var box = document.createElement("div");
+    box.id = "vezlivo-appeal-diag";
+    box.style.cssText =
+      "position:fixed;left:8px;right:8px;bottom:8px;z-index:999999;" +
+      "background:#111827;color:#f9fafb;font:12px/1.35 monospace;" +
+      "padding:8px 10px;border-radius:8px;max-height:38vh;overflow:auto;" +
+      "display:none;border:1px solid #ef4444;box-shadow:0 6px 20px rgba(0,0,0,.35);";
+
+    var header = document.createElement("div");
+    header.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;";
+    header.innerHTML = "<strong>Appeal Diag</strong>";
+
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "Hide";
+    closeBtn.style.cssText = "background:#374151;color:#fff;border:0;border-radius:4px;padding:2px 8px;font-size:11px;";
+    closeBtn.onclick = function () { box.style.display = "none"; };
+    header.appendChild(closeBtn);
+
+    var pre = document.createElement("pre");
+    pre.style.cssText = "margin:0;white-space:pre-wrap;word-break:break-word;";
+    box.appendChild(header);
+    box.appendChild(pre);
+
+    function showDiag(entry) {
+      if (!document.body.contains(box)) document.body.appendChild(box);
+      box.style.display = "block";
+      pre.textContent = JSON.stringify(entry, null, 2);
+    }
+
+    var origFetch = window.fetch.bind(window);
+    window.fetch = async function (input, init) {
+      var url = typeof input === "string" ? input : (input && input.url) || "";
+      var method = (init && init.method) || (input && input.method) || "GET";
+      var isAppealCall = url.indexOf("/api/admin/appeals") !== -1 || url.indexOf("/api/admin/actions") !== -1;
+
+      var sentBody = init && init.body ? init.body : null;
+      try {
+        var res = await origFetch(input, init);
+        if (isAppealCall && (!res.ok || method.toUpperCase() === "POST")) {
+          var clone = res.clone();
+          var text = await clone.text().catch(function () { return ""; });
+          showDiag({
+            time: new Date().toISOString(),
+            method: method.toUpperCase(),
+            url: url,
+            status: res.status,
+            sentBody: sentBody,
+            responseText: text.slice(0, 1500)
+          });
+        }
+        return res;
+      } catch (err) {
+        if (isAppealCall) {
+          showDiag({
+            time: new Date().toISOString(),
+            method: method.toUpperCase(),
+            url: url,
+            status: "NETWORK_ERROR",
+            sentBody: sentBody,
+            error: String(err && err.message ? err.message : err)
+          });
+        }
+        throw err;
+      }
+    };
+
+    window.addEventListener("error", function (e) {
+      if (String(e.message || "").toLowerCase().indexOf("appeal") !== -1 || e.error) {
+        showDiag({
+          type: "window.error",
+          message: e.message,
+          source: e.filename,
+          line: e.lineno
+        });
+      }
+    });
+  })();
+  </script>
 </body>
 </html>
