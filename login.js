@@ -8,6 +8,7 @@ import {
   readVaultedAvatar,
   saveVaultedAvatar
 } from "./platform.js";
+import { setProfileSessionState } from "./profile.js";
 
 const SESSION_STORAGE_KEY = "vezlivo_session_v1";
 const GOOGLE_CLIENT_ID =
@@ -171,6 +172,14 @@ function emitHydrated(session) {
   });
 }
 
+function navigateToPage(page, params = {}) {
+  if (typeof window.vezlivoNavigate === "function") {
+    window.vezlivoNavigate(page, params);
+  } else {
+    window.dispatchEvent(new CustomEvent("vezlivo:navigate", { detail: { page, ...params } }));
+  }
+}
+
 async function postAuthJson(endpoint, payload) {
   const res = await fetch(`${getApiBase()}${endpoint}`, {
     method: "POST",
@@ -183,7 +192,13 @@ async function postAuthJson(endpoint, payload) {
     const err = new Error(data?.error || "Could not complete authentication. Please try again.");
     err.status = res.status;
     err.code = data?.code || "";
-    err.banReason = data?.banReason || "";
+    err.banReason = data?.banReason || data?.moderation?.banReason || "";
+    err.uid = data?.uid || data?.user?.uid || "";
+    err.token = data?.token || data?.idToken || "";
+    err.email = data?.email || data?.user?.email || "";
+    err.user = data?.user || null;
+    err.profile = data?.profile || null;
+    err.moderation = data?.moderation || null;
     throw err;
   }
   return data;
@@ -460,6 +475,7 @@ export function mountAuthModal(rootEl = document.body) {
   }
 
   let currentMode = "login";
+  let lastBannedPayload = null;
   const titleEl = screen.querySelector("#vz-login-title");
   const subtitleEl = screen.querySelector("#vz-login-subtitle");
   const formEl = screen.querySelector("#vz-login-form");
@@ -520,6 +536,84 @@ export function mountAuthModal(rootEl = document.body) {
     return err?.banReason ? `${base} Reason: ${err.banReason}` : base;
   };
 
+  const enterBannedProfileForAppeal = (payload = {}) => {
+    const email = normalizeEmail(payload.email || emailEl?.value || "");
+    const banReason = String(
+      payload.banReason ||
+        payload.moderation?.banReason ||
+        payload.user?.banReason ||
+        "Community guidelines enforcement"
+    ).trim();
+    const uid = String(
+      payload.uid || payload.user?.uid || payload.profile?.uid || ""
+    ).trim();
+    const token = String(payload.token || "").trim();
+    const moderation = {
+      ...(payload.moderation || {}),
+      banned: true,
+      banReason
+    };
+    const userObj = {
+      ...(payload.user || {}),
+      ...(uid ? { uid } : {}),
+      ...(email ? { email } : {}),
+      ...(token ? { token } : {}),
+      banned: true,
+      banReason
+    };
+
+    lastBannedPayload = {
+      uid,
+      token,
+      email,
+      banReason,
+      moderation,
+      user: userObj,
+      profile: payload.profile || userObj
+    };
+
+    if (token || uid || email) {
+      const existing = getCurrentSession() || {};
+      writeStoredSession(
+        buildNormalizedSession(
+          {
+            ...existing,
+            ...userObj,
+            ...(token ? { token } : {}),
+            banned: true,
+            banReason
+          },
+          email || existing.email
+        )
+      );
+    }
+
+    try {
+      setProfileSessionState?.({
+        uid,
+        user: userObj,
+        profile: payload.profile || userObj,
+        moderation
+      });
+    } catch (_) {}
+
+    emitSessionEvent("vezlivo:account-banned", {
+      ...lastBannedPayload,
+      error: payload.error || "This account is banned."
+    });
+
+    close();
+    navigateToPage("profile", {
+      banned: true,
+      banReason,
+      moderation,
+      user: userObj,
+      profile: payload.profile || userObj,
+      activeTab: "videos",
+      clearAuthPrompt: true
+    });
+  };
+
   const applyMode = (mode) => {
     currentMode = mode === "register" || mode === "setup" ? mode : "login";
 
@@ -575,12 +669,8 @@ export function mountAuthModal(rootEl = document.body) {
 
   const skipToHome = () => {
     close();
-    emitSessionEvent("vezlivo:auth-skipped", { target: "home" });
-    if (typeof window.vezlivoNavigate === "function") {
-      window.vezlivoNavigate("home");
-    } else {
-      window.dispatchEvent(new CustomEvent("vezlivo:navigate", { detail: { page: "home" } }));
-    }
+    emitSessionEvent("vezlivo:auth-skipped", { target: "home", clearAuthPrompt: true, forceGuest: true });
+    navigateToPage("home", { clearAuthPrompt: true, forceGuest: true });
   };
 
   const open = (mode = "login") => {
@@ -621,13 +711,7 @@ export function mountAuthModal(rootEl = document.body) {
   skipBtn?.addEventListener("click", skipToHome);
 
   openModerationBtn?.addEventListener("click", () => {
-    close();
-    emitSessionEvent("vezlivo:open-moderation", {});
-    if (typeof window.vezlivoNavigate === "function") {
-      window.vezlivoNavigate("moderation");
-    } else {
-      window.dispatchEvent(new CustomEvent("vezlivo:navigate", { detail: { page: "moderation" } }));
-    }
+    enterBannedProfileForAppeal(lastBannedPayload || { email: emailEl?.value });
   });
 
   togglePassBtn?.addEventListener("click", () => {
@@ -657,6 +741,14 @@ export function mountAuthModal(rootEl = document.body) {
       const accessToken = await requestGoogleAccountPicker();
       const sessionData = await postAuthJson("/auth/google", { access_token: accessToken });
 
+      if (sessionData?.banned || sessionData?.code === "ACCOUNT_BANNED") {
+        enterBannedProfileForAppeal({
+          ...sessionData,
+          error: sessionData?.error || "This account is banned."
+        });
+        return;
+      }
+
       let nextSession = buildNormalizedSession(
         sessionData,
         sessionData.email || "",
@@ -684,11 +776,17 @@ export function mountAuthModal(rootEl = document.body) {
     } catch (err) {
       setStatus("");
       if (isBannedAuthError(err)) {
-        emitSessionEvent("vezlivo:account-banned", {
-          banReason: err?.banReason || "",
-          error: err?.message || "This account is banned."
-        });
         setError(formatBannedMessage(err), { banned: true });
+        enterBannedProfileForAppeal({
+          uid: err?.uid,
+          token: err?.token,
+          email: err?.email,
+          banReason: err?.banReason,
+          user: err?.user,
+          profile: err?.profile,
+          moderation: err?.moderation,
+          error: err?.message
+        });
         return;
       }
       setError(err?.message || "Google sign-in failed. Please try again.");
@@ -747,6 +845,15 @@ export function mountAuthModal(rootEl = document.body) {
         avatarKey: currentMode === "register" ? selectedAvatarKey : undefined
       });
 
+      if (sessionData?.banned || sessionData?.code === "ACCOUNT_BANNED") {
+        enterBannedProfileForAppeal({
+          ...sessionData,
+          email,
+          error: sessionData?.error || "This account is banned."
+        });
+        return;
+      }
+
       let nextSession = buildNormalizedSession(sessionData, email, selectedAvatarKey);
       writeStoredSession(nextSession);
 
@@ -769,12 +876,17 @@ export function mountAuthModal(rootEl = document.body) {
       close();
     } catch (err) {
       if (isBannedAuthError(err)) {
-        emitSessionEvent("vezlivo:account-banned", {
-          email,
-          banReason: err?.banReason || "",
-          error: err?.message || "This account is banned."
-        });
         setError(formatBannedMessage(err), { banned: true });
+        enterBannedProfileForAppeal({
+          uid: err?.uid,
+          token: err?.token,
+          email: err?.email || email,
+          banReason: err?.banReason,
+          user: err?.user,
+          profile: err?.profile,
+          moderation: err?.moderation,
+          error: err?.message
+        });
         return;
       }
       if (currentMode === "login" && (err?.status === 404 || err?.code === "ACCOUNT_NOT_FOUND")) {
