@@ -30,6 +30,13 @@ const APPEAL_MODERATION_OPTIONS = [
   { value: "shorten_restriction", label: "Shorten restriction duration" }
 ];
 
+const APPEAL_DECISION_MAP = {
+  approve_appeal: "approve",
+  clear_restrictions: "clear_restrictions",
+  reject_appeal: "reject",
+  shorten_restriction: "shorten"
+};
+
 const DURATION_OPTIONS = [
   { hours: 24, label: "24 hours" },
   { hours: 72, label: "3 days" },
@@ -203,6 +210,7 @@ function resolveTargetUserId(item) {
         item?.targetUserId ||
         item?.user_id ||
         item?.userId ||
+        item?.uid ||
         item?.owner_uid ||
         item?.ownerUid ||
         item?.author_uid ||
@@ -308,12 +316,16 @@ function buildActionPayload({ item, action, durationHours, reason }) {
   };
 
   const isWarning = action === "warn_user";
+  const decision = isAppeal
+    ? APPEAL_DECISION_MAP[action] || action
+    : action;
 
   return {
     kind: isAppeal ? "appeal" : "report",
     reportId: isAppeal ? undefined : item?.id,
     appealId: isAppeal ? item?.appeal_id || item?.appealId || item?.id : undefined,
     action,
+    decision,
     strikeDelta: isWarning ? 1 : action === "ban_user" ? 5 : 0,
     recordInSafetyStandards: true,
     liftRestriction:
@@ -322,6 +334,7 @@ function buildActionPayload({ item, action, durationHours, reason }) {
     durationHours: action === "ban_user" ? null : hours,
     expiresAt: action === "ban_user" ? null : expiresAt,
     reason: String(reason || "").trim() || undefined,
+    adminNote: String(reason || "").trim() || undefined,
     postId,
     targetUserId
   };
