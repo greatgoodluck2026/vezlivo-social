@@ -1649,7 +1649,7 @@ html.vz-comments-open .vz-comments-backdrop[data-external-sheet="1"].open,
   display: flex;
   justify-content: space-around;
   align-items: flex-end;
-  padding: 8px 0;
+  padding: 8px 0 calc(8px + env(safe-area-inset-bottom, 0px));
   z-index: 60;
 }
 
@@ -1830,6 +1830,7 @@ html.vz-comments-open .vz-comments-backdrop[data-external-sheet="1"].open,
   scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: auto;
+  background: #000000;
 }
 
 .reel-card {
@@ -1840,7 +1841,7 @@ html.vz-comments-open .vz-comments-backdrop[data-external-sheet="1"].open,
   flex: 0 0 100%;
   scroll-snap-align: start;
   scroll-snap-stop: always;
-  background: var(--bg);
+  background: #000000;
   color: var(--text);
   overflow: hidden;
   border-radius: 0;
@@ -1853,6 +1854,7 @@ html.vz-comments-open .vz-comments-backdrop[data-external-sheet="1"].open,
   width: 100%;
   height: 100%;
   object-fit: cover;
+  background: #000000;
   z-index: 1;
 }
 
@@ -3441,30 +3443,25 @@ body.vz-purple-theme [data-vz-profile-root="1"].vz-profile-mono {
 /* Profile Edge-to-Edge Video Viewer */
 #vz-profile-video-modal {
   position: fixed;
-  top: 0;
-  right: auto;
-  bottom: var(--nav-h);
+  inset: 0;
   left: 50%;
   transform: translateX(-50%);
   width: 100%;
   max-width: var(--shell-max-w);
-  height: calc(100dvh - var(--nav-h));
+  height: 100dvh;
+  min-height: 100dvh;
   z-index: 9990;
-  background: var(--bg);
+  background: #000000;
   overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+#vz-profile-video-modal.hidden {
+  display: none !important;
+  pointer-events: none;
 }
 
 #vz-profile-video-modal:not(.hidden) {
-  display: block;
-}
-
-#vz-profile-video-modal video,
-#vz-profile-video-modal .reel-video-el {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  max-width: 100%;
-  object-fit: cover;
   display: block;
 }
 
@@ -3472,4 +3469,26 @@ body.vz-purple-theme [data-vz-profile-root="1"].vz-profile-mono {
   position: relative;
   width: 100%;
   height: 100%;
+  background: #000000;
+}
+
+#vz-profile-video-modal video,
+#vz-profile-video-modal .reel-video-el {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: cover;
+  display: block;
+  background: #000000;
+}
+
+#vz-profile-video-modal .reel-bottom-overlay {
+  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+}
+
+#vz-profile-video-modal .reel-right-rail {
+  bottom: calc(28px + env(safe-area-inset-bottom, 0px));
 }
