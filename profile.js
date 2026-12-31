@@ -13,6 +13,7 @@ import {
 } from "./favorites.js";
 import { isItemLikedByUser as isLikedByHelper } from "./likes.js";
 import { filterComments } from "./commentfilters.js";
+import { renderAdminProfilePanel, normalizeEmail } from "./admin.js";
 import {
   uploadAvatarFile,
   updateProfileBackend,
@@ -246,7 +247,7 @@ function applyContentModerationEvent(detail = {}) {
     activeProfileContainer.isConnected &&
     activeProfileContainer.querySelector("[data-vz-profile-root='1']")
   ) {
-    mountProfile(activeProfileContainer, {
+    void mountProfile(activeProfileContainer, {
       ...(activeProfileOptions || {}),
       posts: sessionState.posts,
       clips: sessionState.clips
@@ -2153,7 +2154,7 @@ function normalizeLikedVideoEntries(videos = []) {
   });
 }
 
-export function mountProfile(container, options = {}) {
+export async function mountProfile(container, options = {}) {
   if (!container) return;
 
   activeProfileContainer = container;
@@ -2956,7 +2957,7 @@ export function mountProfile(container, options = {}) {
   requestAnimationFrame(syncBioClamp);
   window.addEventListener("resize", syncBioClamp, { passive: true });
 
-  const initialPanelEl = container.querySelector(".profile-tab-panel");
+  const initialPanelEl = /** @type {HTMLElement | null} */ (container.querySelector(".profile-tab-panel"));
 
   if (isBanned) {
     const appealForm = /** @type {HTMLFormElement | null} */ (
@@ -2999,17 +3000,60 @@ export function mountProfile(container, options = {}) {
       }
     });
   } else {
-    wireVideoThumbnails(initialPanelEl);
-    const initialClickableItems =
-      activeTab === "likes"
-        ? likedVideosCache.length
-          ? normalizeLikedVideoEntries(likedVideosCache)
-          : fallbackLikedItems
-        : activeTab === "favorites"
-          ? favoriteItems
-          : allMyItems;
-    wireProfileTileClicks(initialPanelEl, initialClickableItems, modalContext);
-    tryOpenPendingActivityItem(initialClickableItems);
+    const adminEmail = normalizeEmail(
+      user?.email || savedProfile?.email || storedSession?.email || sessionState.user?.email || ""
+    );
+    const adminToken = getUserToken(user, savedProfile);
+    let adminPanelMounted = false;
+
+    if (activeTab === "videos" && isOwnProfile && adminEmail && initialPanelEl) {
+      adminPanelMounted = await renderAdminProfilePanel({
+        container: initialPanelEl,
+        email: adminEmail,
+        sessionToken: adminToken,
+        onOpenCreateVideo: () => {
+          stopBackgroundMediaForProfile(container);
+          openCreateModal({
+            currentUser: user || savedProfile || { name: "Member", handle: rawHandle, avatar: "" },
+            onCreated: (kind, createdItem) => {
+              if (!isProfileStillActive()) return;
+              if (kind === "video" || kind === "photo") {
+                savedClips = mergeUniqueProfileClips([createdItem], savedClips);
+                sessionState.clips = [...savedClips];
+                syncRestrictedVideosToSettings(savedClips);
+              } else if (createdItem) {
+                savedPosts = [createdItem, ...savedPosts];
+                sessionState.posts = [...savedPosts];
+              }
+              cleanupProfileListeners();
+              void mountProfile(container, {
+                ...options,
+                posts: savedPosts,
+                clips: savedClips,
+                activeTab
+              });
+            }
+          });
+        },
+        onToast: (msg) => {
+          window.dispatchEvent(new CustomEvent("vezlivo:toast", { detail: { message: msg } }));
+        }
+      });
+    }
+
+    if (!adminPanelMounted || !isProfileStillActive()) {
+      wireVideoThumbnails(initialPanelEl);
+      const initialClickableItems =
+        activeTab === "likes"
+          ? likedVideosCache.length
+            ? normalizeLikedVideoEntries(likedVideosCache)
+            : fallbackLikedItems
+          : activeTab === "favorites"
+            ? favoriteItems
+            : allMyItems;
+      wireProfileTileClicks(initialPanelEl, initialClickableItems, modalContext);
+      tryOpenPendingActivityItem(initialClickableItems);
+    }
   }
 
   let cleanedUp = false;
@@ -3053,7 +3097,7 @@ export function mountProfile(container, options = {}) {
       tabBtn.addEventListener("click", () => {
         const nextTab = tabBtn.getAttribute("data-profile-tab") || "videos";
         cleanupProfileListeners();
-        mountProfile(container, { ...options, activeTab: nextTab });
+        void mountProfile(container, { ...options, activeTab: nextTab });
       });
     });
 
@@ -3076,8 +3120,8 @@ export function mountProfile(container, options = {}) {
               restrictedReason: reason
             };
           }),
-        onBack: () => mountProfile(container, { ...options, activeTab }),
-        onAuthChange: () => mountProfile(container, { ...options, activeTab })
+        onBack: () => void mountProfile(container, { ...options, activeTab }),
+        onAuthChange: () => void mountProfile(container, { ...options, activeTab })
       });
     });
 
@@ -3097,7 +3141,7 @@ export function mountProfile(container, options = {}) {
               sessionState.posts = [...savedPosts];
             }
             cleanupProfileListeners();
-            mountProfile(container, {
+            void mountProfile(container, {
               ...options,
               posts: savedPosts,
               clips: savedClips,
@@ -3126,7 +3170,7 @@ export function mountProfile(container, options = {}) {
             clips: nextClips
           });
           cleanupProfileListeners();
-          mountProfile(container, {
+          void mountProfile(container, {
             ...options,
             banned: false,
             moderation: { ...(moderationSummary || {}), banned: false, strikes: 0, rawStrikes: 0 },
@@ -3184,7 +3228,7 @@ export function mountProfile(container, options = {}) {
 
         if (activeTab === "videos" && nextSig !== prevSig) {
           cleanupProfileListeners();
-          mountProfile(container, {
+          void mountProfile(container, {
             ...options,
             banned: false,
             clips: savedClips,
@@ -3206,8 +3250,16 @@ export function mountProfile(container, options = {}) {
       try {
         const remoteLiked = await fetchLikedVideosFromBackend({ token });
         if (!Array.isArray(remoteLiked) || !isProfileStillActive()) return;
+        const hadCache = likedVideosCache.length > 0;
         likedVideosCache = remoteLiked;
         sessionState.likedVideos = [...remoteLiked];
+        if (activeTab === "likes" && (!hadCache || remoteLiked.length > 0)) {
+          cleanupProfileListeners();
+          void mountProfile(container, {
+            ...options,
+            activeTab: "likes"
+          });
+        }
       } catch (_) {
       } finally {
         likesHydrationInFlight = false;
