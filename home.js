@@ -814,7 +814,11 @@ export function stopAllHomeVideos() {
   } catch (_) {}
 }
 
-function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true, posterUrl = "", priority = false } = {}) {
+function reviveVideoForHome(
+  videoEl,
+  fallbackSrc = "",
+  { attach = true, posterUrl = "", priority = false } = {}
+) {
   if (!videoEl) return "";
   delete videoEl.dataset.vzKilled;
   delete videoEl.dataset.vzPausedByUser;
@@ -839,12 +843,15 @@ function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true, posterUr
     return restoredSrc;
   }
   videoEl.preload = priority ? "auto" : "metadata";
-  if (String(videoEl.getAttribute("src") || "").trim() !== restoredSrc) {
+  const srcChanged = String(videoEl.getAttribute("src") || "").trim() !== restoredSrc;
+  if (srcChanged) {
     videoEl.setAttribute("src", restoredSrc);
-    try {
-      videoEl.load();
-    } catch (_) {}
-  } else if (videoEl.readyState === 0) {
+  }
+  if (
+    srcChanged ||
+    videoEl.readyState === 0 ||
+    videoEl.networkState === HTMLMediaElement.NETWORK_NO_SOURCE
+  ) {
     try {
       videoEl.load();
     } catch (_) {}
@@ -1409,7 +1416,6 @@ export function mountHome(container, ctx = {}) {
 
   const isObserverActive = () => isHomeStillActive() && !isCommentsSheetOpen();
 
-  stopAllHomeVideos();
   clearStaleCommentsOverlayState();
   rebuildAvatarMap();
 
@@ -1503,6 +1509,7 @@ export function mountHome(container, ctx = {}) {
             playWhenReady();
           } else {
             videoEl.addEventListener("loadeddata", playWhenReady, { once: true });
+            videoEl.addEventListener("canplay", playWhenReady, { once: true });
           }
         }
       }
@@ -1672,9 +1679,20 @@ export function mountHome(container, ctx = {}) {
     clearStaleCommentsOverlayState();
     if (!isRouteHomeSafe() || !isHomeStillActive() || isCommentsSheetOpen()) return;
     if (feedEl) {
-      clips.forEach((c) => updateCardDomInPlace(feedEl, "video", c.id, c));
-      posts.forEach((p) => updateCardDomInPlace(feedEl, "post", p.id, p));
-      reattachHomeReelObservers();
+      const hasCards = Boolean(feedEl.querySelector(".reel-card, .post-card"));
+      if (!hasCards && (clips.length || posts.length)) {
+        renderHomeExperience(
+          feedEl,
+          searchInput?.value || "",
+          isHomeStillActive,
+          isObserverActive,
+          setObservers
+        );
+      } else {
+        clips.forEach((c) => updateCardDomInPlace(feedEl, "video", c.id, c));
+        posts.forEach((p) => updateCardDomInPlace(feedEl, "post", p.id, p));
+        reattachHomeReelObservers();
+      }
     }
     void hydrateBackendVideos();
   };
@@ -1692,8 +1710,20 @@ export function mountHome(container, ctx = {}) {
       stopAllHomeVideos();
     } else if (feedEl && !isCommentsSheetOpen()) {
       clearStaleCommentsOverlayState();
-      clips.forEach((c) => updateCardDomInPlace(feedEl, "video", c.id, c));
-      posts.forEach((p) => updateCardDomInPlace(feedEl, "post", p.id, p));
+      const hasCards = Boolean(feedEl.querySelector(".reel-card, .post-card"));
+      if (!hasCards && (clips.length || posts.length)) {
+        renderHomeExperience(
+          feedEl,
+          searchInput?.value || "",
+          isHomeStillActive,
+          isObserverActive,
+          setObservers
+        );
+      } else {
+        clips.forEach((c) => updateCardDomInPlace(feedEl, "video", c.id, c));
+        posts.forEach((p) => updateCardDomInPlace(feedEl, "post", p.id, p));
+        reattachHomeReelObservers();
+      }
     }
   });
   visibilityObserver.observe(container, {
@@ -2091,6 +2121,7 @@ function renderHomeExperience(
           playWhenReady();
         } else {
           videoEl.addEventListener("loadeddata", playWhenReady, { once: true });
+          videoEl.addEventListener("canplay", playWhenReady, { once: true });
         }
       }
 
