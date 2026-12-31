@@ -83,15 +83,36 @@ function escapeHtml(value) {
 function sanitizeMediaUrl(raw) {
   const clean = String(raw || "").trim();
   if (!clean) return "";
-  if (/^https?:\/\//i.test(clean) || clean.startsWith("/")) {
+  if (
+    /^https?:\/\//i.test(clean) ||
+    clean.startsWith("/") ||
+    /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(clean)
+  ) {
     return clean;
   }
   return "";
 }
 
 function resolveReportMedia(report, token) {
+  const firstAttachment = Array.isArray(report?.attachments) ? report.attachments[0] : null;
+  const attachmentUrl =
+    typeof firstAttachment === "string"
+      ? firstAttachment
+      : firstAttachment?.url || firstAttachment?.previewUrl || firstAttachment?.src || "";
+  const attachmentKey =
+    typeof firstAttachment === "object"
+      ? firstAttachment?.key || firstAttachment?.r2Key || firstAttachment?.r2_key || ""
+      : "";
+
   const directUrl = sanitizeMediaUrl(
-    report?.previewUrl ||
+    report?.screenshotUrl ||
+      report?.screenshot_url ||
+      report?.evidenceUrl ||
+      report?.evidence_url ||
+      report?.attachmentUrl ||
+      report?.attachment_url ||
+      attachmentUrl ||
+      report?.previewUrl ||
       report?.preview_url ||
       report?.mediaUrl ||
       report?.media_url ||
@@ -104,7 +125,12 @@ function resolveReportMedia(report, token) {
   );
 
   const key = String(
-    report?.r2Key ||
+    report?.screenshotKey ||
+      report?.screenshot_key ||
+      report?.evidenceKey ||
+      report?.evidence_key ||
+      attachmentKey ||
+      report?.r2Key ||
       report?.r2_key ||
       report?.storageKey ||
       report?.storage_key ||
@@ -127,12 +153,25 @@ function resolveReportMedia(report, token) {
 
   const url = directUrl || proxyUrl;
   const kindRaw = String(report?.mediaKind || report?.media_kind || "").toLowerCase();
+  const isScreenshot = Boolean(
+    report?.screenshotUrl ||
+      report?.screenshot_url ||
+      report?.evidenceUrl ||
+      report?.evidence_url ||
+      report?.screenshotKey ||
+      report?.screenshot_key ||
+      report?.evidenceKey ||
+      report?.evidence_key ||
+      kindRaw === "image" ||
+      kindRaw === "screenshot"
+  );
   const isVideo =
-    kindRaw === "video" ||
-    /\.(mp4|mov|webm|m3u8)(\?|$)/i.test(url) ||
-    Boolean(report?.videoUrl || report?.video_url || report?.videoKey || report?.video_key);
+    !isScreenshot &&
+    (kindRaw === "video" ||
+      /\.(mp4|mov|webm|m3u8)(\?|$)/i.test(url) ||
+      Boolean(report?.videoUrl || report?.video_url || report?.videoKey || report?.video_key));
 
-  return { url, key, isVideo };
+  return { url, key, isVideo, isScreenshot };
 }
 
 export async function renderAdminProfilePanel({
@@ -154,6 +193,7 @@ export async function renderAdminProfilePanel({
   let loading = true;
   let error = "";
   let inviteEmail = "";
+  let lightboxUrl = "";
 
   const toast = (msg) => {
     if (typeof onToast === "function") onToast(msg);
@@ -219,17 +259,34 @@ export async function renderAdminProfilePanel({
                           ${reports
                             .map((r) => {
                               const media = resolveReportMedia(r, resolvedToken);
+                              const badgeLabel = media.url
+                                ? media.isScreenshot
+                                  ? "Screenshot attached"
+                                  : media.isVideo
+                                    ? "Video attached"
+                                    : "Media attached"
+                                : "No screenshot proof";
                               const mediaBlock = media.url
                                 ? media.isVideo
                                   ? `<video src="${escapeHtml(media.url)}" controls preload="metadata" playsinline style="width:100%;max-height:220px;border-radius:10px;background:#000;margin-bottom:8px;"></video>`
-                                  : `<img src="${escapeHtml(media.url)}" alt="Reported upload preview" loading="lazy" style="width:100%;max-height:220px;object-fit:cover;border-radius:10px;background:#f3f4f6;margin-bottom:8px;" />`
-                                : "";
+                                  : `
+                                    <div style="margin-bottom:8px;">
+                                      <img
+                                        src="${escapeHtml(media.url)}"
+                                        alt="User report screenshot"
+                                        loading="lazy"
+                                        data-zoom-src="${escapeHtml(media.url)}"
+                                        style="width:100%;max-height:240px;object-fit:contain;border-radius:10px;background:#111827;cursor:zoom-in;"
+                                      />
+                                    </div>
+                                  `
+                                : `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:6px 10px;border-radius:8px;margin-bottom:8px;">No screenshot proof attached — double-check before banning.</div>`;
 
                               return `
                                 <article style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#fafafa;">
                                   <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;">
                                     <strong style="color:#111827;">${escapeHtml(r.reason || "Report")}</strong>
-                                    <span style="font-size:12px;color:#6b7280;">${escapeHtml(r.status || "open")}</span>
+                                    <span style="font-size:12px;color:#6b7280;">${escapeHtml(r.status || "open")} · ${escapeHtml(badgeLabel)}</span>
                                   </div>
                                   <div style="font-size:13px;color:#374151;margin-bottom:8px;">
                                     Post: <code>${escapeHtml(r.post_id || r.postId || "")}</code>
@@ -252,6 +309,17 @@ export async function renderAdminProfilePanel({
               }
             `
         }
+
+        ${
+          lightboxUrl
+            ? `
+              <div data-lightbox style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.88);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;">
+                <button type="button" data-close-lightbox style="align-self:flex-end;margin-bottom:10px;padding:6px 14px;border-radius:999px;border:0;background:#fff;color:#111827;font-weight:600;cursor:pointer;">Close</button>
+                <img src="${escapeHtml(lightboxUrl)}" alt="Expanded screenshot proof" style="max-width:100%;max-height:82vh;object-fit:contain;border-radius:12px;" />
+              </div>
+            `
+            : ""
+        }
       </section>
     `;
 
@@ -262,6 +330,17 @@ export async function renderAdminProfilePanel({
     });
     container.querySelector("[data-create-video]")?.addEventListener("click", () => {
       if (typeof onOpenCreateVideo === "function") onOpenCreateVideo();
+    });
+
+    container.querySelectorAll("[data-zoom-src]").forEach((img) => {
+      img.addEventListener("click", () => {
+        lightboxUrl = img.getAttribute("data-zoom-src") || "";
+        paint();
+      });
+    });
+    container.querySelector("[data-close-lightbox]")?.addEventListener("click", () => {
+      lightboxUrl = "";
+      paint();
     });
 
     const form = container.querySelector("[data-add-admin]");
