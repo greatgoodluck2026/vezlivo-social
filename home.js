@@ -120,17 +120,25 @@ function getAuthTokenSafe() {
 }
 
 function isCommentsSheetOpen() {
-  return Boolean(document.body?.classList.contains("vz-comments-open"));
+  return Boolean(
+    document.documentElement?.classList.contains("vz-comments-open") ||
+      document.body?.classList.contains("vz-comments-open") ||
+      document.body?.classList.contains("comments-open")
+  );
 }
 
 function clearStaleCommentsOverlayState() {
   try {
-    document.documentElement?.classList.remove("vz-comments-open");
-    document.body?.classList.remove("vz-comments-open");
+    document.documentElement?.classList.remove("vz-comments-open", "comments-open");
+    document.body?.classList.remove("vz-comments-open", "comments-open");
 
     const nav = document.getElementById("main-nav");
     if (nav instanceof HTMLElement) {
+      nav.classList.remove("hidden");
       nav.style.display = "";
+      nav.style.visibility = "";
+      nav.style.opacity = "";
+      nav.style.pointerEvents = "";
     }
 
     document.querySelectorAll(".vz-comments-backdrop.open").forEach((panel) => {
@@ -784,7 +792,7 @@ export function stopAllHomeVideos() {
     stopAllReelPlayback("video.reel-video-el", { unload: true });
   } catch (_) {}
   try {
-    document.querySelectorAll("video, audio").forEach((mediaEl) => {
+    document.querySelectorAll("video.reel-video-el").forEach((mediaEl) => {
       try {
         const currentSrc = String(mediaEl.getAttribute("src") || "").trim();
         if (currentSrc) {
@@ -1661,6 +1669,7 @@ export function mountHome(container, ctx = {}) {
   window.addEventListener("vezlivo:account-hydrated", onAccountHydrated);
 
   const onPageShown = () => {
+    clearStaleCommentsOverlayState();
     if (!isRouteHomeSafe() || !isHomeStillActive() || isCommentsSheetOpen()) return;
     if (feedEl) {
       clips.forEach((c) => updateCardDomInPlace(feedEl, "video", c.id, c));
@@ -1672,6 +1681,7 @@ export function mountHome(container, ctx = {}) {
   window.addEventListener("vezlivo:page-shown", onPageShown);
 
   const onCreateClosed = () => {
+    clearStaleCommentsOverlayState();
     if (!isRouteHomeSafe() || !isHomeStillActive()) return;
     reattachHomeReelObservers();
   };
@@ -1681,6 +1691,7 @@ export function mountHome(container, ctx = {}) {
     if (!isHomeStillActive()) {
       stopAllHomeVideos();
     } else if (feedEl && !isCommentsSheetOpen()) {
+      clearStaleCommentsOverlayState();
       clips.forEach((c) => updateCardDomInPlace(feedEl, "video", c.id, c));
       posts.forEach((p) => updateCardDomInPlace(feedEl, "post", p.id, p));
     }
