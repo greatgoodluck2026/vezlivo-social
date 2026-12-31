@@ -476,7 +476,7 @@ function ensureProfileSpinnerStyles() {
       display: block;
     }
     .vz-banned-card {
-      margin: 14px 16px 28px;
+      margin: 14px 16px 88px;
       padding: 20px 18px;
       border-radius: 16px;
       background: #fef2f2;
@@ -520,8 +520,14 @@ function ensureProfileSpinnerStyles() {
       font-size: 13px;
       resize: vertical;
     }
+    .vz-banned-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-top: 2px;
+    }
     .vz-banned-appeal-btn {
-      align-self: flex-start;
       border: none;
       border-radius: 999px;
       background: #991b1b;
@@ -530,6 +536,20 @@ function ensureProfileSpinnerStyles() {
       font-weight: 700;
       padding: 9px 16px;
       cursor: pointer;
+    }
+    .vz-banned-logout-btn {
+      border: 1px solid #fca5a5;
+      border-radius: 999px;
+      background: #ffffff;
+      color: #991b1b;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 9px 16px;
+      cursor: pointer;
+    }
+    .vz-banned-logout-btn:disabled {
+      opacity: 0.65;
+      cursor: wait;
     }
     #vz-profile-video-modal .vz-pv-shadow {
       filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.85));
@@ -2679,7 +2699,10 @@ export async function mountProfile(container, options = {}) {
         isOwnProfile
           ? `<form class="vz-banned-appeal-form" data-banned-appeal-form="1">
               <textarea rows="3" data-banned-appeal-reason="1" placeholder="Submit an appeal if you believe this ban was a mistake..."></textarea>
-              <button type="submit" class="vz-banned-appeal-btn">Submit Appeal</button>
+              <div class="vz-banned-actions">
+                <button type="submit" class="vz-banned-appeal-btn">Submit Appeal</button>
+                <button type="button" class="vz-banned-logout-btn" data-banned-logout-btn="1">Log out</button>
+              </div>
               <div data-banned-appeal-status="1" style="font-size:12px;font-weight:600;"></div>
             </form>`
           : ""
@@ -2998,6 +3021,68 @@ export async function mountProfile(container, options = {}) {
       } catch (_) {
         if (status) status.textContent = "Network error submitting appeal.";
       }
+    });
+
+    const bannedLogoutBtn = /** @type {HTMLButtonElement | null} */ (
+      container.querySelector("[data-banned-logout-btn='1']")
+    );
+    bannedLogoutBtn?.addEventListener("click", async () => {
+      bannedLogoutBtn.disabled = true;
+      bannedLogoutBtn.textContent = "Logging out...";
+
+      const token = getUserToken(user, savedProfile);
+      const base = String(getBackendUrl?.() || "").trim().replace(/\/+$/, "");
+
+      try {
+        if (token && base) {
+          await fetch(`${base}/auth/logout`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` }
+          });
+        }
+      } catch (_) {
+        // Still clear local session even if the network request fails
+      }
+
+      try {
+        sessionState = {
+          uid: "",
+          user: null,
+          profile: null,
+          moderation: null,
+          followedCreators: [],
+          posts: [],
+          clips: [],
+          drafts: [],
+          likedVideos: []
+        };
+        if (typeof window !== "undefined") {
+          window.__VEZLIVO_UID__ = "";
+          window.__VEZLIVO_AUTH_TOKEN__ = "";
+          if (typeof window.signOutUser === "function") {
+            await window.signOutUser();
+          } else {
+            writeStoredSession?.(null);
+            [
+              "vezlivo_session_v1",
+              "vezlivo_user",
+              "vezlivo_session",
+              "vezlivo_auth",
+              "vezlivo_auth_user",
+              "vz_user",
+              "vz_session_user",
+              "vz_auth_token"
+            ].forEach((k) => {
+              try { localStorage.removeItem(k); } catch (_) {}
+              try { sessionStorage.removeItem(k); } catch (_) {}
+            });
+          }
+        }
+      } catch (_) {}
+
+      window.dispatchEvent(new CustomEvent("vezlivo:logged-out"));
+      requestAuthPrompt("login");
+      window.location.reload();
     });
   } else {
     const adminEmail = normalizeEmail(
