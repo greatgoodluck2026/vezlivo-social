@@ -23,7 +23,9 @@ import {
   getBackendUrl,
   getStoredAuthToken,
   readStoredSession,
-  writeStoredSession
+  writeStoredSession,
+  clearStoredSession,
+  logoutAccount
 } from "./platform.js";
 
 const DEFAULT_AVATAR_KEYS = {
@@ -138,6 +140,25 @@ let sessionState = {
   drafts: [],
   likedVideos: []
 };
+
+export function resetProfileSessionState() {
+  activeProfileOptions = null;
+  sessionState = {
+    uid: "",
+    user: null,
+    profile: null,
+    moderation: null,
+    followedCreators: [],
+    posts: [],
+    clips: [],
+    drafts: [],
+    likedVideos: []
+  };
+  if (typeof activeVideoModalCleanup === "function") {
+    activeVideoModalCleanup(false);
+  }
+  document.getElementById("vz-profile-comments-sheet")?.remove();
+}
 
 function syncRestrictedVideosToSettings(clips = [], { authoritative = false } = {}) {
   try {
@@ -261,6 +282,12 @@ if (typeof window !== "undefined") {
     /** @type {any} */ (window)[listenerKey] = true;
     window.addEventListener("vezlivo:content-deleted", (event) => {
       applyContentModerationEvent(event?.detail || {});
+    });
+    window.addEventListener("vezlivo:account-logged-out", () => {
+      resetProfileSessionState();
+    });
+    window.addEventListener("vezlivo:logged-out", () => {
+      resetProfileSessionState();
     });
   }
 }
@@ -3030,59 +3057,31 @@ export async function mountProfile(container, options = {}) {
       bannedLogoutBtn.disabled = true;
       bannedLogoutBtn.textContent = "Logging out...";
 
-      const token = getUserToken(user, savedProfile);
-      const base = String(getBackendUrl?.() || "").trim().replace(/\/+$/, "");
-
       try {
-        if (token && base) {
-          await fetch(`${base}/auth/logout`, {
-            method: "POST",
-            headers: { Authorization: `Bearer ${token}` }
-          });
-        }
+        await logoutAccount({ token: getUserToken(user, savedProfile) });
       } catch (_) {
-        // Still clear local session even if the network request fails
+        clearStoredSession();
       }
 
+      resetProfileSessionState();
+
       try {
-        sessionState = {
-          uid: "",
-          user: null,
-          profile: null,
-          moderation: null,
-          followedCreators: [],
-          posts: [],
-          clips: [],
-          drafts: [],
-          likedVideos: []
-        };
-        if (typeof window !== "undefined") {
-          window.__VEZLIVO_UID__ = "";
-          window.__VEZLIVO_AUTH_TOKEN__ = "";
-          if (typeof window.signOutUser === "function") {
-            await window.signOutUser();
-          } else {
-            writeStoredSession?.(null);
-            [
-              "vezlivo_session_v1",
-              "vezlivo_user",
-              "vezlivo_session",
-              "vezlivo_auth",
-              "vezlivo_auth_user",
-              "vz_user",
-              "vz_session_user",
-              "vz_auth_token"
-            ].forEach((k) => {
-              try { localStorage.removeItem(k); } catch (_) {}
-              try { sessionStorage.removeItem(k); } catch (_) {}
-            });
-          }
+        if (typeof window !== "undefined" && typeof window.signOutUser === "function") {
+          await window.signOutUser();
         }
       } catch (_) {}
 
-      window.dispatchEvent(new CustomEvent("vezlivo:logged-out"));
-      requestAuthPrompt("login");
-      window.location.reload();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("vezlivo:logged-out"));
+      }
+
+      if (onNavigate) {
+        onNavigate("home", { clearAuthPrompt: true, forceGuest: true });
+      } else if (typeof window !== "undefined" && typeof window.vezlivoNavigate === "function") {
+        window.vezlivoNavigate("home");
+      } else if (typeof window !== "undefined") {
+        window.location.replace(window.location.pathname || "/");
+      }
     });
   } else {
     const adminEmail = normalizeEmail(
