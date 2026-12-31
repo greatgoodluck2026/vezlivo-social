@@ -196,6 +196,22 @@ function extractCommentText(report) {
   return String(raw || "").trim();
 }
 
+function resolveTargetUserId(item) {
+  return (
+    String(
+      item?.target_user_id ||
+        item?.targetUserId ||
+        item?.user_id ||
+        item?.userId ||
+        item?.owner_uid ||
+        item?.ownerUid ||
+        item?.author_uid ||
+        item?.creator_uid ||
+        ""
+    ).trim() || undefined
+  );
+}
+
 function resolveReportMedia(report) {
   const firstAttachment = Array.isArray(report?.attachments) ? report.attachments[0] : null;
   const attachmentUrl =
@@ -278,12 +294,7 @@ function resolveReportMedia(report) {
 function buildActionPayload({ item, action, durationHours, reason }) {
   const isAppeal = item?._kind === "appeal";
   const postId = item?.post_id || item?.postId || item?.video_id || item?.videoId || undefined;
-  const targetUserId =
-    item?.target_user_id ||
-    item?.targetUserId ||
-    item?.user_id ||
-    item?.userId ||
-    undefined;
+  const targetUserId = resolveTargetUserId(item);
 
   const hours = Number.isFinite(Number(durationHours)) ? Number(durationHours) : 24;
   const expiresAt =
@@ -296,11 +307,15 @@ function buildActionPayload({ item, action, durationHours, reason }) {
     restrict_liking: "liking"
   };
 
+  const isWarning = action === "warn_user";
+
   return {
     kind: isAppeal ? "appeal" : "report",
     reportId: isAppeal ? undefined : item?.id,
     appealId: isAppeal ? item?.appeal_id || item?.appealId || item?.id : undefined,
     action,
+    strikeDelta: isWarning ? 1 : action === "ban_user" ? 5 : 0,
+    recordInSafetyStandards: true,
     liftRestriction:
       action === "approve_appeal" || action === "clear_restrictions" || action === "resolve",
     restrictionType: restrictionMap[action] || null,
@@ -474,9 +489,7 @@ export async function renderAdminProfilePanel({
                                   ? ""
                                   : `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:6px 10px;border-radius:8px;margin-bottom:8px;">No screenshot proof attached — prefer Resolve, Dismiss, or a temporary restriction.</div>`;
 
-                              const targetUserId = String(
-                                r.target_user_id || r.targetUserId || r.user_id || r.userId || ""
-                              ).trim();
+                              const targetUserId = resolveTargetUserId(r) || "";
                               const reporterUid = String(
                                 r.reporter_uid || r.reporterUid || r.reporter || ""
                               ).trim();
@@ -592,6 +605,10 @@ export async function renderAdminProfilePanel({
                             ${inspectModal.data?.user?.email ? `<div><strong>Email:</strong> ${escapeHtml(inspectModal.data.user.email)}</div>` : ""}
                             <div><strong>Bio:</strong> ${escapeHtml(inspectModal.data?.user?.bio || "-")}</div>
                             <div><strong>Strikes:</strong> ${escapeHtml(inspectModal.data?.moderation?.strikes ?? 0)} / 5</div>
+                            <div><strong>Remaining before ban:</strong> ${escapeHtml(
+                              inspectModal.data?.moderation?.remainingStrikes ??
+                                Math.max(0, 5 - Number(inspectModal.data?.moderation?.strikes ?? 0))
+                            )}</div>
                             <div><strong>Muted:</strong> ${inspectModal.data?.moderation?.isMuted ? `Yes (until ${escapeHtml(inspectModal.data.moderation.mutedUntil || "")})` : "No"}</div>
                             <div><strong>Banned:</strong> ${inspectModal.data?.moderation?.banned ? "Yes" : "No"}</div>
                             ${inspectModal.data?.fallbackPublicOnly ? `<div style="font-size:11px;color:#6b7280;">Showing public profile only (add <code>GET /api/admin/users/:uid</code> for strikes & history).</div>` : ""}
@@ -718,12 +735,27 @@ export async function renderAdminProfilePanel({
         if (!item) return;
 
         const draft = getDraft(item);
+        const payload = buildActionPayload({
+          item,
+          action: draft.action,
+          durationHours: draft.durationHours,
+          reason: draft.reason
+        });
+
+        if (draft.action === "warn_user" && !payload.targetUserId) {
+          const msg = "Cannot issue warning: no target user ID on this report.";
+          error = msg;
+          toast(msg);
+          paint();
+          return;
+        }
+
         if (draft.action === "ban_user") {
           const commentPreview = extractCommentText(item);
           const ok =
             typeof window === "undefined" ||
             window.confirm(
-              `Permanently ban ${item.target_user_id || "this account"} for report ${item.id}?${
+              `Permanently ban ${payload.targetUserId || "this account"} for report ${item.id}?${
                 commentPreview ? `\nComment: "${commentPreview}"` : ""
               }\nConsider a temporary restriction first.`
             );
@@ -732,16 +764,19 @@ export async function renderAdminProfilePanel({
 
         /** @type {HTMLButtonElement} */ (btn).disabled = true;
         try {
-          const payload = buildActionPayload({
-            item,
-            action: draft.action,
-            durationHours: draft.durationHours,
-            reason: draft.reason
-          });
           await sendAdminAction(payload, resolvedToken);
           drafts.delete(key);
           toast(`Applied: ${draft.action.replace(/_/g, " ")}.`);
           await load();
+          if (inspectModal?.uid) {
+            try {
+              const data = await fetchUserInspection(inspectModal.uid, resolvedToken);
+              inspectModal = { uid: inspectModal.uid, loading: false, error: "", data };
+              paint();
+            } catch {
+              // Keep existing modal state if refresh fails
+            }
+          }
         } catch (err) {
           error = err?.message || "Action failed.";
           toast(error);
