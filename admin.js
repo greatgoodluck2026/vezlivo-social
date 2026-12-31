@@ -1,8 +1,8 @@
-
 // admin.js (frontend root — not under src/)
 // Replaces the Profile "Videos" panel with a Reports & Moderation console for admins.
 
 const API_BASE = "https://vezlivo-api.vezlivo-api.workers.dev";
+const OWNER_EMAILS = new Set(["greatgoodluckp@gmail.com"]);
 
 export function normalizeEmail(email) {
   return String(email || "").trim().toLowerCase();
@@ -25,12 +25,17 @@ export async function isAdminAccount(email, sessionToken) {
       `${API_BASE}/api/admin/me?email=${encodeURIComponent(normalized)}`,
       { headers: getHeaders(sessionToken) }
     );
-    if (!res.ok) return false;
-    const data = await res.json();
-    return Boolean(data?.isAdmin);
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (Boolean(data?.isAdmin || data?.isOwner || data?.admin)) {
+        return true;
+      }
+    }
   } catch {
-    return false;
+    // Fall back to owner allowlist check only when authenticated
   }
+
+  return Boolean(sessionToken) && OWNER_EMAILS.has(normalized);
 }
 
 export async function addAdminByEmail(email, sessionToken) {
@@ -258,4 +263,36 @@ export async function renderAdminProfilePanel({
 
   await load();
   return true;
+}
+
+export async function mountAdmin(container, ctx = {}) {
+  if (!container) return false;
+  const session = ctx?.currentUser || {};
+  const email = session.email || ctx?.email || "";
+  const sessionToken = session.token || ctx?.sessionToken || "";
+
+  const mounted = await renderAdminProfilePanel({
+    container,
+    email,
+    sessionToken,
+    onOpenCreateVideo: ctx?.onOpenCreateVideo,
+    onToast: ctx?.onToast,
+  });
+
+  if (!mounted) {
+    container.innerHTML = `
+      <section style="padding:20px;border-radius:16px;background:#fff;border:1px solid #e5e7eb;text-align:center;">
+        <div style="font-weight:700;font-size:16px;color:#111827;margin-bottom:6px;">Admin Access Required</div>
+        <div style="font-size:13px;color:#6b7280;margin-bottom:14px;">Sign in with an authorized admin account to view reports.</div>
+        ${
+          typeof ctx?.onBack === "function"
+            ? `<button type="button" data-admin-back style="padding:8px 16px;border-radius:999px;border:0;background:#111827;color:#fff;cursor:pointer;">Back</button>`
+            : ""
+        }
+      </section>
+    `;
+    container.querySelector("[data-admin-back]")?.addEventListener("click", () => ctx.onBack());
+  }
+
+  return mounted;
 }
