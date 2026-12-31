@@ -5,7 +5,7 @@ import { mountDiscover } from "./discover.js";
 import "./profileComments.js";
 import { mountProfile } from "./profile.js";
 import { mountPublicProfile } from "./public-profile.js";
-import { mountAdmin } from "./admin.js";
+import { mountAdmin, isAdminAccount } from "./admin.js";
 import {
   mountActivity,
   getInboxMessages,
@@ -57,14 +57,21 @@ async function isAuthorizedAdmin() {
     return true;
   }
 
+  const email = String(session.email || "").trim();
+  const token = String(session.token || "").trim();
+  if (email && typeof isAdminAccount === "function") {
+    const allowedByAdminMod = await isAdminAccount(email, token);
+    if (allowedByAdminMod) return true;
+  }
+
   const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
-  const email = encodeURIComponent(String(session.email || "").trim());
   if (!base) return false;
 
   try {
-    const res = await fetch(`${base}/api/admin/me${email ? `?email=${email}` : ""}`, {
+    const encodedEmail = encodeURIComponent(email);
+    const res = await fetch(`${base}/api/admin/me${encodedEmail ? `?email=${encodedEmail}` : ""}`, {
       headers: {
-        Authorization: `Bearer ${String(session.token || "").trim()}`
+        Authorization: `Bearer ${token}`
       }
     });
     if (!res.ok) return false;
@@ -187,12 +194,23 @@ const PAGES = {
       ...ctx
     }),
   profile: mountProfile,
-  admin: (container, ctx) =>
-    mountAdmin(container, {
-      currentUser: readStoredSession() || window.vezlivoSession,
+  admin: (container, ctx) => {
+    const session = readStoredSession() || window.vezlivoSession || {};
+    return mountAdmin(container, {
+      currentUser: ctx?.currentUser || session,
+      email: ctx?.currentUser?.email || session.email || "",
+      sessionToken: ctx?.currentUser?.token || session.token || "",
+      onOpenCreateVideo: () =>
+        openCreateModal({
+          onCreated: () => ctx?.onNavigate?.("admin")
+        }),
+      onToast: (msg) => {
+        window.dispatchEvent(new CustomEvent("vezlivo:toast", { detail: { message: msg } }));
+      },
       ...ctx,
       onBack: () => ctx?.onNavigate?.("profile")
-    }),
+    });
+  },
   "public-profile": (container, ctx) =>
     mountPublicProfile(container, {
       uid: ctx?.uid || publicProfileTarget?.uid || "",
