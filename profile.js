@@ -124,6 +124,32 @@ function resolveItemCommentCount(item, fallbackKind = "video") {
   return Math.max(0, Number(direct || 0));
 }
 
+function parseFiniteCount(val) {
+  if (val === null || val === undefined || val === "") return null;
+  const num = Number(val);
+  return Number.isFinite(num) && num >= 0 ? num : null;
+}
+
+function resolveProfileLikesCount({ options, user, savedProfile, sessionUser, sessionProfile, fallbackSum }) {
+  const candidates = [
+    options?.likesCount,
+    options?.totalLikes,
+    user?.likesCount,
+    user?.totalLikes,
+    savedProfile?.likesCount,
+    savedProfile?.totalLikes,
+    sessionUser?.likesCount,
+    sessionUser?.totalLikes,
+    sessionProfile?.likesCount,
+    sessionProfile?.totalLikes
+  ];
+  for (const c of candidates) {
+    const parsed = parseFiniteCount(c);
+    if (parsed !== null) return parsed;
+  }
+  return Math.max(0, Number(fallbackSum || 0));
+}
+
 let profileMountSeq = 0;
 let activeVideoModalCleanup = null;
 let activeProfileContainer = null;
@@ -2546,14 +2572,14 @@ export async function mountProfile(container, options = {}) {
       user?.followingCount ??
       (Array.isArray(followedCreators) ? followedCreators.length : 0)
   );
-  const profileLikesCount = Number(
-    options.likesCount ??
-      user?.likesCount ??
-      user?.totalLikes ??
-      savedProfile?.likesCount ??
-      savedProfile?.totalLikes ??
-      totalLikesCount
-  );
+  const profileLikesCount = resolveProfileLikesCount({
+    options,
+    user,
+    savedProfile,
+    sessionUser: stateMatchesUid ? sessionState.user : null,
+    sessionProfile: stateMatchesUid ? sessionState.profile : null,
+    fallbackSum: totalLikesCount
+  });
   const ageLabel = user?.age ? ` • Age ${user.age}` : "";
 
   const favPosts = savedPosts
@@ -2937,9 +2963,7 @@ export async function mountProfile(container, options = {}) {
           </div>
           <div class="vz-profile-stat-divider"></div>
           <div class="stat-box">
-            <strong data-profile-likes-stat="1">${formatFavoriteCount(
-              activeTab === "likes" && likedVideosCache.length ? likedVideosCache.length : profileLikesCount
-            )}</strong>
+            <strong data-profile-likes-stat="1">${formatFavoriteCount(profileLikesCount)}</strong>
             <span>Likes</span>
           </div>
         </div>
@@ -3244,6 +3268,15 @@ export async function mountProfile(container, options = {}) {
       try {
         const res = await fetchVideosBackend({ uid, token });
         if (!isProfileStillActive()) return;
+
+        const remoteLikesTotal = parseFiniteCount(res?.likesCount ?? res?.totalLikes);
+        if (remoteLikesTotal !== null) {
+          const statEl = container.querySelector("[data-profile-likes-stat='1']");
+          if (statEl) {
+            const bestLikes = Math.max(profileLikesCount, remoteLikesTotal);
+            statEl.textContent = formatFavoriteCount(bestLikes);
+          }
+        }
 
         if (res && res.banned === false && isBanned) {
           const nextClips = Array.isArray(res.videos) ? res.videos : savedClips;
