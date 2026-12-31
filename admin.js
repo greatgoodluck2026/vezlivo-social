@@ -1,3 +1,4 @@
+
 // admin.js (frontend root — not under src/)
 // Replaces the Profile "Videos" panel with a Reports, Appeals & Moderation console for admins.
 
@@ -36,6 +37,13 @@ const APPEAL_DECISION_MAP = {
   reject_appeal: "reject",
   shorten_restriction: "shorten"
 };
+
+const APPEAL_FILTER_TABS = [
+  { id: "open", label: "Open" },
+  { id: "approved", label: "Approved" },
+  { id: "rejected", label: "Rejected" },
+  { id: "all", label: "All" }
+];
 
 const DURATION_OPTIONS = [
   { hours: 24, label: "24 hours" },
@@ -124,14 +132,18 @@ export async function addAdminByEmail(email, sessionToken) {
   });
 }
 
-export async function getAdminReports(status = "open", sessionToken) {
+export async function getAdminReports(status = "open", sessionToken, appealStatus = "open") {
   const token = resolveToken(sessionToken);
   if (status === "appeals") {
     try {
-      const data = await adminRequest("/api/admin/appeals?status=open", {
-        method: "GET",
-        token
-      });
+      const cleanAppealStatus = String(appealStatus || "open").trim().toLowerCase();
+      const data = await adminRequest(
+        `/api/admin/appeals?status=${encodeURIComponent(cleanAppealStatus)}`,
+        {
+          method: "GET",
+          token
+        }
+      );
       if (Array.isArray(data?.appeals)) {
         return data.appeals.map((a) => ({ ...a, _kind: "appeal" }));
       }
@@ -335,7 +347,7 @@ function resolveReportMedia(report) {
   return { url, key, isVideo, isScreenshot };
 }
 
-function buildActionPayload({ item, action, durationHours, reason }) {
+function buildActionPayload({ item, action, durationHours, reason, liftRestriction }) {
   const isAppeal = item?._kind === "appeal";
   const postId = item?.post_id || item?.postId || item?.video_id || item?.videoId || undefined;
   const targetUserId = resolveTargetUserId(item);
@@ -353,6 +365,10 @@ function buildActionPayload({ item, action, durationHours, reason }) {
 
   const isWarning = action === "warn_user";
   const decision = isAppeal ? APPEAL_DECISION_MAP[action] || action : action;
+  const shouldLift =
+    typeof liftRestriction === "boolean"
+      ? liftRestriction
+      : action === "approve_appeal" || action === "clear_restrictions" || action === "resolve";
 
   return {
     kind: isAppeal ? "appeal" : "report",
@@ -362,8 +378,7 @@ function buildActionPayload({ item, action, durationHours, reason }) {
     decision,
     strikeDelta: isWarning ? 1 : action === "ban_user" ? 5 : 0,
     recordInSafetyStandards: true,
-    liftRestriction:
-      action === "approve_appeal" || action === "clear_restrictions" || action === "resolve",
+    liftRestriction: shouldLift,
     restrictionType: restrictionMap[action] || null,
     durationHours: action === "ban_user" ? null : hours,
     expiresAt: action === "ban_user" ? null : expiresAt,
@@ -389,6 +404,7 @@ export async function renderAdminProfilePanel({
   if (!allowed) return false;
 
   let activeStatus = "open";
+  let appealFilter = "open";
   let creatorMode = false;
   let reports = [];
   let loading = true;
@@ -405,7 +421,8 @@ export async function renderAdminProfilePanel({
       drafts.set(key, {
         action: item?._kind === "appeal" ? "approve_appeal" : "resolve",
         durationHours: 24,
-        reason: ""
+        reason: "",
+        liftRestriction: true
       });
     }
     return drafts.get(key);
@@ -471,12 +488,28 @@ export async function renderAdminProfilePanel({
               </div>
 
               ${
+                activeStatus === "appeals"
+                  ? `
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">
+                      ${APPEAL_FILTER_TABS.map(
+                        (t) => `
+                          <button type="button" data-appeal-filter="${t.id}" style="padding:4px 10px;border-radius:8px;border:1px solid #d1d5db;background:${appealFilter === t.id ? "#eff6ff" : "#fff"};color:${appealFilter === t.id ? "#1d4ed8" : "#4b5563"};font-size:12px;font-weight:${appealFilter === t.id ? "600" : "400"};cursor:pointer;">
+                            ${t.label}
+                          </button>
+                        `
+                      ).join("")}
+                    </div>
+                  `
+                  : ""
+              }
+
+              ${
                 loading
-                  ? `<div style="padding:24px;text-align:center;color:#6b7280;">Loading ${escapeHtml(activeStatus)}...</div>`
+                  ? `<div style="padding:24px;text-align:center;color:#6b7280;">Loading ${escapeHtml(activeStatus === "appeals" ? `${appealFilter} appeals` : activeStatus)}...</div>`
                   : error
                     ? `<div style="padding:14px;border-radius:12px;background:#fef2f2;color:#991b1b;">${escapeHtml(error)}</div>`
                     : reports.length === 0
-                      ? `<div style="padding:24px;text-align:center;color:#6b7280;">No ${escapeHtml(activeStatus)} items.</div>`
+                      ? `<div style="padding:24px;text-align:center;color:#6b7280;">No ${escapeHtml(activeStatus === "appeals" ? `${appealFilter} appeals` : activeStatus)} items.</div>`
                       : `
                         <div style="display:flex;flex-direction:column;gap:10px;">
                           ${reports
@@ -511,6 +544,14 @@ export async function renderAdminProfilePanel({
                                     ? "Appeal request"
                                     : "No screenshot proof";
 
+                              const appealStatus = String(r.status || "pending").toLowerCase();
+                              const appealBadgeStyle =
+                                appealStatus === "approved"
+                                  ? "background:#dcfce7;color:#166534;border:1px solid #86efac;"
+                                  : appealStatus === "rejected"
+                                    ? "background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;"
+                                    : "background:#fef3c7;color:#92400e;border:1px solid #fde68a;";
+
                               const commentBox = isComment
                                 ? `
                                   <blockquote style="margin:0 0 8px;padding:8px 12px;border-left:3px solid #2563eb;background:#eff6ff;border-radius:6px;color:#1e3a8a;font-size:13px;">
@@ -543,6 +584,7 @@ export async function renderAdminProfilePanel({
                                 r.reporter_uid || r.reporterUid || r.reporter || ""
                               ).trim();
                               const targetId =
+                                r.target_id ||
                                 r.post_id ||
                                 r.postId ||
                                 r.video_id ||
@@ -550,6 +592,8 @@ export async function renderAdminProfilePanel({
                                 targetUserId ||
                                 "";
                               const noteText = String(r.details || r.message || "").trim();
+                              const adminNote = String(r.admin_note || r.adminNote || "").trim();
+                              const reviewedAt = r.reviewed_at || r.reviewedAt || "";
                               const draftKey = `${r._kind || "report"}:${String(r.id ?? "")}`;
 
                               return `
@@ -560,8 +604,9 @@ export async function renderAdminProfilePanel({
                                         ? r.appeal_reason || r.reason || "Restriction Appeal"
                                         : `${targetType.toUpperCase()} · ${r.reason || "Report"}`
                                     )}</strong>
-                                    <span style="font-size:12px;color:#6b7280;">${escapeHtml(r.status || "open")} · ${escapeHtml(badgeLabel)}</span>
+                                    <span style="font-size:12px;padding:2px 8px;border-radius:999px;${isAppeal ? appealBadgeStyle : "color:#6b7280;"}">${escapeHtml(r.status || "open")}</span>
                                   </div>
+                                  <div style="font-size:12px;color:#6b7280;margin-bottom:6px;">${escapeHtml(badgeLabel)}</div>
                                   <div style="font-size:13px;color:#374151;margin-bottom:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                                     <span>Target: <code>${escapeHtml(targetId)}</code></span>
                                     ${
@@ -574,6 +619,14 @@ export async function renderAdminProfilePanel({
                                     ${media.key ? `<span>· R2: <code>${escapeHtml(media.key)}</code></span>` : ""}
                                   </div>
                                   ${noteText ? `<div style="font-size:12px;color:#4b5563;background:#fff;border:1px solid #e5e7eb;padding:6px 10px;border-radius:8px;margin-bottom:8px;">Note: ${escapeHtml(noteText)}</div>` : ""}
+                                  ${
+                                    isAppeal && (adminNote || reviewedAt)
+                                      ? `<div style="font-size:12px;color:#1f2937;background:#fff;border:1px solid #e5e7eb;padding:6px 10px;border-radius:8px;margin-bottom:8px;">
+                                          ${adminNote ? `<strong>Admin note:</strong> ${escapeHtml(adminNote)}` : ""}
+                                          ${reviewedAt ? `${adminNote ? " · " : ""}<span>Reviewed: ${escapeHtml(reviewedAt)}</span>` : ""}
+                                        </div>`
+                                      : ""
+                                  }
                                   ${commentBox}
                                   ${mediaBlock}
 
@@ -595,6 +648,21 @@ export async function renderAdminProfilePanel({
                                       })
                                       .join("")}
                                   </div>
+
+                                  ${
+                                    isAppeal && draft.action === "approve_appeal"
+                                      ? `
+                                        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#374151;margin-bottom:8px;cursor:pointer;">
+                                          <input
+                                            type="checkbox"
+                                            data-lift-restriction="${escapeHtml(draftKey)}"
+                                            ${draft.liftRestriction !== false ? "checked" : ""}
+                                          />
+                                          Lift video/account restriction on approval
+                                        </label>
+                                      `
+                                      : ""
+                                  }
 
                                   <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                                     ${
@@ -761,6 +829,13 @@ export async function renderAdminProfilePanel({
       });
     });
 
+    container.querySelectorAll("[data-appeal-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        appealFilter = btn.getAttribute("data-appeal-filter") || "open";
+        load();
+      });
+    });
+
     container.querySelectorAll("[data-pick-action]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const key = btn.getAttribute("data-pick-action") || "";
@@ -769,6 +844,15 @@ export async function renderAdminProfilePanel({
         if (!item || !val) return;
         getDraft(item).action = val;
         paint(key);
+      });
+    });
+
+    container.querySelectorAll("[data-lift-restriction]").forEach((chk) => {
+      chk.addEventListener("change", (e) => {
+        const key = chk.getAttribute("data-lift-restriction") || "";
+        const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
+        if (!item) return;
+        getDraft(item).liftRestriction = Boolean(/** @type {HTMLInputElement} */ (e.target).checked);
       });
     });
 
@@ -819,7 +903,8 @@ export async function renderAdminProfilePanel({
           item,
           action: draft.action,
           durationHours: draft.durationHours,
-          reason: draft.reason
+          reason: draft.reason,
+          liftRestriction: draft.liftRestriction
         });
 
         if (draft.action === "warn_user" && !payload.targetUserId) {
@@ -882,7 +967,7 @@ export async function renderAdminProfilePanel({
     error = "";
     paint();
     try {
-      reports = await getAdminReports(activeStatus, resolvedToken);
+      reports = await getAdminReports(activeStatus, resolvedToken, appealFilter);
     } catch (err) {
       error = err?.message || "Unable to load items.";
       reports = [];
