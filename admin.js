@@ -1,21 +1,17 @@
 // admin.js (frontend root — not under src/)
 // Replaces the Profile "Videos" panel with a Reports & Moderation console for admins.
 
-import { getBackendUrl, getStoredAuthToken, readStoredSession } from "./platform.js";
+import {
+  adminRequest,
+  getStoredAuthToken,
+  invalidateVideosCache,
+  readStoredSession
+} from "./platform.js";
 
-const FALLBACK_API_BASE = "https://vezlive-backend.vezlivo-api.workers.dev";
 const OWNER_EMAILS = new Set(["greatgoodluckp@gmail.com"]);
 
 export function normalizeEmail(email) {
   return String(email || "").trim().toLowerCase();
-}
-
-function getApiBase() {
-  const fromPlatform = String(getBackendUrl?.() || "").trim().replace(/\/+$/, "");
-  if (fromPlatform && !fromPlatform.includes("zlivo-social.")) {
-    return fromPlatform;
-  }
-  return FALLBACK_API_BASE;
 }
 
 function resolveToken(sessionToken) {
@@ -26,30 +22,18 @@ function resolveToken(sessionToken) {
   return String(session?.token || session?.idToken || "").trim();
 }
 
-function getHeaders(sessionToken) {
-  const headers = { "Content-Type": "application/json" };
-  const token = resolveToken(sessionToken);
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  return headers;
-}
-
 export async function isAdminAccount(email, sessionToken) {
   const normalized = normalizeEmail(email);
   if (!normalized) return false;
   const token = resolveToken(sessionToken);
 
   try {
-    const res = await fetch(
-      `${getApiBase()}/api/admin/me?email=${encodeURIComponent(normalized)}`,
-      { headers: getHeaders(token) }
+    const data = await adminRequest(
+      `/api/admin/me?email=${encodeURIComponent(normalized)}`,
+      { method: "GET", token }
     );
-    if (res.ok) {
-      const data = await res.json().catch(() => ({}));
-      if (Boolean(data?.isAdmin || data?.isOwner || data?.admin)) {
-        return true;
-      }
+    if (Boolean(data?.isAdmin || data?.isOwner || data?.admin)) {
+      return true;
     }
   } catch {
     // Fall back to owner allowlist check only when authenticated
@@ -62,33 +46,29 @@ export async function addAdminByEmail(email, sessionToken) {
   const normalized = normalizeEmail(email);
   if (!normalized) throw new Error("Enter a valid email address.");
 
-  const res = await fetch(`${getApiBase()}/api/admin/admins`, {
+  return adminRequest("/api/admin/admins", {
     method: "POST",
-    headers: getHeaders(sessionToken),
-    body: JSON.stringify({ email: normalized }),
+    token: resolveToken(sessionToken),
+    body: { email: normalized }
   });
-  if (!res.ok) throw new Error(`Failed to add admin (${res.status})`);
-  return res.json();
 }
 
 export async function getAdminReports(status = "open", sessionToken) {
-  const res = await fetch(
-    `${getApiBase()}/api/admin/reports?status=${encodeURIComponent(status)}`,
-    { headers: getHeaders(sessionToken) }
+  const data = await adminRequest(
+    `/api/admin/reports?status=${encodeURIComponent(status)}`,
+    { method: "GET", token: resolveToken(sessionToken) }
   );
-  if (!res.ok) throw new Error(`Failed to fetch reports (${res.status})`);
-  const data = await res.json();
   return Array.isArray(data?.reports) ? data.reports : [];
 }
 
 export async function sendAdminAction(payload, sessionToken) {
-  const res = await fetch(`${getApiBase()}/api/admin/actions`, {
+  const data = await adminRequest("/api/admin/actions", {
     method: "POST",
-    headers: getHeaders(sessionToken),
-    body: JSON.stringify(payload),
+    token: resolveToken(sessionToken),
+    body: payload
   });
-  if (!res.ok) throw new Error(`Action failed (${res.status})`);
-  return res.json();
+  invalidateVideosCache();
+  return data;
 }
 
 function escapeHtml(value) {
@@ -104,7 +84,7 @@ export async function renderAdminProfilePanel({
   email,
   sessionToken,
   onOpenCreateVideo,
-  onToast,
+  onToast
 }) {
   if (!container) return false;
 
@@ -252,7 +232,7 @@ export async function renderAdminProfilePanel({
               reportId: btn.getAttribute("data-report-id"),
               action: btn.getAttribute("data-action"),
               postId: btn.getAttribute("data-post-id") || undefined,
-              targetUserId: btn.getAttribute("data-user-id") || undefined,
+              targetUserId: btn.getAttribute("data-user-id") || undefined
             },
             resolvedToken
           );
@@ -297,7 +277,7 @@ export async function mountAdmin(container, ctx = {}) {
     email,
     sessionToken,
     onOpenCreateVideo: ctx?.onOpenCreateVideo,
-    onToast: ctx?.onToast,
+    onToast: ctx?.onToast
   });
 
   if (!mounted) {
