@@ -192,6 +192,7 @@ async function postAuthJson(endpoint, payload) {
     const err = new Error(data?.error || "Could not complete authentication. Please try again.");
     err.status = res.status;
     err.code = data?.code || "";
+    err.banned = Boolean(data?.banned || data?.code === "ACCOUNT_BANNED");
     err.banReason = data?.banReason || data?.moderation?.banReason || "";
     err.uid = data?.uid || data?.user?.uid || "";
     err.token = data?.token || data?.idToken || "";
@@ -320,18 +321,23 @@ export async function hydrateSessionOnBoot() {
   writeStoredSession(baseHydrated);
 
   let finalSession = baseHydrated;
-  if (typeof hydrateAccountSession === "function") {
-    const serverHydrated = await hydrateAccountSession({
-      uid: baseHydrated.uid,
-      token: baseHydrated.token
-    });
-    if (!serverHydrated) return null;
-    finalSession = buildNormalizedSession(
-      serverHydrated,
-      serverHydrated.email || baseHydrated.email,
-      serverHydrated.avatarKey || baseHydrated.avatarKey
-    );
-    writeStoredSession(finalSession);
+  if (typeof hydrateAccountSession === "function" && baseHydrated.token) {
+    try {
+      const serverHydrated = await hydrateAccountSession({
+        uid: baseHydrated.uid,
+        token: baseHydrated.token
+      });
+      if (serverHydrated) {
+        finalSession = buildNormalizedSession(
+          serverHydrated,
+          serverHydrated.email || baseHydrated.email,
+          serverHydrated.avatarKey || baseHydrated.avatarKey
+        );
+        writeStoredSession(finalSession);
+      }
+    } catch (_) {
+      // Keep local session shell if hydration is restricted on a banned account
+    }
   }
 
   emitHydrated(finalSession);
@@ -435,12 +441,6 @@ export function mountAuthModal(rootEl = document.body) {
 
           <div id="vz-login-status" style="display:none;color:#c4b5fd;font-size:13px;text-align:center;"></div>
           <div id="vz-login-error" style="display:none;color:#ff8a9e;font-size:13px;text-align:center;"></div>
-          <div id="vz-login-banned-actions" style="display:none;justify-content:center;margin-top:2px;">
-            <button type="button" id="vz-open-moderation"
-              style="background:rgba(255,138,158,0.14);color:#ffd1d9;border:1px solid rgba(255,138,158,0.45);border-radius:999px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;">
-              View Moderation / Appeal Status
-            </button>
-          </div>
 
           <button type="submit" id="vz-login-submit"
             style="width:100%;height:54px;border:none;border-radius:999px;background:linear-gradient(90deg,#d8d4f0 0%,#ffffff 100%);color:#120d1f;font-size:16px;font-weight:700;cursor:pointer;">
@@ -475,7 +475,6 @@ export function mountAuthModal(rootEl = document.body) {
   }
 
   let currentMode = "login";
-  let lastBannedPayload = null;
   const titleEl = screen.querySelector("#vz-login-title");
   const subtitleEl = screen.querySelector("#vz-login-subtitle");
   const formEl = screen.querySelector("#vz-login-form");
@@ -494,8 +493,6 @@ export function mountAuthModal(rootEl = document.body) {
   const skipBtn = screen.querySelector("#vz-login-skip");
   const statusEl = screen.querySelector("#vz-login-status");
   const errorEl = screen.querySelector("#vz-login-error");
-  const bannedActionsEl = /** @type {HTMLElement | null} */ (screen.querySelector("#vz-login-banned-actions"));
-  const openModerationBtn = screen.querySelector("#vz-open-moderation");
 
   const setStatus = (msg) => {
     if (!statusEl) return;
@@ -508,85 +505,51 @@ export function mountAuthModal(rootEl = document.body) {
     statusEl.style.display = "block";
   };
 
-  const setBannedActionsVisible = (visible) => {
-    if (!bannedActionsEl) return;
-    bannedActionsEl.style.display = visible ? "flex" : "none";
-  };
-
-  const setError = (msg, { banned = false } = {}) => {
+  const setError = (msg) => {
     if (!errorEl) return;
     if (!msg) {
       errorEl.style.display = "none";
       errorEl.textContent = "";
-      setBannedActionsVisible(false);
       return;
     }
     errorEl.textContent = msg;
     errorEl.style.display = "block";
-    setBannedActionsVisible(banned);
   };
 
   const isBannedAuthError = (err) =>
-    err?.code === "ACCOUNT_BANNED" ||
-    (err?.status === 403 &&
-      (Boolean(err?.banReason) || /banned/i.test(String(err?.message || ""))));
+    Boolean(
+      err?.banned ||
+        err?.code === "ACCOUNT_BANNED" ||
+        (err?.status === 403 && /banned/i.test(String(err?.message || "")))
+    );
 
-  const formatBannedMessage = (err) => {
-    const base = err?.message || "This account is banned.";
-    return err?.banReason ? `${base} Reason: ${err.banReason}` : base;
-  };
-
-  const enterBannedProfileForAppeal = (payload = {}) => {
+  const enterBannedProfile = (payload = {}) => {
     const email = normalizeEmail(payload.email || emailEl?.value || "");
-    const banReason = String(
-      payload.banReason ||
-        payload.moderation?.banReason ||
-        payload.user?.banReason ||
-        "Community guidelines enforcement"
-    ).trim();
-    const uid = String(
-      payload.uid || payload.user?.uid || payload.profile?.uid || ""
-    ).trim();
+    const uid = String(payload.uid || payload.user?.uid || payload.profile?.uid || "").trim();
     const token = String(payload.token || "").trim();
     const moderation = {
       ...(payload.moderation || {}),
-      banned: true,
-      banReason
+      banned: true
     };
     const userObj = {
       ...(payload.user || {}),
       ...(uid ? { uid } : {}),
       ...(email ? { email } : {}),
       ...(token ? { token } : {}),
-      banned: true,
-      banReason
+      banned: true
     };
 
-    lastBannedPayload = {
-      uid,
-      token,
-      email,
-      banReason,
-      moderation,
-      user: userObj,
-      profile: payload.profile || userObj
-    };
-
-    if (token || uid || email) {
-      const existing = getCurrentSession() || {};
-      writeStoredSession(
-        buildNormalizedSession(
-          {
-            ...existing,
-            ...userObj,
-            ...(token ? { token } : {}),
-            banned: true,
-            banReason
-          },
-          email || existing.email
-        )
-      );
-    }
+    const shellSession = buildNormalizedSession(
+      {
+        ...(getCurrentSession() || {}),
+        ...userObj,
+        ...(token ? { token } : {}),
+        banned: true
+      },
+      email
+    );
+    writeStoredSession(shellSession);
+    emitHydrated(shellSession);
 
     try {
       setProfileSessionState?.({
@@ -598,14 +561,16 @@ export function mountAuthModal(rootEl = document.body) {
     } catch (_) {}
 
     emitSessionEvent("vezlivo:account-banned", {
-      ...lastBannedPayload,
-      error: payload.error || "This account is banned."
+      uid,
+      token,
+      email,
+      moderation,
+      user: userObj
     });
 
     close();
     navigateToPage("profile", {
       banned: true,
-      banReason,
       moderation,
       user: userObj,
       profile: payload.profile || userObj,
@@ -669,7 +634,11 @@ export function mountAuthModal(rootEl = document.body) {
 
   const skipToHome = () => {
     close();
-    emitSessionEvent("vezlivo:auth-skipped", { target: "home", clearAuthPrompt: true, forceGuest: true });
+    emitSessionEvent("vezlivo:auth-skipped", {
+      target: "home",
+      clearAuthPrompt: true,
+      forceGuest: true
+    });
     navigateToPage("home", { clearAuthPrompt: true, forceGuest: true });
   };
 
@@ -710,10 +679,6 @@ export function mountAuthModal(rootEl = document.body) {
 
   skipBtn?.addEventListener("click", skipToHome);
 
-  openModerationBtn?.addEventListener("click", () => {
-    enterBannedProfileForAppeal(lastBannedPayload || { email: emailEl?.value });
-  });
-
   togglePassBtn?.addEventListener("click", () => {
     if (!passEl) return;
     passEl.type = passEl.type === "password" ? "text" : "password";
@@ -742,10 +707,7 @@ export function mountAuthModal(rootEl = document.body) {
       const sessionData = await postAuthJson("/auth/google", { access_token: accessToken });
 
       if (sessionData?.banned || sessionData?.code === "ACCOUNT_BANNED") {
-        enterBannedProfileForAppeal({
-          ...sessionData,
-          error: sessionData?.error || "This account is banned."
-        });
+        enterBannedProfile(sessionData);
         return;
       }
 
@@ -756,19 +718,21 @@ export function mountAuthModal(rootEl = document.body) {
       );
       writeStoredSession(nextSession);
 
-      if (typeof hydrateAccountSession === "function") {
-        const serverHydrated = await hydrateAccountSession({
-          uid: nextSession.uid,
-          token: nextSession.token
-        });
-        if (serverHydrated) {
-          nextSession = buildNormalizedSession(
-            serverHydrated,
-            serverHydrated.email || nextSession.email,
-            serverHydrated.avatarKey || nextSession.avatarKey
-          );
-          writeStoredSession(nextSession);
-        }
+      if (typeof hydrateAccountSession === "function" && nextSession.token) {
+        try {
+          const serverHydrated = await hydrateAccountSession({
+            uid: nextSession.uid,
+            token: nextSession.token
+          });
+          if (serverHydrated) {
+            nextSession = buildNormalizedSession(
+              serverHydrated,
+              serverHydrated.email || nextSession.email,
+              serverHydrated.avatarKey || nextSession.avatarKey
+            );
+            writeStoredSession(nextSession);
+          }
+        } catch (_) {}
       }
 
       emitHydrated(nextSession);
@@ -776,16 +740,13 @@ export function mountAuthModal(rootEl = document.body) {
     } catch (err) {
       setStatus("");
       if (isBannedAuthError(err)) {
-        setError(formatBannedMessage(err), { banned: true });
-        enterBannedProfileForAppeal({
+        enterBannedProfile({
           uid: err?.uid,
           token: err?.token,
           email: err?.email,
-          banReason: err?.banReason,
           user: err?.user,
           profile: err?.profile,
-          moderation: err?.moderation,
-          error: err?.message
+          moderation: err?.moderation
         });
         return;
       }
@@ -846,46 +807,41 @@ export function mountAuthModal(rootEl = document.body) {
       });
 
       if (sessionData?.banned || sessionData?.code === "ACCOUNT_BANNED") {
-        enterBannedProfileForAppeal({
-          ...sessionData,
-          email,
-          error: sessionData?.error || "This account is banned."
-        });
+        enterBannedProfile({ ...sessionData, email });
         return;
       }
 
       let nextSession = buildNormalizedSession(sessionData, email, selectedAvatarKey);
       writeStoredSession(nextSession);
 
-      if (typeof hydrateAccountSession === "function") {
-        const serverHydrated = await hydrateAccountSession({
-          uid: nextSession.uid,
-          token: nextSession.token
-        });
-        if (serverHydrated) {
-          nextSession = buildNormalizedSession(
-            serverHydrated,
-            serverHydrated.email || email,
-            serverHydrated.avatarKey || nextSession.avatarKey
-          );
-          writeStoredSession(nextSession);
-        }
+      if (typeof hydrateAccountSession === "function" && nextSession.token) {
+        try {
+          const serverHydrated = await hydrateAccountSession({
+            uid: nextSession.uid,
+            token: nextSession.token
+          });
+          if (serverHydrated) {
+            nextSession = buildNormalizedSession(
+              serverHydrated,
+              serverHydrated.email || email,
+              serverHydrated.avatarKey || nextSession.avatarKey
+            );
+            writeStoredSession(nextSession);
+          }
+        } catch (_) {}
       }
 
       emitHydrated(nextSession);
       close();
     } catch (err) {
       if (isBannedAuthError(err)) {
-        setError(formatBannedMessage(err), { banned: true });
-        enterBannedProfileForAppeal({
+        enterBannedProfile({
           uid: err?.uid,
           token: err?.token,
           email: err?.email || email,
-          banReason: err?.banReason,
           user: err?.user,
           profile: err?.profile,
-          moderation: err?.moderation,
-          error: err?.message
+          moderation: err?.moderation
         });
         return;
       }
