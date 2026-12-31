@@ -31,6 +31,10 @@ let publicProfileTarget = null;
 let lastOpenedItemKey = "";
 let lastOpenedAt = 0;
 
+function isDocumentVisible() {
+  return document.visibilityState === "visible" && !document.hidden;
+}
+
 function isCommentsSheetOpen() {
   return Boolean(
     document.documentElement?.classList.contains("vz-comments-open") ||
@@ -45,7 +49,7 @@ function clearCommentOverlayClasses() {
 }
 
 export function isHomePageActive() {
-  return activePage === "home" && homeSessionActive && !document.hidden;
+  return activePage === "home" && homeSessionActive && isDocumentVisible();
 }
 
 export function isSignedIn() {
@@ -169,12 +173,13 @@ function stopActiveVideos(rootEl, { unload = true } = {}) {
   try {
     stopAllHomeVideos();
   } catch (_) {}
-  try {
-    stopAllReelPlayback("video.reel-video-el", { unload });
-  } catch (_) {}
   if (unload) {
     try {
       killAllAudioAndVideo({ unload: true });
+    } catch (_) {}
+  } else {
+    try {
+      stopAllReelPlayback("video.reel-video-el", { unload: false });
     } catch (_) {}
   }
   silenceAllDocumentMedia({ unload });
@@ -272,6 +277,7 @@ function hideSplashFallback() {
   if (!splash) return;
   splash.classList.add("hidden", "is-hidden", "fade-out", "splash-hide");
   splash.style.display = "none";
+  splash.style.pointerEvents = "none";
 }
 
 function removeMediaModalById(id) {
@@ -527,7 +533,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       activePage = pageName;
       document.body.dataset.vzPage = pageName;
-      homeSessionActive = pageName === "home" && !document.hidden;
+      homeSessionActive = pageName === "home" && isDocumentVisible();
       clearCommentOverlayClasses();
       setActiveNav(pageName, navButtons, visualNavPage);
 
@@ -552,9 +558,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
       ensureMainNavVisible();
 
-      if (pageName === "home" && !document.hidden) {
+      if (pageName === "home" && isDocumentVisible()) {
         requestAnimationFrame(() => {
-          if (seqAtStart === navigationSeq && activePage === "home" && !document.hidden) {
+          if (seqAtStart === navigationSeq && activePage === "home" && isDocumentVisible()) {
             homeSessionActive = true;
             ensureMainNavVisible();
             window.dispatchEvent(new CustomEvent("vezlivo:page-shown", { detail: { page: "home" } }));
@@ -664,6 +670,18 @@ document.addEventListener("DOMContentLoaded", () => {
         stealthReturnPage = null;
         const seq = ++navigationSeq;
         renderPageNow(returnTo, seq, { stealth: false });
+      }
+    });
+
+    window.addEventListener("pageshow", () => {
+      if (activePage === "home" && isDocumentVisible()) {
+        homeSessionActive = true;
+        ensureMainNavVisible();
+        requestAnimationFrame(() => {
+          if (activePage === "home" && isDocumentVisible()) {
+            window.dispatchEvent(new CustomEvent("vezlivo:page-shown", { detail: { page: "home" } }));
+          }
+        });
       }
     });
 
@@ -779,7 +797,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const nextUid = String(
         detail.user?.uid || detail.session?.uid || detail.profile?.uid || ""
       ).trim();
-      const uidChanged = Boolean(nextUid && nextUid !== lastHydratedUid);
+      const previousUid = lastHydratedUid;
+      const accountSwitched = Boolean(previousUid && nextUid && nextUid !== previousUid);
       if (nextUid) lastHydratedUid = nextUid;
 
       if (activePage === "public-profile") {
@@ -792,12 +811,14 @@ document.addEventListener("DOMContentLoaded", () => {
       const hasRenderedFeedItems = Boolean(
         viewContainer.querySelector("#home-feed-list .reel-card, #home-feed-list .post-card")
       );
-      if (activePage === "home" && !uidChanged && hasRenderedFeedItems) {
+      if (activePage === "home" && !accountSwitched && hasRenderedFeedItems) {
         return;
       }
 
       const seq = ++navigationSeq;
-      if (activePage === "home" && uidChanged) {
+      if (activePage !== "home") {
+        viewContainer.innerHTML = "";
+      } else if (accountSwitched) {
         stopActiveVideos(viewContainer, { unload: false });
         viewContainer.innerHTML = "";
       }
@@ -835,7 +856,7 @@ document.addEventListener("DOMContentLoaded", () => {
         document.body.dataset.vzPage = "home";
         setActiveNav("home", navButtons);
       }
-      if (activePage === "home" && !document.hidden) {
+      if (activePage === "home" && isDocumentVisible()) {
         homeSessionActive = true;
         window.dispatchEvent(new CustomEvent("vezlivo:page-shown", { detail: { page: "home" } }));
       }
@@ -890,7 +911,7 @@ document.addEventListener("DOMContentLoaded", () => {
     );
 
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) {
+      if (!isDocumentVisible()) {
         homeSessionActive = false;
         silenceAllDocumentMedia({ unload: false });
       } else if (activePage === "home") {
