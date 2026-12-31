@@ -810,7 +810,7 @@ function reviveVideoForHome(videoEl, fallbackSrc = "", { attach = true, posterUr
   if (!videoEl) return "";
   delete videoEl.dataset.vzKilled;
   delete videoEl.dataset.vzPausedByUser;
-  if (posterUrl && !videoEl.getAttribute("poster")) {
+  if (posterUrl) {
     videoEl.setAttribute("poster", posterUrl);
   }
   const restoredSrc =
@@ -1473,6 +1473,7 @@ export function mountHome(container, ctx = {}) {
     }
     const reelCards = Array.from(feedEl.querySelectorAll(".reel-card"));
     reelCards.forEach((cardEl, idx) => {
+      cardEl.querySelector(".reel-load-error")?.remove();
       const clipId = cardEl.getAttribute("data-id") || "";
       const matchedClip = clips.find((c) => String(c.id) === String(clipId));
       const videoEl = /** @type {HTMLVideoElement | null} */ (
@@ -1487,7 +1488,14 @@ export function mountHome(container, ctx = {}) {
           priority: idx === 0
         });
         if (idx === 0 && isObserverActive()) {
-          videoEl.play().catch(() => {});
+          const playWhenReady = () => {
+            if (isObserverActive()) videoEl.play().catch(() => {});
+          };
+          if (videoEl.readyState >= 2) {
+            playWhenReady();
+          } else {
+            videoEl.addEventListener("loadeddata", playWhenReady, { once: true });
+          }
         }
       }
     });
@@ -1559,7 +1567,7 @@ export function mountHome(container, ctx = {}) {
           ...item,
           likes: remote.likes ?? item.likes,
           likesCount: remote.likesCount ?? remote.likes ?? item.likes,
-          commentsCount: remote.commentsCount ?? remote.commentsCount,
+          commentsCount: remote.commentsCount ?? item.commentsCount,
           liked: typeof remote.liked === "boolean" ? remote.liked : item.liked,
           viewerHasLiked:
             typeof remote.viewerHasLiked === "boolean" ? remote.viewerHasLiked : remote.liked,
@@ -1582,6 +1590,7 @@ export function mountHome(container, ctx = {}) {
         );
       } else if (feedEl) {
         clips.forEach((c) => updateCardDomInPlace(feedEl, "video", c.id, c));
+        reattachHomeReelObservers();
       }
     } catch (err) {
       console.warn("[home] hydrateBackendVideos failed:", err);
@@ -1656,6 +1665,7 @@ export function mountHome(container, ctx = {}) {
     if (feedEl) {
       clips.forEach((c) => updateCardDomInPlace(feedEl, "video", c.id, c));
       posts.forEach((p) => updateCardDomInPlace(feedEl, "post", p.id, p));
+      reattachHomeReelObservers();
     }
     void hydrateBackendVideos();
   };
@@ -1779,24 +1789,6 @@ export function mountHome(container, ctx = {}) {
   };
 
   /** @type {any} */ (window).openVezlivoCreateModal = triggerCreate;
-
-  const bottomCreateBtn = /** @type {HTMLButtonElement | null} */ (
-    document.querySelector("#nav-create-btn")
-  );
-  if (bottomCreateBtn) {
-    bottomCreateBtn.onclick = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (typeof stopFeedObservers === "function") {
-        try {
-          stopFeedObservers();
-        } catch (_) {}
-        stopFeedObservers = null;
-      }
-      stopAllHomeVideos();
-      triggerCreate();
-    };
-  }
 
   searchIconBtn?.addEventListener("click", () => {
     searchBox?.classList.toggle("hidden");
@@ -2072,10 +2064,6 @@ function renderHomeExperience(
         priority: index === 0
       });
 
-      if (index === 0 && !lastWatchedClipId && isObserverActive()) {
-        videoEl.play().catch(() => {});
-      }
-
       const clearLoadError = () => {
         cardEl.querySelector(".reel-load-error")?.remove();
       };
@@ -2083,6 +2071,17 @@ function renderHomeExperience(
       videoEl.addEventListener("loadedmetadata", clearLoadError);
       videoEl.addEventListener("loadeddata", clearLoadError);
       videoEl.addEventListener("canplay", clearLoadError);
+
+      if (index === 0 && !lastWatchedClipId && isObserverActive()) {
+        const playWhenReady = () => {
+          if (isObserverActive()) videoEl.play().catch(() => {});
+        };
+        if (videoEl.readyState >= 2) {
+          playWhenReady();
+        } else {
+          videoEl.addEventListener("loadeddata", playWhenReady, { once: true });
+        }
+      }
 
       videoEl.addEventListener("error", () => {
         const hasSrc = Boolean(
