@@ -139,6 +139,30 @@ export async function sendAdminAction(payload, sessionToken) {
   return data;
 }
 
+async function fetchUserInspection(uid, sessionToken) {
+  const cleanUid = String(uid || "").trim();
+  if (!cleanUid) throw new Error("No user ID on this report.");
+  const token = resolveToken(sessionToken);
+
+  try {
+    return await adminRequest(`/api/admin/users/${encodeURIComponent(cleanUid)}`, {
+      method: "GET",
+      token
+    });
+  } catch (err) {
+    if (err?.status === 404 || err?.status === 405) {
+      const base = String(getBackendUrl?.() || "").trim().replace(/\/+$/, "");
+      const res = await fetch(`${base}/public-profile?uid=${encodeURIComponent(cleanUid)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.user) {
+        throw new Error(data?.error || "Unable to load user profile.");
+      }
+      return { ok: true, user: data.user, fallbackPublicOnly: true };
+    }
+    throw err;
+  }
+}
+
 function escapeHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -160,7 +184,19 @@ function sanitizeMediaUrl(raw) {
   return "";
 }
 
-function resolveReportMedia(report, token) {
+function extractCommentText(report) {
+  const raw =
+    report?.comment_text ??
+    report?.commentText ??
+    report?.comment_snapshot ??
+    report?.commentSnapshot ??
+    report?.reported_comment_text ??
+    (typeof report?.comment === "string" ? report.comment : report?.comment?.text) ??
+    "";
+  return String(raw || "").trim();
+}
+
+function resolveReportMedia(report) {
   const firstAttachment = Array.isArray(report?.attachments) ? report.attachments[0] : null;
   const attachmentUrl =
     typeof firstAttachment === "string"
@@ -213,9 +249,7 @@ function resolveReportMedia(report, token) {
   const base = String(getBackendUrl?.() || "").trim().replace(/\/+$/, "");
   const proxyUrl =
     !directUrl && key && base
-      ? `${base}/api/admin/media?key=${encodeURIComponent(key)}${
-          token ? `&token=${encodeURIComponent(token)}` : ""
-        }`
+      ? `${base}/api/admin/media?key=${encodeURIComponent(key)}`
       : "";
 
   const url = directUrl || proxyUrl;
@@ -298,6 +332,7 @@ export async function renderAdminProfilePanel({
   let error = "";
   let inviteEmail = "";
   let lightboxUrl = "";
+  let inspectModal = null; // { uid, loading, error, data }
 
   const drafts = new Map();
   const getDraft = (item) => {
@@ -383,10 +418,13 @@ export async function renderAdminProfilePanel({
                           ${reports
                             .map((r) => {
                               const isAppeal = r._kind === "appeal";
+                              const targetType = String(r.target_type || r.targetType || (isAppeal ? "appeal" : "item")).toLowerCase();
+                              const isComment = targetType === "comment";
+                              const commentText = extractCommentText(r);
                               const options = isAppeal
                                 ? APPEAL_MODERATION_OPTIONS
                                 : REPORT_MODERATION_OPTIONS;
-                              const media = resolveReportMedia(r, resolvedToken);
+                              const media = resolveReportMedia(r);
                               const draft = getDraft(r);
                               const showDuration = [
                                 "restrict_video",
@@ -403,9 +441,20 @@ export async function renderAdminProfilePanel({
                                   : media.isVideo
                                     ? "Video attached"
                                     : "Media attached"
-                                : isAppeal
-                                  ? "Appeal request"
-                                  : "No screenshot proof";
+                                : isComment
+                                  ? "Comment report"
+                                  : isAppeal
+                                    ? "Appeal request"
+                                    : "No screenshot proof";
+
+                              const commentBox = isComment
+                                ? `
+                                  <blockquote style="margin:0 0 8px;padding:8px 12px;border-left:3px solid #2563eb;background:#eff6ff;border-radius:6px;color:#1e3a8a;font-size:13px;">
+                                    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px;">Reported comment</div>
+                                    ${escapeHtml(commentText || "(Comment text unavailable)")}
+                                  </blockquote>
+                                `
+                                : "";
 
                               const mediaBlock = media.url
                                 ? media.isVideo
@@ -421,36 +470,49 @@ export async function renderAdminProfilePanel({
                                       />
                                     </div>
                                   `
-                                : isAppeal
+                                : isComment || isAppeal
                                   ? ""
                                   : `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:6px 10px;border-radius:8px;margin-bottom:8px;">No screenshot proof attached — prefer Resolve, Dismiss, or a temporary restriction.</div>`;
 
+                              const targetUserId = String(
+                                r.target_user_id || r.targetUserId || r.user_id || r.userId || ""
+                              ).trim();
+                              const reporterUid = String(
+                                r.reporter_uid || r.reporterUid || r.reporter || ""
+                              ).trim();
                               const targetId =
                                 r.post_id ||
                                 r.postId ||
                                 r.video_id ||
-                                r.target_user_id ||
-                                r.targetUserId ||
-                                r.user_id ||
+                                r.comment_id ||
+                                targetUserId ||
                                 "";
-
+                              const noteText = String(r.details || r.message || "").trim();
                               const draftKey = `${r._kind || "report"}:${String(r.id ?? "")}`;
 
                               return `
                                 <article data-report-card="${escapeHtml(r.id)}" style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#fafafa;">
-                                  <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                                  <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;align-items:center;">
                                     <strong style="color:#111827;">${escapeHtml(
                                       isAppeal
                                         ? r.appeal_reason || r.reason || "Restriction Appeal"
-                                        : r.reason || "Report"
+                                        : `${targetType.toUpperCase()} · ${r.reason || "Report"}`
                                     )}</strong>
                                     <span style="font-size:12px;color:#6b7280;">${escapeHtml(r.status || "open")} · ${escapeHtml(badgeLabel)}</span>
                                   </div>
-                                  <div style="font-size:13px;color:#374151;margin-bottom:8px;">
-                                    Target: <code>${escapeHtml(targetId)}</code>
-                                    ${media.key ? ` · R2: <code>${escapeHtml(media.key)}</code>` : ""}
-                                    ${r.details || r.message ? `— ${escapeHtml(r.details || r.message)}` : ""}
+                                  <div style="font-size:13px;color:#374151;margin-bottom:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                                    <span>Target: <code>${escapeHtml(targetId)}</code></span>
+                                    ${
+                                      targetUserId
+                                        ? `<button type="button" data-inspect-user="${escapeHtml(targetUserId)}" style="padding:2px 8px;border-radius:6px;border:1px solid #d1d5db;background:#fff;color:#111827;font-size:11px;cursor:pointer;">Inspect user</button>`
+                                        : ""
+                                    }
+                                    ${reporterUid ? `<span>· Reporter: <code>${escapeHtml(reporterUid)}</code></span>` : ""}
+                                    ${r.action_taken ? `<span>· Action: <code>${escapeHtml(r.action_taken)}</code></span>` : ""}
+                                    ${media.key ? `<span>· R2: <code>${escapeHtml(media.key)}</code></span>` : ""}
                                   </div>
+                                  ${noteText ? `<div style="font-size:12px;color:#4b5563;background:#fff;border:1px solid #e5e7eb;padding:6px 10px;border-radius:8px;margin-bottom:8px;">Note: ${escapeHtml(noteText)}</div>` : ""}
+                                  ${commentBox}
                                   ${mediaBlock}
                                   <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                                     <select
@@ -510,6 +572,39 @@ export async function renderAdminProfilePanel({
         }
 
         ${
+          inspectModal
+            ? `
+              <div data-inspect-backdrop style="position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:16px;">
+                <div style="width:100%;max-width:460px;max-height:82vh;overflow:auto;background:#fff;border-radius:16px;padding:16px;border:1px solid #e5e7eb;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                    <strong>Account Context · <code>${escapeHtml(inspectModal.uid)}</code></strong>
+                    <button type="button" data-close-inspect style="padding:4px 10px;border-radius:999px;border:1px solid #d1d5db;background:#f9fafb;cursor:pointer;">Close</button>
+                  </div>
+                  ${
+                    inspectModal.loading
+                      ? `<div style="padding:16px;color:#6b7280;">Loading account...</div>`
+                      : inspectModal.error
+                        ? `<div style="padding:12px;border-radius:10px;background:#fef2f2;color:#991b1b;">${escapeHtml(inspectModal.error)}</div>`
+                        : `
+                          <div style="font-size:13px;color:#111827;display:flex;flex-direction:column;gap:6px;">
+                            <div><strong>Name:</strong> ${escapeHtml(inspectModal.data?.user?.name || "Member")}</div>
+                            <div><strong>Handle:</strong> ${escapeHtml(inspectModal.data?.user?.handle || "-")}</div>
+                            ${inspectModal.data?.user?.email ? `<div><strong>Email:</strong> ${escapeHtml(inspectModal.data.user.email)}</div>` : ""}
+                            <div><strong>Bio:</strong> ${escapeHtml(inspectModal.data?.user?.bio || "-")}</div>
+                            <div><strong>Strikes:</strong> ${escapeHtml(inspectModal.data?.moderation?.strikes ?? 0)} / 5</div>
+                            <div><strong>Muted:</strong> ${inspectModal.data?.moderation?.isMuted ? `Yes (until ${escapeHtml(inspectModal.data.moderation.mutedUntil || "")})` : "No"}</div>
+                            <div><strong>Banned:</strong> ${inspectModal.data?.moderation?.banned ? "Yes" : "No"}</div>
+                            ${inspectModal.data?.fallbackPublicOnly ? `<div style="font-size:11px;color:#6b7280;">Showing public profile only (add <code>GET /api/admin/users/:uid</code> for strikes & history).</div>` : ""}
+                          </div>
+                        `
+                  }
+                </div>
+              </div>
+            `
+            : ""
+        }
+
+        ${
           lightboxUrl
             ? `
               <div data-lightbox style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.88);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;">
@@ -529,6 +624,25 @@ export async function renderAdminProfilePanel({
     });
     container.querySelector("[data-create-video]")?.addEventListener("click", () => {
       if (typeof onOpenCreateVideo === "function") onOpenCreateVideo();
+    });
+
+    container.querySelectorAll("[data-inspect-user]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.getAttribute("data-inspect-user") || "";
+        inspectModal = { uid, loading: true, error: "", data: null };
+        paint();
+        try {
+          const data = await fetchUserInspection(uid, resolvedToken);
+          inspectModal = { uid, loading: false, error: "", data };
+        } catch (err) {
+          inspectModal = { uid, loading: false, error: err?.message || "Failed to load user.", data: null };
+        }
+        paint();
+      });
+    });
+    container.querySelector("[data-close-inspect]")?.addEventListener("click", () => {
+      inspectModal = null;
+      paint();
     });
 
     container.querySelectorAll("[data-zoom-src]").forEach((img) => {
@@ -605,10 +719,13 @@ export async function renderAdminProfilePanel({
 
         const draft = getDraft(item);
         if (draft.action === "ban_user") {
+          const commentPreview = extractCommentText(item);
           const ok =
             typeof window === "undefined" ||
             window.confirm(
-              `Permanently ban this account for report ${item.id}? Consider a temporary restriction first.`
+              `Permanently ban ${item.target_user_id || "this account"} for report ${item.id}?${
+                commentPreview ? `\nComment: "${commentPreview}"` : ""
+              }\nConsider a temporary restriction first.`
             );
           if (!ok) return;
         }
