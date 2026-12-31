@@ -5,6 +5,7 @@ import { mountDiscover } from "./discover.js";
 import "./profileComments.js";
 import { mountProfile } from "./profile.js";
 import { mountPublicProfile } from "./public-profile.js";
+import { mountAdmin } from "./admin.js";
 import {
   mountActivity,
   getInboxMessages,
@@ -12,11 +13,11 @@ import {
   mergeInboxMessages
 } from "./activity.js";
 import { openCreateModal } from "./create.js";
-import { isNativeApp, readStoredSession, clearStoredSession } from "./platform.js";
+import { isNativeApp, readStoredSession, clearStoredSession, getBackendUrl } from "./platform.js";
 
 window.__vzBootReport?.("APP_LOADED", "module evaluated");
 
-const GATED_PAGES = new Set(["activity", "profile"]);
+const GATED_PAGES = new Set(["activity", "profile", "admin"]);
 
 let activePage = "home";
 let navigationSeq = 0;
@@ -46,6 +47,32 @@ export function isSignedIn() {
   if (!token) return false;
   if (!uid || uid === "demo-user" || uid === "guest") return false;
   return true;
+}
+
+async function isAuthorizedAdmin() {
+  const session = readStoredSession() || window.vezlivoSession;
+  if (!isSignedIn() || !session) return false;
+
+  if (session.isAdmin === true || session.role === "admin" || session.role === "owner") {
+    return true;
+  }
+
+  const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
+  const email = encodeURIComponent(String(session.email || "").trim());
+  if (!base) return false;
+
+  try {
+    const res = await fetch(`${base}/api/admin/me${email ? `?email=${email}` : ""}`, {
+      headers: {
+        Authorization: `Bearer ${String(session.token || "").trim()}`
+      }
+    });
+    if (!res.ok) return false;
+    const data = await res.json().catch(() => ({}));
+    return Boolean(data?.ok && (data?.isAdmin || data?.isOwner || data?.admin));
+  } catch (_) {
+    return false;
+  }
 }
 
 export function requireAuth(mode = "login", onAuthed = null) {
@@ -160,6 +187,12 @@ const PAGES = {
       ...ctx
     }),
   profile: mountProfile,
+  admin: (container, ctx) =>
+    mountAdmin(container, {
+      currentUser: readStoredSession() || window.vezlivoSession,
+      ...ctx,
+      onBack: () => ctx?.onNavigate?.("profile")
+    }),
   "public-profile": (container, ctx) =>
     mountPublicProfile(container, {
       uid: ctx?.uid || publicProfileTarget?.uid || "",
@@ -169,7 +202,10 @@ const PAGES = {
 };
 
 function setActiveNav(pageName, navButtons, visualPageName = pageName) {
-  const navTarget = visualPageName === "public-profile" ? "discover" : visualPageName;
+  const navTarget =
+    visualPageName === "public-profile" || visualPageName === "admin"
+      ? "profile"
+      : visualPageName;
   navButtons.forEach((b) => {
     const isMatch = b.getAttribute("data-page") === navTarget;
     b.classList.toggle("active", isMatch);
@@ -486,6 +522,18 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
 
+      if (page === "admin") {
+        const allowed = await isAuthorizedAdmin();
+        if (!allowed) {
+          setActiveNav(activePage, navButtons, stealthReturnPage || activePage);
+          if (activePage !== "profile") {
+            const seq = ++navigationSeq;
+            renderPageNow("profile", seq);
+          }
+          return;
+        }
+      }
+
       if (!stealth) {
         closeStealthOverlay();
         removeMediaModalById("vz-profile-video-modal");
@@ -551,8 +599,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (statePage && PAGES[statePage]) {
         stealthReturnPage = null;
         if (statePage !== "public-profile") publicProfileTarget = null;
-        const seq = ++navigationSeq;
-        renderPageNow(statePage, seq, { stealth: false });
+        void navigateTo(statePage, { pushHistory: false, stealth: false });
         return;
       }
       if (stealthReturnPage && PAGES[stealthReturnPage]) {
