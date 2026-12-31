@@ -152,6 +152,7 @@ function isTokenCurrent(el, token, epoch) {
   return (
     epoch === globalStopEpoch &&
     mediaTokens.get(el) === token &&
+    el.isConnected &&
     el.dataset.vzKilled !== "1" &&
     el.dataset.vzPausedByUser !== "1"
   );
@@ -168,11 +169,12 @@ function getStoredVideoSrc(videoEl) {
 }
 
 function ensureVideoAttached(videoEl, { preload = "metadata" } = {}) {
-  if (!videoEl) return "";
+  if (!videoEl || !videoEl.isConnected) return "";
   const targetSrc = getStoredVideoSrc(videoEl);
   if (!targetSrc) return "";
 
   delete videoEl.dataset.vzDetached;
+  delete videoEl.dataset.vzKilled;
   const currentAttr = String(videoEl.getAttribute("src") || "").trim();
 
   if (preload && videoEl.preload !== preload) {
@@ -192,9 +194,9 @@ function ensureVideoAttached(videoEl, { preload = "metadata" } = {}) {
 }
 
 function recoverMediaElement(videoEl) {
-  if (!videoEl || videoEl.dataset.vzKilled === "1") return false;
+  if (!videoEl || !videoEl.isConnected || videoEl.dataset.vzKilled === "1") return false;
   const retries = Number(videoEl.dataset.vzErrorRetries || "0");
-  if (retries >= 1) return false;
+  if (retries >= 2) return false;
   videoEl.dataset.vzErrorRetries = String(retries + 1);
 
   const src = getStoredVideoSrc(videoEl);
@@ -214,10 +216,11 @@ function recoverMediaElement(videoEl) {
 }
 
 function warmVideoHead(videoEl, { preload = "metadata" } = {}) {
-  if (!videoEl || videoEl.dataset.vzKilled === "1") return;
+  if (!videoEl || !videoEl.isConnected || videoEl.dataset.vzKilled === "1") return;
   const targetSrc = getStoredVideoSrc(videoEl);
   if (!targetSrc) return;
   delete videoEl.dataset.vzDetached;
+  delete videoEl.dataset.vzErrorRetries;
   if (videoEl.getAttribute("src") !== targetSrc) {
     videoEl.setAttribute("src", targetSrc);
   }
@@ -250,7 +253,7 @@ function detachVideoStream(videoEl) {
 
 function silenceAndPauseElement(el, { unload = false } = {}) {
   if (!el) return;
-  if (el === currentExclusiveVideo && unload) {
+  if (el === currentExclusiveVideo && (unload || !el.isConnected)) {
     currentExclusiveVideo = null;
   }
   try {
@@ -393,7 +396,7 @@ function attemptPlay(
   videoEl,
   { allowUnmuted = false, isAllowed = () => true, ignoreUserPause = false } = {}
 ) {
-  if (!videoEl || !canRunHomePlayback(isAllowed)) {
+  if (!videoEl || !videoEl.isConnected || !canRunHomePlayback(isAllowed)) {
     silenceAndPauseElement(videoEl, { unload: false });
     return;
   }
@@ -412,6 +415,9 @@ function attemptPlay(
     if (!src) return;
   }
 
+  if (currentExclusiveVideo && !currentExclusiveVideo.isConnected) {
+    currentExclusiveVideo = null;
+  }
   const alreadyExclusive = currentExclusiveVideo === videoEl;
   currentExclusiveVideo = videoEl;
   if (!alreadyExclusive) {
@@ -422,6 +428,7 @@ function attemptPlay(
   const epoch = globalStopEpoch;
 
   const canStillPlay = () =>
+    videoEl.isConnected &&
     canRunHomePlayback(isAllowed) &&
     currentExclusiveVideo === videoEl &&
     isTokenCurrent(videoEl, token, epoch) &&
@@ -478,11 +485,12 @@ function attemptPlay(
 }
 
 export function playVideoImmediate(videoEl, isAllowed = () => true) {
-  if (!videoEl || !canRunHomePlayback(isAllowed) || videoEl.dataset.vzPausedByUser === "1") {
+  if (!videoEl || !videoEl.isConnected || !canRunHomePlayback(isAllowed) || videoEl.dataset.vzPausedByUser === "1") {
     silenceAndPauseElement(videoEl, { unload: false });
     return;
   }
   delete videoEl.dataset.vzKilled;
+  delete videoEl.dataset.vzErrorRetries;
   attemptPlay(videoEl, { allowUnmuted: audioUnlocked, isAllowed });
 }
 
@@ -564,11 +572,17 @@ export function observeReelVideos(
   let settleTimer = null;
   let isScrolling = false;
 
+  if (currentExclusiveVideo && !currentExclusiveVideo.isConnected) {
+    currentExclusiveVideo = null;
+  }
+
   reelCards.forEach((card, idx) => {
     const vid = card.querySelector(videoSelector);
     if (!vid) return;
     delete vid.dataset.vzKilled;
     delete vid.dataset.vzPausedByUser;
+    delete vid.dataset.vzErrorRetries;
+    delete vid.dataset.vzDetached;
     getStoredVideoSrc(vid);
     if (idx <= 3) {
       warmVideoHead(vid, { preload: idx === 0 ? "auto" : "metadata" });
@@ -632,6 +646,10 @@ export function observeReelVideos(
 
     if (bestIdx === -1) {
       updateWindowAround(currentActiveIdx);
+      const fallbackVid = reelCards[0]?.querySelector(videoSelector);
+      if (fallbackVid && fallbackVid.isConnected && fallbackVid.paused && fallbackVid.dataset.vzPausedByUser !== "1") {
+        playVideoImmediate(fallbackVid, () => !stopped && canRunHomePlayback(isActiveAllowed));
+      }
       return;
     }
 
@@ -651,7 +669,7 @@ export function observeReelVideos(
       settleTimer = null;
       if (stopped || isScrolling || !canRunHomePlayback(isActiveAllowed)) return;
       const activeVid = reelCards[currentActiveIdx]?.querySelector(videoSelector);
-      if (activeVid && isVideoVisibleInViewport(activeVid)) {
+      if (activeVid && activeVid.isConnected && isVideoVisibleInViewport(activeVid)) {
         delete activeVid.dataset.vzPausedByUser;
         if (activeVid.paused || currentExclusiveVideo !== activeVid) {
           playVideoImmediate(activeVid, () => !stopped && canRunHomePlayback(isActiveAllowed));
