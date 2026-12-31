@@ -45,6 +45,9 @@ const DURATION_OPTIONS = [
   { hours: 0, label: "Permanent / until lifted" }
 ];
 
+const BOTTOM_NAV_SELECTOR =
+  '[data-bottom-nav], .bottom-nav, .tab-bar, .bottom-bar, nav.bottom, footer.bottom-nav';
+
 export function normalizeEmail(email) {
   return String(email || "").trim().toLowerCase();
 }
@@ -55,6 +58,39 @@ function resolveToken(sessionToken) {
   if (storedToken) return storedToken;
   const session = readStoredSession?.();
   return String(session?.token || session?.idToken || "").trim();
+}
+
+function ensureAdminMobileStyles() {
+  if (typeof document === "undefined") return;
+  if (document.getElementById("vezlivo-admin-mobile-style")) return;
+  const style = document.createElement("style");
+  style.id = "vezlivo-admin-mobile-style";
+  style.textContent = `
+    body[data-vezlivo-admin-editing="1"] ${BOTTOM_NAV_SELECTOR},
+    body[data-vezlivo-admin-open="1"] [data-keyboard-hide="1"] {
+      display: none !important;
+    }
+    [data-vezlivo-admin="1"] {
+      padding-bottom: 112px;
+    }
+    @media (max-width: 768px) {
+      [data-vezlivo-admin="1"] input,
+      [data-vezlivo-admin="1"] select,
+      [data-vezlivo-admin="1"] textarea {
+        font-size: 16px !important;
+      }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function setBodyEditingState(active) {
+  if (typeof document === "undefined") return;
+  if (active) {
+    document.body.setAttribute("data-vezlivo-admin-editing", "1");
+  } else {
+    document.body.removeAttribute("data-vezlivo-admin-editing");
+  }
 }
 
 export async function isAdminAccount(email, sessionToken) {
@@ -316,9 +352,7 @@ function buildActionPayload({ item, action, durationHours, reason }) {
   };
 
   const isWarning = action === "warn_user";
-  const decision = isAppeal
-    ? APPEAL_DECISION_MAP[action] || action
-    : action;
+  const decision = isAppeal ? APPEAL_DECISION_MAP[action] || action : action;
 
   return {
     kind: isAppeal ? "appeal" : "report",
@@ -349,6 +383,7 @@ export async function renderAdminProfilePanel({
 }) {
   if (!container) return false;
 
+  ensureAdminMobileStyles();
   const resolvedToken = resolveToken(sessionToken);
   const allowed = await isAdminAccount(email, resolvedToken);
   if (!allowed) return false;
@@ -360,7 +395,8 @@ export async function renderAdminProfilePanel({
   let error = "";
   let inviteEmail = "";
   let lightboxUrl = "";
-  let inspectModal = null; // { uid, loading, error, data }
+  let inspectModal = null;
+  let activeDraftKey = "";
 
   const drafts = new Map();
   const getDraft = (item) => {
@@ -379,7 +415,7 @@ export async function renderAdminProfilePanel({
     if (typeof onToast === "function") onToast(msg);
   };
 
-  const paint = () => {
+  const paint = (restoreFocusKey = "") => {
     const tabs = [
       { id: "open", label: "Open" },
       { id: "appeals", label: "Appeals" },
@@ -540,27 +576,34 @@ export async function renderAdminProfilePanel({
                                   ${noteText ? `<div style="font-size:12px;color:#4b5563;background:#fff;border:1px solid #e5e7eb;padding:6px 10px;border-radius:8px;margin-bottom:8px;">Note: ${escapeHtml(noteText)}</div>` : ""}
                                   ${commentBox}
                                   ${mediaBlock}
-                                  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-                                    <select
-                                      data-action-select="${escapeHtml(draftKey)}"
-                                      aria-label="Moderation action"
-                                      style="flex:1;min-width:190px;padding:6px 8px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#111827;font-size:12px;"
-                                    >
-                                      ${options
-                                        .map(
-                                          (opt) =>
-                                            `<option value="${opt.value}" ${draft.action === opt.value ? "selected" : ""}>${escapeHtml(opt.label)}</option>`
-                                        )
-                                        .join("")}
-                                    </select>
 
+                                  <div role="group" aria-label="Moderation action" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                                    ${options
+                                      .map((opt) => {
+                                        const selected = draft.action === opt.value;
+                                        return `
+                                          <button
+                                            type="button"
+                                            data-pick-action="${escapeHtml(draftKey)}"
+                                            data-action-value="${escapeHtml(opt.value)}"
+                                            aria-pressed="${selected ? "true" : "false"}"
+                                            style="padding:7px 11px;border-radius:999px;border:1px solid ${selected ? "#111827" : "#d1d5db"};background:${selected ? "#111827" : "#fff"};color:${selected ? "#fff" : "#111827"};font-size:12px;font-weight:${selected ? "600" : "400"};cursor:pointer;"
+                                          >
+                                            ${escapeHtml(opt.label)}
+                                          </button>
+                                        `;
+                                      })
+                                      .join("")}
+                                  </div>
+
+                                  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                                     ${
                                       showDuration
                                         ? `
                                           <select
                                             data-duration-select="${escapeHtml(draftKey)}"
                                             aria-label="Restriction duration"
-                                            style="padding:6px 8px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#111827;font-size:12px;"
+                                            style="padding:8px 10px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#111827;font-size:13px;"
                                           >
                                             ${DURATION_OPTIONS.map(
                                               (d) =>
@@ -575,14 +618,14 @@ export async function renderAdminProfilePanel({
                                       type="text"
                                       data-reason-input="${escapeHtml(draftKey)}"
                                       value="${escapeHtml(draft.reason)}"
-                                      placeholder="Optional note / reason"
-                                      style="flex:1;min-width:140px;padding:6px 8px;border-radius:8px;border:1px solid #d1d5db;background:#fff;font-size:12px;"
+                                      placeholder="Optional note / reason (visible to user)"
+                                      style="flex:1;min-width:180px;padding:9px 11px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#111827;font-size:13px;"
                                     />
 
                                     <button
                                       type="button"
                                       data-apply-action="${escapeHtml(draftKey)}"
-                                      style="padding:6px 12px;border-radius:8px;border:0;background:${isBan ? "#dc2626" : "#111827"};color:#fff;font-size:12px;font-weight:600;cursor:pointer;"
+                                      style="padding:9px 14px;border-radius:8px;border:0;background:${isBan ? "#dc2626" : "#111827"};color:#fff;font-size:13px;font-weight:600;cursor:pointer;"
                                     >
                                       ${isBan ? "Confirm Ban" : "Apply"}
                                     </button>
@@ -691,6 +734,14 @@ export async function renderAdminProfilePanel({
     input?.addEventListener("input", (e) => {
       inviteEmail = /** @type {HTMLInputElement} */ (e.target).value;
     });
+    input?.addEventListener("focus", () => setBodyEditingState(true));
+    input?.addEventListener("blur", () => {
+      setTimeout(() => {
+        if (!container.contains(document.activeElement) || !["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName || "")) {
+          setBodyEditingState(false);
+        }
+      }, 120);
+    });
     form?.addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
@@ -710,14 +761,14 @@ export async function renderAdminProfilePanel({
       });
     });
 
-    container.querySelectorAll("[data-action-select]").forEach((sel) => {
-      sel.addEventListener("change", (e) => {
-        const key = sel.getAttribute("data-action-select") || "";
+    container.querySelectorAll("[data-pick-action]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-pick-action") || "";
+        const val = btn.getAttribute("data-action-value") || "";
         const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
-        if (!item) return;
-        const draft = getDraft(item);
-        draft.action = /** @type {HTMLSelectElement} */ (e.target).value;
-        paint();
+        if (!item || !val) return;
+        getDraft(item).action = val;
+        paint(key);
       });
     });
 
@@ -734,10 +785,26 @@ export async function renderAdminProfilePanel({
     container.querySelectorAll("[data-reason-input]").forEach((inp) => {
       inp.addEventListener("input", (e) => {
         const key = inp.getAttribute("data-reason-input") || "";
+        activeDraftKey = key;
         const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
         if (!item) return;
         const draft = getDraft(item);
         draft.reason = /** @type {HTMLInputElement} */ (e.target).value;
+      });
+      inp.addEventListener("focus", () => {
+        const key = inp.getAttribute("data-reason-input") || "";
+        activeDraftKey = key;
+        setBodyEditingState(true);
+        setTimeout(() => {
+          inp.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 260);
+      });
+      inp.addEventListener("blur", () => {
+        setTimeout(() => {
+          if (!container.contains(document.activeElement) || !["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName || "")) {
+            setBodyEditingState(false);
+          }
+        }, 120);
       });
     });
 
@@ -779,6 +846,8 @@ export async function renderAdminProfilePanel({
         try {
           await sendAdminAction(payload, resolvedToken);
           drafts.delete(key);
+          if (activeDraftKey === key) activeDraftKey = "";
+          setBodyEditingState(false);
           toast(`Applied: ${draft.action.replace(/_/g, " ")}.`);
           await load();
           if (inspectModal?.uid) {
@@ -797,6 +866,15 @@ export async function renderAdminProfilePanel({
         }
       });
     });
+
+    if (restoreFocusKey) {
+      const target = /** @type {HTMLInputElement | null} */ (
+        container.querySelector(`[data-reason-input="${CSS.escape(restoreFocusKey)}"]`)
+      );
+      if (target && activeDraftKey === restoreFocusKey) {
+        target.focus({ preventScroll: true });
+      }
+    }
   };
 
   const load = async () => {
