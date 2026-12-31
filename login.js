@@ -64,11 +64,7 @@ function buildNormalizedSession(raw = {}, fallbackEmail = "", fallbackAvatarKey 
     raw.handle || raw.user?.handle || raw.profile?.handle || ""
   ).trim();
   const resolvedUid = String(
-    raw.uid ||
-      raw.id ||
-      raw.user?.uid ||
-      raw.profile?.uid ||
-      (resolvedEmail ? `email:${resolvedEmail}` : "")
+    raw.uid || raw.id || raw.user?.uid || raw.profile?.uid || ""
   ).trim();
 
   const vaulted = readVaultedAvatar({
@@ -187,6 +183,7 @@ async function postAuthJson(endpoint, payload) {
     const err = new Error(data?.error || "Could not complete authentication. Please try again.");
     err.status = res.status;
     err.code = data?.code || "";
+    err.banReason = data?.banReason || "";
     throw err;
   }
   return data;
@@ -423,6 +420,12 @@ export function mountAuthModal(rootEl = document.body) {
 
           <div id="vz-login-status" style="display:none;color:#c4b5fd;font-size:13px;text-align:center;"></div>
           <div id="vz-login-error" style="display:none;color:#ff8a9e;font-size:13px;text-align:center;"></div>
+          <div id="vz-login-banned-actions" style="display:none;justify-content:center;margin-top:2px;">
+            <button type="button" id="vz-open-moderation"
+              style="background:rgba(255,138,158,0.14);color:#ffd1d9;border:1px solid rgba(255,138,158,0.45);border-radius:999px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;">
+              View Moderation / Appeal Status
+            </button>
+          </div>
 
           <button type="submit" id="vz-login-submit"
             style="width:100%;height:54px;border:none;border-radius:999px;background:linear-gradient(90deg,#d8d4f0 0%,#ffffff 100%);color:#120d1f;font-size:16px;font-weight:700;cursor:pointer;">
@@ -475,6 +478,8 @@ export function mountAuthModal(rootEl = document.body) {
   const skipBtn = screen.querySelector("#vz-login-skip");
   const statusEl = screen.querySelector("#vz-login-status");
   const errorEl = screen.querySelector("#vz-login-error");
+  const bannedActionsEl = /** @type {HTMLElement | null} */ (screen.querySelector("#vz-login-banned-actions"));
+  const openModerationBtn = screen.querySelector("#vz-open-moderation");
 
   const setStatus = (msg) => {
     if (!statusEl) return;
@@ -487,15 +492,32 @@ export function mountAuthModal(rootEl = document.body) {
     statusEl.style.display = "block";
   };
 
-  const setError = (msg) => {
+  const setBannedActionsVisible = (visible) => {
+    if (!bannedActionsEl) return;
+    bannedActionsEl.style.display = visible ? "flex" : "none";
+  };
+
+  const setError = (msg, { banned = false } = {}) => {
     if (!errorEl) return;
     if (!msg) {
       errorEl.style.display = "none";
       errorEl.textContent = "";
+      setBannedActionsVisible(false);
       return;
     }
     errorEl.textContent = msg;
     errorEl.style.display = "block";
+    setBannedActionsVisible(banned);
+  };
+
+  const isBannedAuthError = (err) =>
+    err?.code === "ACCOUNT_BANNED" ||
+    (err?.status === 403 &&
+      (Boolean(err?.banReason) || /banned/i.test(String(err?.message || ""))));
+
+  const formatBannedMessage = (err) => {
+    const base = err?.message || "This account is banned.";
+    return err?.banReason ? `${base} Reason: ${err.banReason}` : base;
   };
 
   const applyMode = (mode) => {
@@ -598,6 +620,16 @@ export function mountAuthModal(rootEl = document.body) {
 
   skipBtn?.addEventListener("click", skipToHome);
 
+  openModerationBtn?.addEventListener("click", () => {
+    close();
+    emitSessionEvent("vezlivo:open-moderation", {});
+    if (typeof window.vezlivoNavigate === "function") {
+      window.vezlivoNavigate("moderation");
+    } else {
+      window.dispatchEvent(new CustomEvent("vezlivo:navigate", { detail: { page: "moderation" } }));
+    }
+  });
+
   togglePassBtn?.addEventListener("click", () => {
     if (!passEl) return;
     passEl.type = passEl.type === "password" ? "text" : "password";
@@ -651,6 +683,14 @@ export function mountAuthModal(rootEl = document.body) {
       close();
     } catch (err) {
       setStatus("");
+      if (isBannedAuthError(err)) {
+        emitSessionEvent("vezlivo:account-banned", {
+          banReason: err?.banReason || "",
+          error: err?.message || "This account is banned."
+        });
+        setError(formatBannedMessage(err), { banned: true });
+        return;
+      }
       setError(err?.message || "Google sign-in failed. Please try again.");
     } finally {
       if (googleBtn) googleBtn.disabled = false;
@@ -728,6 +768,15 @@ export function mountAuthModal(rootEl = document.body) {
       emitHydrated(nextSession);
       close();
     } catch (err) {
+      if (isBannedAuthError(err)) {
+        emitSessionEvent("vezlivo:account-banned", {
+          email,
+          banReason: err?.banReason || "",
+          error: err?.message || "This account is banned."
+        });
+        setError(formatBannedMessage(err), { banned: true });
+        return;
+      }
       if (currentMode === "login" && (err?.status === 404 || err?.code === "ACCOUNT_NOT_FOUND")) {
         applyMode("register");
         setError("No account found for that email. Switched to Sign Up — enter a 6+ char password.");
