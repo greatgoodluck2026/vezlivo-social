@@ -9,7 +9,7 @@ const commentCache = new Map();
 const expandedReplies = new Set();
 const commentReactions = new Map(); // commentId -> "up" | "down"
 const activeReplyTarget = new Map(); // `${kind}:${id}` -> { id, authorName, authorUid }
-const pendingAttachments = new Map(); // `${kind}:${id}` -> { type: "image" | "sticker", file?: File, previewUrl: string, stickerId?: string, stickerUrl?: string, name?: string }
+const pendingAttachments = new Map(); // `${kind}:${id}` -> { type: "image" | "sticker", file?: File, previewUrl: string, stickerId?: string, stickerUrl?: string, emoji?: string, name?: string }
 
 const QUICK_EMOJIS = ["🥰", "😂", "😄", "😳", "😏", "😅"];
 
@@ -24,6 +24,8 @@ const COMMENT_STICKERS = [
   { id: "vz-party", label: "Party", emoji: "🥳", url: "" }
 ];
 
+const MAX_RECENT_STICKERS = 12;
+const MAX_SAVED_STICKERS = 24;
 const MAX_COMMENT_IMAGE_BYTES = 8 * 1024 * 1024;
 const ALLOWED_COMMENT_IMAGE_TYPES = new Set([
   "image/jpeg",
@@ -204,6 +206,146 @@ function resolveActorProfile(fallbackUser) {
 
 function getViewerUid() {
   return resolveActorProfile(latestCommentBinding.options?.currentUser).uid;
+}
+
+function stickerStorageKey(kind) {
+  const uid = getViewerUid() || "guest";
+  return `vz_${kind}_stickers_v1:${uid}`;
+}
+
+function readStoredStickers(kind) {
+  try {
+    const raw = localStorage.getItem(stickerStorageKey(kind));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function writeStoredStickers(kind, list) {
+  try {
+    localStorage.setItem(stickerStorageKey(kind), JSON.stringify(list));
+  } catch (_) {}
+}
+
+function recordRecentSticker(sticker) {
+  if (!sticker?.id) return;
+  const clean = {
+    id: String(sticker.id),
+    label: String(sticker.label || "Sticker"),
+    emoji: String(sticker.emoji || "✨"),
+    url: resolveMediaUrl(sticker.url || "")
+  };
+  const next = [
+    clean,
+    ...readStoredStickers("recent").filter((s) => s?.id !== clean.id)
+  ].slice(0, MAX_RECENT_STICKERS);
+  writeStoredStickers("recent", next);
+}
+
+function addSavedSticker(sticker) {
+  if (!sticker?.id) return [];
+  const clean = {
+    id: String(sticker.id),
+    label: String(sticker.label || "Custom"),
+    emoji: String(sticker.emoji || ""),
+    url: resolveMediaUrl(sticker.url || "")
+  };
+  const next = [
+    clean,
+    ...readStoredStickers("saved").filter((s) => s?.id !== clean.id)
+  ].slice(0, MAX_SAVED_STICKERS);
+  writeStoredStickers("saved", next);
+  return next;
+}
+
+function renderStickerTileHtml(s) {
+  const visual = s.url
+    ? `<img src="${escapeHtml(s.url)}" alt="${escapeHtml(s.label || "Sticker")}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;" />`
+    : `<span style="font-size:26px;line-height:1;">${escapeHtml(s.emoji || "✨")}</span>`;
+  return `
+    <button
+      type="button"
+      class="vz-sticker-btn"
+      data-sticker-id="${escapeHtml(s.id)}"
+      data-sticker-emoji="${escapeHtml(s.emoji || "")}"
+      data-sticker-url="${escapeHtml(s.url || "")}"
+      data-sticker-label="${escapeHtml(s.label || "Sticker")}"
+      style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px 4px;border-radius:10px;border:1px solid #e5e7eb;background:#ffffff;cursor:pointer;min-height:66px;"
+    >
+      ${visual}
+      <span style="font-size:10px;color:#4b5563;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;">${escapeHtml(s.label || "Sticker")}</span>
+    </button>
+  `;
+}
+
+function renderStickerDrawerBody(tab = "all") {
+  const recents = readStoredStickers("recent");
+  const saved = readStoredStickers("saved");
+
+  if (tab === "recents") {
+    return recents.length
+      ? `<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">${recents.map(renderStickerTileHtml).join("")}</div>`
+      : `<div style="font-size:12px;color:#6b7280;text-align:center;padding:18px 8px;">No recently used stickers yet.</div>`;
+  }
+
+  if (tab === "saved") {
+    return `
+      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">
+        <button
+          type="button"
+          class="vz-sticker-add-btn"
+          aria-label="Add custom sticker from photos"
+          style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px 4px;border-radius:10px;border:1px dashed #9ca3af;background:#f3f4f6;color:#111827;cursor:pointer;min-height:66px;"
+        >
+          <span style="font-size:22px;font-weight:700;line-height:1;">+</span>
+          <span style="font-size:10px;font-weight:600;color:#4b5563;">Create</span>
+        </button>
+        ${saved.map(renderStickerTileHtml).join("")}
+      </div>
+    `;
+  }
+
+  return `
+    ${
+      recents.length
+        ? `
+          <div style="margin-bottom:8px;">
+            <div style="font-size:11px;font-weight:700;color:#6b7280;margin:0 0 4px 2px;">Recently used</div>
+            <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">
+              ${recents.slice(0, 4).map(renderStickerTileHtml).join("")}
+            </div>
+          </div>
+        `
+        : ""
+    }
+    <div>
+      <div style="font-size:11px;font-weight:700;color:#6b7280;margin:0 0 4px 2px;">Stickers</div>
+      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">
+        ${COMMENT_STICKERS.map(renderStickerTileHtml).join("")}
+      </div>
+    </div>
+  `;
+}
+
+function setStickerDrawerTab(panel, tab = "all") {
+  const drawer = /** @type {HTMLElement | null} */ (panel?.querySelector(".vz-sticker-drawer"));
+  if (!drawer) return;
+  drawer.setAttribute("data-active-tab", tab);
+
+  drawer.querySelectorAll(".vz-sticker-tab-btn").forEach((btn) => {
+    const active = btn.getAttribute("data-sticker-tab") === tab;
+    btn.classList.toggle("is-active", active);
+    if (btn instanceof HTMLElement) {
+      btn.style.background = active ? "#111827" : "#ffffff";
+      btn.style.color = active ? "#ffffff" : "#374151";
+      btn.style.borderColor = active ? "#111827" : "#e5e7eb";
+    }
+  });
+
+  const body = drawer.querySelector(".vz-sticker-drawer-body");
+  if (body) body.innerHTML = renderStickerDrawerBody(tab);
 }
 
 function resolveComposerPlaceholder(ownerUid, fallbackUser) {
@@ -412,8 +554,12 @@ function toggleStickerDrawer(panel, forceOpen = null) {
   const nextOpen =
     typeof forceOpen === "boolean"
       ? forceOpen
-      : drawer.style.display !== "grid";
-  drawer.style.display = nextOpen ? "grid" : "none";
+      : drawer.style.display !== "block";
+  if (nextOpen) {
+    const activeTab = drawer.getAttribute("data-active-tab") || "all";
+    setStickerDrawerTab(panel, activeTab);
+  }
+  drawer.style.display = nextOpen ? "block" : "none";
   panel.querySelector(".vz-sticker-toggle-btn")?.classList.toggle("is-active", nextOpen);
 }
 
@@ -1019,30 +1165,45 @@ function buildPanelMarkup({
 
           <div
             class="vz-sticker-drawer"
+            data-active-tab="all"
             aria-label="Stickers"
-            style="display:none;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:8px;margin-bottom:6px;border-radius:12px;background:#f9fafb;border:1px solid #e5e7eb;"
+            style="display:none;padding:8px;margin-bottom:6px;border-radius:12px;background:#f9fafb;border:1px solid #e5e7eb;max-height:220px;overflow-y:auto;"
           >
-            ${COMMENT_STICKERS.map(
-              (s) => `
-                <button
-                  type="button"
-                  class="vz-sticker-btn"
-                  data-sticker-id="${escapeHtml(s.id)}"
-                  data-sticker-emoji="${escapeHtml(s.emoji)}"
-                  data-sticker-url="${escapeHtml(s.url)}"
-                  data-sticker-label="${escapeHtml(s.label)}"
-                  style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px 4px;border-radius:10px;border:1px solid #e5e7eb;background:#ffffff;cursor:pointer;"
-                >
-                  <span style="font-size:24px;line-height:1;">${escapeHtml(s.emoji)}</span>
-                  <span style="font-size:10px;color:#4b5563;font-weight:600;">${escapeHtml(s.label)}</span>
-                </button>
-              `
-            ).join("")}
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;">
+              <button
+                type="button"
+                class="vz-sticker-tab-btn is-active"
+                data-sticker-tab="all"
+                style="padding:5px 10px;border-radius:999px;border:1px solid #111827;background:#111827;color:#ffffff;font-size:11px;font-weight:700;cursor:pointer;"
+              >All</button>
+              <button
+                type="button"
+                class="vz-sticker-tab-btn"
+                data-sticker-tab="recents"
+                style="padding:5px 10px;border-radius:999px;border:1px solid #e5e7eb;background:#ffffff;color:#374151;font-size:11px;font-weight:700;cursor:pointer;"
+              >Recents</button>
+              <button
+                type="button"
+                class="vz-sticker-tab-btn"
+                data-sticker-tab="saved"
+                style="padding:5px 10px;border-radius:999px;border:1px solid #e5e7eb;background:#ffffff;color:#374151;font-size:11px;font-weight:700;cursor:pointer;"
+              >Saved</button>
+            </div>
+            <div class="vz-sticker-drawer-body">
+              ${renderStickerDrawerBody("all")}
+            </div>
           </div>
 
           <input
             type="file"
             class="vz-comment-image-input"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            style="display:none;"
+          />
+
+          <input
+            type="file"
+            class="vz-custom-sticker-input"
             accept="image/jpeg,image/png,image/webp,image/gif"
             style="display:none;"
           />
@@ -1061,8 +1222,8 @@ function buildPanelMarkup({
               class="vz-sticker-toggle-btn"
               aria-label="Stickers"
               title="Stickers"
-              style="border:0;background:#f3f4f6;color:#111827;width:36px;height:36px;border-radius:999px;font-size:14px;font-weight:700;flex-shrink:0;cursor:pointer;"
-            >STK</button>
+              style="border:0;background:#f3f4f6;color:#111827;width:36px;height:36px;border-radius:999px;font-size:16px;flex-shrink:0;cursor:pointer;"
+            >😊</button>
 
             <input
               type="text"
@@ -1689,6 +1850,26 @@ function handleGlobalCommentClick(event) {
     return;
   }
 
+  const stickerTabBtn = target.closest(".vz-sticker-tab-btn");
+  if (stickerTabBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    const panel = /** @type {HTMLElement | null} */ (stickerTabBtn.closest(".vz-comments-backdrop"));
+    const tab = stickerTabBtn.getAttribute("data-sticker-tab") || "all";
+    setStickerDrawerTab(panel, tab);
+    return;
+  }
+
+  const stickerAddBtn = target.closest(".vz-sticker-add-btn");
+  if (stickerAddBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    const panel = /** @type {HTMLElement | null} */ (stickerAddBtn.closest(".vz-comments-backdrop"));
+    const stickerInput = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".vz-custom-sticker-input"));
+    stickerInput?.click();
+    return;
+  }
+
   const stickerBtn = target.closest(".vz-sticker-btn");
   if (stickerBtn) {
     event.preventDefault();
@@ -1700,14 +1881,22 @@ function handleGlobalCommentClick(event) {
     const id = String(panel.getAttribute("data-id") || "").trim();
     const key = `${kind}:${id}`;
 
+    const stickerPayload = {
+      id: stickerBtn.getAttribute("data-sticker-id") || "vz-sticker",
+      emoji: stickerBtn.getAttribute("data-sticker-emoji") || "",
+      url: stickerBtn.getAttribute("data-sticker-url") || "",
+      label: stickerBtn.getAttribute("data-sticker-label") || "Sticker"
+    };
+
+    recordRecentSticker(stickerPayload);
     clearComposerNotice(panel);
     setPendingAttachment(key, {
       type: "sticker",
-      stickerId: stickerBtn.getAttribute("data-sticker-id") || "vz-sticker",
-      emoji: stickerBtn.getAttribute("data-sticker-emoji") || "✨",
-      stickerUrl: stickerBtn.getAttribute("data-sticker-url") || "",
-      previewUrl: stickerBtn.getAttribute("data-sticker-url") || "",
-      name: stickerBtn.getAttribute("data-sticker-label") || "Sticker"
+      stickerId: stickerPayload.id,
+      emoji: stickerPayload.emoji,
+      stickerUrl: stickerPayload.url,
+      previewUrl: stickerPayload.url,
+      name: stickerPayload.label
     });
     toggleStickerDrawer(panel, false);
     syncAttachmentPreview(panel);
@@ -1989,7 +2178,44 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       "change",
       (event) => {
         const input = event.target instanceof HTMLInputElement ? event.target : null;
-        if (!input?.matches(".vz-comment-image-input")) return;
+        if (!input) return;
+
+        if (input.matches(".vz-custom-sticker-input")) {
+          const panel = /** @type {HTMLElement | null} */ (input.closest(".vz-comments-backdrop"));
+          const file = input.files?.[0] || null;
+          if (!panel || !file) return;
+
+          if (!ALLOWED_COMMENT_IMAGE_TYPES.has(file.type)) {
+            input.value = "";
+            showComposerNotice(panel, "Only JPG, PNG, WebP, or GIF stickers are allowed.");
+            return;
+          }
+          if (file.size > MAX_COMMENT_IMAGE_BYTES) {
+            input.value = "";
+            showComposerNotice(panel, "Sticker image must be 8 MB or smaller.");
+            return;
+          }
+
+          const reader = new FileReader();
+          reader.onload = () => {
+            const dataUrl = typeof reader.result === "string" ? reader.result : "";
+            if (!dataUrl) return;
+            const customSticker = {
+              id: `vz-custom-${Date.now()}`,
+              label: (file.name || "Custom").replace(/\.[^.]+$/, "").slice(0, 14),
+              emoji: "",
+              url: dataUrl
+            };
+            addSavedSticker(customSticker);
+            setStickerDrawerTab(panel, "saved");
+            clearComposerNotice(panel);
+          };
+          reader.readAsDataURL(file);
+          input.value = "";
+          return;
+        }
+
+        if (!input.matches(".vz-comment-image-input")) return;
         const panel = /** @type {HTMLElement | null} */ (input.closest(".vz-comments-backdrop"));
         if (!panel) return;
 
