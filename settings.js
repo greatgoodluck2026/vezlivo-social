@@ -220,6 +220,29 @@ function escapeHtml(val) {
     .replace(/"/g, "&quot;");
 }
 
+function sanitizeModerationCopy(text, fallback = "Safety Violation") {
+  const raw = String(text ?? "").trim();
+  if (!raw) return fallback;
+
+  const cleaned = raw
+    .replace(
+      /\b(banned|restricted|suspended|warned|muted|removed|actioned|blocked)\s+by\s+(an?\s+)?(admin|administrator|owner|moderator|staff|mod)\b/gi,
+      "$1"
+    )
+    .replace(
+      /\b(admin|administrator|owner|moderator|staff|mod)\s+(banned|restricted|suspended|warned|muted|removed|did this)\b/gi,
+      "Account restricted"
+    )
+    .replace(
+      /\b(manual\s+)?(admin|owner|moderator|staff)\s+(moderation\s+)?(ban|restriction|action)\b/gi,
+      "Account restriction"
+    )
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  return cleaned || fallback;
+}
+
 function inferImageMimeFromKey(key = "", fallback = "image/jpeg") {
   const lower = String(key || "").toLowerCase();
   if (lower.endsWith(".png")) return "image/png";
@@ -570,11 +593,11 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
           const status = String(rec.status || "active").toLowerCase();
           const badgeBg = status === "expired" ? "#f1f5f9" : "#fef2f2";
           const badgeColor = status === "expired" ? "#475569" : "#dc2626";
+          const cleanReason = sanitizeModerationCopy(rec.reason, "Safety Violation");
           const commentText = rec.commentText || rec.comment_text || "";
           const createdAt = rec.createdAt || rec.created_at;
           const expiresAt = rec.expiresAt || rec.expires_at;
           const rawRecId = String(rec.id ?? rec.recordId ?? rec.record_id ?? "").trim();
-          const recId = rawRecId || `row-${idx}`;
           const recTargetType = String(rec.targetType ?? rec.target_type ?? "account");
           const recTargetId = String(rec.targetId ?? rec.target_id ?? "").trim();
 
@@ -595,7 +618,7 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
                 data-appeal-strike="${escapeHtml(rawRecId)}"
                 data-target-type="${escapeHtml(recTargetType)}"
                 data-target-id="${escapeHtml(recTargetId)}"
-                data-strike-reason="${escapeHtml(rec.reason || "Safety Violation")}"
+                data-strike-reason="${escapeHtml(cleanReason)}"
                 style="padding:4px 12px;border-radius:999px;border:1px solid #cbd5e1;background:#ffffff;color:#0f172a;font-size:11px;font-weight:700;cursor:pointer;"
               >
                 Appeal
@@ -606,7 +629,7 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
           return `
             <div style="padding:12px 0;border-bottom:1px solid #f1f5f9;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                <strong style="font-size:14px;color:#0f172a;">${escapeHtml(rec.reason || "Safety Violation")}</strong>
+                <strong style="font-size:14px;color:#0f172a;">${escapeHtml(cleanReason)}</strong>
                 <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
                   <span style="font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:${badgeBg};color:${badgeColor};">${escapeHtml(rec.status || "Active")}</span>
                 </div>
@@ -637,7 +660,10 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
           .map((vid) => {
             const id = String(vid.id || "");
             const title = vid.caption || vid.title || `Video ${id}`;
-            const reason = getRestrictedVideoReason(vid) || DEFAULT_RESTRICTION_REASON;
+            const reason = sanitizeModerationCopy(
+              getRestrictedVideoReason(vid) || DEFAULT_RESTRICTION_REASON,
+              DEFAULT_RESTRICTION_REASON
+            );
             const dateLabel = vid.restrictedAt ? ` • ${formatDateShort(vid.restrictedAt)}` : "";
             const pending = sessionAppealedVideoIds.has(id);
             return `
@@ -674,13 +700,14 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
             const tId = String(ap.targetId ?? ap.target_id ?? "").trim();
             const targetTag = tType === "video" && tId ? ` [Video ${escapeHtml(tId)}]` : "";
             const badgeText = st === "pending" ? "In Progress" : ap.status || "pending";
+            const noteText = sanitizeModerationCopy(ap.adminNote || ap.admin_note || "", "");
             return `
               <div style="padding:10px 0;border-bottom:1px solid #f1f5f9;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                   <span style="font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(ap.reason || "Appeal")}${targetTag}</span>
                   <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:${bg};color:${fg};flex-shrink:0;">${escapeHtml(badgeText)}</span>
                 </div>
-                ${ap.adminNote || ap.admin_note ? `<div style="font-size:12px;color:#475569;margin-top:4px;">Note: ${escapeHtml(ap.adminNote || ap.admin_note)}</div>` : ""}
+                ${noteText ? `<div style="font-size:12px;color:#475569;margin-top:4px;">Note: ${escapeHtml(noteText)}</div>` : ""}
                 <div style="font-size:11px;color:#64748b;margin-top:4px;">${escapeHtml(formatDateShort(ap.createdAt || ap.created_at))}</div>
               </div>
             `;
@@ -840,7 +867,7 @@ export function mountSettings(container, options = {}) {
   let adminAppeals = [];
   let adminReports = [];
   const adminEvidenceBlobUrls = new Map();
-  const adminEvidenceState = new Map(); // appealId -> { status, error, key }
+  const adminEvidenceState = new Map();
   let adminLightboxUrl = "";
 
   const clearAdminEvidenceBlobs = () => {
