@@ -262,8 +262,8 @@ function addSavedSticker(sticker) {
 
 function renderStickerTileHtml(s) {
   const visual = s.url
-    ? `<img src="${escapeHtml(s.url)}" alt="${escapeHtml(s.label || "Sticker")}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;" />`
-    : `<span style="font-size:26px;line-height:1;">${escapeHtml(s.emoji || "✨")}</span>`;
+    ? `<img src="${escapeHtml(s.url)}" alt="${escapeHtml(s.label || "Sticker")}" style="width:48px;height:48px;object-fit:contain;border-radius:8px;" />`
+    : `<span style="font-size:30px;line-height:1;">${escapeHtml(s.emoji || "✨")}</span>`;
   return `
     <button
       type="button"
@@ -272,10 +272,9 @@ function renderStickerTileHtml(s) {
       data-sticker-emoji="${escapeHtml(s.emoji || "")}"
       data-sticker-url="${escapeHtml(s.url || "")}"
       data-sticker-label="${escapeHtml(s.label || "Sticker")}"
-      style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px 4px;border-radius:10px;border:1px solid #e5e7eb;background:#ffffff;cursor:pointer;min-height:66px;"
+      style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 4px;border-radius:10px;border:0;background:transparent;cursor:pointer;min-height:64px;"
     >
       ${visual}
-      <span style="font-size:10px;color:#4b5563;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;">${escapeHtml(s.label || "Sticker")}</span>
     </button>
   `;
 }
@@ -287,7 +286,7 @@ function renderStickerDrawerBody(tab = "all") {
   if (tab === "recents") {
     return recents.length
       ? `<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">${recents.map(renderStickerTileHtml).join("")}</div>`
-      : `<div style="font-size:12px;color:#6b7280;text-align:center;padding:18px 8px;">No recently used stickers yet.</div>`;
+      : `<div style="font-size:12px;color:#73767d;text-align:center;padding:18px 8px;">No recently used stickers yet.</div>`;
   }
 
   if (tab === "saved") {
@@ -297,10 +296,10 @@ function renderStickerDrawerBody(tab = "all") {
           type="button"
           class="vz-sticker-add-btn"
           aria-label="Add custom sticker from photos"
-          style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px 4px;border-radius:10px;border:1px dashed #9ca3af;background:#f3f4f6;color:#111827;cursor:pointer;min-height:66px;"
+          style="position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:8px 4px;border-radius:10px;border:0;background:#f1f2f4;color:#161823;cursor:pointer;min-height:68px;"
         >
-          <span style="font-size:22px;font-weight:700;line-height:1;">+</span>
-          <span style="font-size:10px;font-weight:600;color:#4b5563;">Create</span>
+          <span style="position:absolute;top:0;left:0;background:#161823;color:#ffffff;font-size:9px;font-weight:700;padding:2px 5px;border-radius:8px 0 6px 0;">New</span>
+          <span style="font-size:24px;font-weight:500;line-height:1;">+</span>
         </button>
         ${saved.map(renderStickerTileHtml).join("")}
       </div>
@@ -308,20 +307,33 @@ function renderStickerDrawerBody(tab = "all") {
   }
 
   return `
-    ${
-      recents.length
-        ? `
-          <div style="margin-bottom:8px;">
-            <div style="font-size:11px;font-weight:700;color:#6b7280;margin:0 0 4px 2px;">Recently used</div>
-            <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">
-              ${recents.slice(0, 4).map(renderStickerTileHtml).join("")}
-            </div>
-          </div>
-        `
-        : ""
-    }
+    <div style="margin-bottom:10px;">
+      <div style="font-size:12px;font-weight:600;color:#73767d;margin:0 0 6px 2px;">Recently used</div>
+      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">
+        ${
+          recents.length
+            ? recents.slice(0, 4).map(renderStickerTileHtml).join("")
+            : `<div style="height:64px;border-radius:10px;background:#f4f5f7;"></div><div style="height:64px;border-radius:10px;background:#f4f5f7;"></div>`
+        }
+      </div>
+    </div>
+    <div style="margin-bottom:10px;">
+      <div style="font-size:12px;font-weight:600;color:#73767d;margin:0 0 6px 2px;">Saved</div>
+      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">
+        <button
+          type="button"
+          class="vz-sticker-add-btn"
+          aria-label="Add custom sticker from photos"
+          style="position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:8px 4px;border-radius:10px;border:0;background:#f1f2f4;color:#161823;cursor:pointer;min-height:68px;"
+        >
+          <span style="position:absolute;top:0;left:0;background:#161823;color:#ffffff;font-size:9px;font-weight:700;padding:2px 5px;border-radius:8px 0 6px 0;">New</span>
+          <span style="font-size:24px;font-weight:500;line-height:1;">+</span>
+        </button>
+        ${saved.slice(0, 3).map(renderStickerTileHtml).join("")}
+      </div>
+    </div>
     <div>
-      <div style="font-size:11px;font-weight:700;color:#6b7280;margin:0 0 4px 2px;">Stickers</div>
+      <div style="font-size:12px;font-weight:600;color:#73767d;margin:0 0 6px 2px;">Stickers</div>
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">
         ${COMMENT_STICKERS.map(renderStickerTileHtml).join("")}
       </div>
@@ -338,9 +350,8 @@ function setStickerDrawerTab(panel, tab = "all") {
     const active = btn.getAttribute("data-sticker-tab") === tab;
     btn.classList.toggle("is-active", active);
     if (btn instanceof HTMLElement) {
-      btn.style.background = active ? "#111827" : "#ffffff";
-      btn.style.color = active ? "#ffffff" : "#374151";
-      btn.style.borderColor = active ? "#111827" : "#e5e7eb";
+      btn.style.background = active ? "#f1f2f4" : "transparent";
+      btn.style.color = active ? "#161823" : "#73767d";
     }
   });
 
@@ -354,7 +365,7 @@ function resolveComposerPlaceholder(ownerUid, fallbackUser) {
   const isOwner = Boolean(cleanOwnerUid && actor.uid && cleanOwnerUid === actor.uid);
   return isOwner
     ? `Add another comment as ${actor.name}...`
-    : `Comment as ${actor.name}`;
+    : `Add comment...`;
 }
 
 function formatRelativeTime(createdAt) {
@@ -524,10 +535,8 @@ function syncAttachmentPreview(panel) {
     strip = document.createElement("div");
     strip.className = "vz-attachment-preview";
     strip.style.cssText =
-      "display:flex;align-items:center;gap:10px;padding:6px 10px;margin-bottom:6px;border-radius:12px;background:#f3f4f6;border:1px solid #e5e7eb;";
-    const bar = composer.querySelector(".vz-comments-bar");
-    if (bar) composer.insertBefore(strip, bar);
-    else composer.prepend(strip);
+      "display:flex;align-items:center;gap:10px;padding:6px 10px;margin-bottom:6px;border-radius:12px;background:#f4f5f7;";
+    composer.prepend(strip);
   }
 
   const thumbHtml =
@@ -535,15 +544,15 @@ function syncAttachmentPreview(panel) {
       ? attachment.stickerUrl
         ? `<img src="${escapeHtml(attachment.stickerUrl)}" alt="${escapeHtml(attachment.name || "Sticker")}" style="width:44px;height:44px;object-fit:contain;border-radius:8px;" />`
         : `<span style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;font-size:30px;background:#ffffff;border-radius:8px;">${escapeHtml(attachment.emoji || "✨")}</span>`
-      : `<img src="${escapeHtml(attachment.previewUrl || "")}" alt="${escapeHtml(attachment.name || "Image")}" style="width:52px;height:52px;object-fit:cover;border-radius:8px;border:1px solid #d1d5db;" />`;
+      : `<img src="${escapeHtml(attachment.previewUrl || "")}" alt="${escapeHtml(attachment.name || "Image")}" style="width:52px;height:52px;object-fit:cover;border-radius:8px;" />`;
 
   strip.innerHTML = `
     ${thumbHtml}
     <div style="flex:1;min-width:0;">
-      <div style="font-size:12px;font-weight:700;color:#111827;">${attachment.type === "sticker" ? "Sticker attached" : "Image attached"}</div>
-      <div style="font-size:11px;color:#6b7280;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(attachment.name || "")}</div>
+      <div style="font-size:12px;font-weight:700;color:#161823;">${attachment.type === "sticker" ? "Sticker attached" : "Image attached"}</div>
+      <div style="font-size:11px;color:#73767d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(attachment.name || "")}</div>
     </div>
-    <button type="button" class="vz-attachment-clear" aria-label="Remove attachment" style="border:0;background:#e5e7eb;color:#111827;width:26px;height:26px;border-radius:999px;font-weight:700;cursor:pointer;">✕</button>
+    <button type="button" class="vz-attachment-clear" aria-label="Remove attachment" style="border:0;background:#e5e7eb;color:#161823;width:26px;height:26px;border-radius:999px;font-weight:700;cursor:pointer;">✕</button>
   `;
 }
 
@@ -572,7 +581,7 @@ function openCommentImageLightbox(url, alt = "Comment image") {
   overlay.style.cssText =
     "position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;";
   overlay.innerHTML = `
-    <button type="button" id="vz-comment-lightbox-close" style="align-self:flex-end;margin-bottom:10px;border:0;background:#ffffff;color:#111827;border-radius:999px;padding:8px 14px;font-weight:700;cursor:pointer;">Close</button>
+    <button type="button" id="vz-comment-lightbox-close" style="align-self:flex-end;margin-bottom:10px;border:0;background:#ffffff;color:#161823;border-radius:999px;padding:8px 14px;font-weight:700;cursor:pointer;">Close</button>
     <img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" style="max-width:100%;max-height:82dvh;object-fit:contain;border-radius:12px;" />
   `;
 
@@ -748,14 +757,14 @@ function openCommentActionSheet(panel, rowEl) {
 
   const sheet = document.createElement("div");
   sheet.style.cssText =
-    "width:100%;background:#ffffff;color:#111827;border-radius:18px 18px 0 0;padding:14px 14px 20px;display:flex;flex-direction:column;gap:8px;box-shadow:0 -10px 30px rgba(0,0,0,0.18);";
+    "width:100%;background:#ffffff;color:#161823;border-radius:18px 18px 0 0;padding:14px 14px 20px;display:flex;flex-direction:column;gap:8px;box-shadow:0 -10px 30px rgba(0,0,0,0.18);";
 
   sheet.innerHTML = `
     <div style="width:38px;height:4px;border-radius:999px;background:#d1d5db;margin:0 auto 4px;"></div>
-    <div style="font-size:12px;font-weight:600;color:#6b7280;">${escapeHtml(authorName)}</div>
-    <div style="font-size:14px;color:#111827;margin-bottom:6px;word-break:break-word;">${escapeHtml(commentText)}</div>
-    <button type="button" data-act="reply" style="padding:12px 14px;border-radius:12px;background:#f3f4f6;color:#111827;border:0;text-align:left;font-weight:500;">Reply</button>
-    <button type="button" data-act="copy" style="padding:12px 14px;border-radius:12px;background:#f3f4f6;color:#111827;border:0;text-align:left;font-weight:500;">Copy comment</button>
+    <div style="font-size:12px;font-weight:600;color:#73767d;">${escapeHtml(authorName)}</div>
+    <div style="font-size:14px;color:#161823;margin-bottom:6px;word-break:break-word;">${escapeHtml(commentText)}</div>
+    <button type="button" data-act="reply" style="padding:12px 14px;border-radius:12px;background:#f4f5f7;color:#161823;border:0;text-align:left;font-weight:500;">Reply</button>
+    <button type="button" data-act="copy" style="padding:12px 14px;border-radius:12px;background:#f4f5f7;color:#161823;border:0;text-align:left;font-weight:500;">Copy comment</button>
     ${
       canDelete
         ? `<button type="button" data-act="delete" style="padding:12px 14px;border-radius:12px;background:#fef2f2;color:#dc2626;border:1px solid #fecaca;text-align:left;font-weight:700;">Delete comment</button>`
@@ -769,13 +778,13 @@ function openCommentActionSheet(panel, rowEl) {
     <div data-report-box style="display:none;flex-direction:column;gap:8px;padding:10px;border-radius:12px;background:#f9fafb;border:1px solid #e5e7eb;">
       <div style="font-size:12px;font-weight:600;color:#374151;">Select report reason</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;">
-        <button type="button" data-reason="harassment" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#111827;border:1px solid #d1d5db;font-size:12px;">Harassment</button>
-        <button type="button" data-reason="spam" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#111827;border:1px solid #d1d5db;font-size:12px;">Spam</button>
-        <button type="button" data-reason="hate" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#111827;border:1px solid #d1d5db;font-size:12px;">Hate</button>
-        <button type="button" data-reason="other" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#111827;border:1px solid #d1d5db;font-size:12px;">Other</button>
+        <button type="button" data-reason="harassment" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#161823;border:1px solid #d1d5db;font-size:12px;">Harassment</button>
+        <button type="button" data-reason="spam" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#161823;border:1px solid #d1d5db;font-size:12px;">Spam</button>
+        <button type="button" data-reason="hate" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#161823;border:1px solid #d1d5db;font-size:12px;">Hate</button>
+        <button type="button" data-reason="other" style="padding:6px 10px;border-radius:999px;background:#ffffff;color:#161823;border:1px solid #d1d5db;font-size:12px;">Other</button>
       </div>
     </div>
-    <button type="button" data-act="cancel" style="padding:12px 14px;border-radius:12px;background:#e5e7eb;color:#111827;border:0;margin-top:4px;font-weight:600;">Cancel</button>
+    <button type="button" data-act="cancel" style="padding:12px 14px;border-radius:12px;background:#e5e7eb;color:#161823;border:0;margin-top:4px;font-weight:600;">Cancel</button>
   `;
 
   const closeSheet = () => backdrop.remove();
@@ -941,7 +950,7 @@ function renderCommentMediaHtml(comment) {
         src="${escapeHtml(media.url)}"
         alt="${escapeHtml(media.label)}"
         loading="lazy"
-        style="max-width:220px;max-height:240px;border-radius:12px;object-fit:cover;display:block;border:1px solid rgba(15,23,42,0.12);cursor:zoom-in;"
+        style="max-width:220px;max-height:240px;border-radius:12px;object-fit:cover;display:block;border:1px solid rgba(22,24,35,0.1);cursor:zoom-in;"
       />
     </div>
   `;
@@ -1115,10 +1124,16 @@ function buildPanelMarkup({
   count = 0,
   isReel = false
 }) {
+  const actor = resolveActorProfile(latestCommentBinding.options?.currentUser);
   const placeholder = resolveComposerPlaceholder(
     ownerUid,
     latestCommentBinding.options?.currentUser
   );
+  const initials = resolveInitials(actor.name);
+  const avatarHtml = actor.avatar
+    ? `<img src="${escapeHtml(actor.avatar)}" alt="${escapeHtml(actor.name)}" style="width:100%;height:100%;object-fit:cover;border-radius:999px;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span style="display:none;width:100%;height:100%;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#161823;">${escapeHtml(initials)}</span>`
+    : `<span style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#161823;">${escapeHtml(initials)}</span>`;
+
   const sheetClasses = isReel
     ? "vz-comments-sheet vz-comments-sheet--reel"
     : "vz-comments-sheet";
@@ -1133,10 +1148,10 @@ function buildPanelMarkup({
       data-owner-uid="${escapeHtml(ownerUid)}"
       aria-hidden="true"
     >
-      <div class="${sheetClasses}" role="dialog" aria-label="Comments">
+      <div class="${sheetClasses}" role="dialog" aria-label="Comments" style="background:#ffffff;color:#161823;">
         <div class="vz-comments-handle" aria-hidden="true"></div>
 
-        <div class="vz-comments-header">
+        <div class="vz-comments-header" style="background:#ffffff;color:#161823;border-bottom:1px solid #f1f2f4;">
           <strong class="comments-sheet-title">
             Comments ${formatCommentCount(count)}
           </strong>
@@ -1152,41 +1167,113 @@ function buildPanelMarkup({
           </button>
         </div>
 
-        <div class="vz-comments-list comments-list">
+        <div class="vz-comments-list comments-list" style="background:#ffffff;">
           ${renderCommentRowsHtml(comments, { ownerUid })}
         </div>
 
-        <div class="vz-comments-composer">
-          <div class="vz-emoji-strip" aria-label="Quick emojis">
+        <div class="vz-comments-composer" style="background:#ffffff;border-top:1px solid #f1f2f4;padding:8px 12px 10px;">
+          <div class="vz-emoji-strip" aria-label="Quick emojis" style="display:flex;justify-content:space-between;align-items:center;padding:4px 2px 8px;">
             ${QUICK_EMOJIS.map(
-              (emoji) => `<button type="button" class="vz-emoji-btn" data-emoji="${emoji}">${emoji}</button>`
+              (emoji) => `<button type="button" class="vz-emoji-btn" data-emoji="${emoji}" style="border:0;background:transparent;font-size:26px;line-height:1;padding:2px 4px;cursor:pointer;">${emoji}</button>`
             ).join("")}
+          </div>
+
+          <div class="vz-composer-main" style="display:flex;align-items:flex-start;gap:10px;">
+            <div
+              class="vz-composer-avatar"
+              aria-hidden="true"
+              style="width:38px;height:38px;border-radius:999px;overflow:hidden;background:#f1f2f4;flex-shrink:0;margin-top:2px;"
+            >${avatarHtml}</div>
+
+            <div class="vz-composer-stack" style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;">
+              <div class="vz-comments-bar comment-form-row" style="display:flex;align-items:center;gap:8px;background:#f1f2f4;border-radius:999px;padding:4px 6px 4px 14px;">
+                <input
+                  type="text"
+                  class="comment-input"
+                  placeholder="${escapeHtml(placeholder)}"
+                  enterkeyhint="send"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="sentences"
+                  spellcheck="false"
+                  inputmode="text"
+                  aria-label="Write a comment"
+                  style="flex:1;min-width:0;border:0;background:transparent;color:#161823;font-size:14px;outline:none;padding:6px 0;"
+                />
+
+                <button
+                  type="button"
+                  class="vz-comments-send comment-send-btn"
+                  data-id="${escapeHtml(id)}"
+                  data-kind="${escapeHtml(kind)}"
+                  aria-label="Send comment"
+                  style="width:34px;height:34px;border-radius:999px;border:0;background:#fca5b8;color:#ffffff;font-size:18px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;cursor:pointer;"
+                >
+                  ↑
+                </button>
+              </div>
+
+              <div class="vz-composer-toolbar" style="display:flex;align-items:center;gap:18px;padding:0 4px;">
+                <button
+                  type="button"
+                  class="vz-comment-media-btn"
+                  aria-label="Upload image"
+                  title="Upload image"
+                  style="border:0;background:transparent;color:#161823;padding:2px;font-size:20px;line-height:1;cursor:pointer;"
+                >🖼</button>
+
+                <button
+                  type="button"
+                  class="vz-sticker-toggle-btn"
+                  aria-label="Stickers"
+                  title="Stickers"
+                  style="border:0;background:transparent;color:#161823;padding:2px;font-size:20px;line-height:1;cursor:pointer;"
+                >😊</button>
+
+                <button
+                  type="button"
+                  class="vz-mention-btn"
+                  aria-label="Mention"
+                  title="Mention"
+                  style="border:0;background:transparent;color:#161823;padding:2px;font-size:20px;font-weight:600;line-height:1;cursor:pointer;"
+                >@</button>
+
+                <button
+                  type="button"
+                  class="vz-voice-btn"
+                  aria-label="Voice comment"
+                  title="Voice comment"
+                  disabled
+                  style="border:0;background:transparent;color:#9ca3af;padding:2px;font-size:20px;line-height:1;cursor:default;"
+                >🎤</button>
+              </div>
+            </div>
           </div>
 
           <div
             class="vz-sticker-drawer"
             data-active-tab="all"
             aria-label="Stickers"
-            style="display:none;padding:8px;margin-bottom:6px;border-radius:12px;background:#f9fafb;border:1px solid #e5e7eb;max-height:220px;overflow-y:auto;"
+            style="display:none;padding:8px 2px 4px;margin-top:8px;border-top:1px solid #f1f2f4;background:#ffffff;max-height:230px;overflow-y:auto;"
           >
             <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;">
               <button
                 type="button"
                 class="vz-sticker-tab-btn is-active"
                 data-sticker-tab="all"
-                style="padding:5px 10px;border-radius:999px;border:1px solid #111827;background:#111827;color:#ffffff;font-size:11px;font-weight:700;cursor:pointer;"
+                style="padding:5px 10px;border-radius:8px;border:0;background:#f1f2f4;color:#161823;font-size:12px;font-weight:600;cursor:pointer;"
               >All</button>
               <button
                 type="button"
                 class="vz-sticker-tab-btn"
                 data-sticker-tab="recents"
-                style="padding:5px 10px;border-radius:999px;border:1px solid #e5e7eb;background:#ffffff;color:#374151;font-size:11px;font-weight:700;cursor:pointer;"
+                style="padding:5px 10px;border-radius:8px;border:0;background:transparent;color:#73767d;font-size:12px;font-weight:600;cursor:pointer;"
               >Recents</button>
               <button
                 type="button"
                 class="vz-sticker-tab-btn"
                 data-sticker-tab="saved"
-                style="padding:5px 10px;border-radius:999px;border:1px solid #e5e7eb;background:#ffffff;color:#374151;font-size:11px;font-weight:700;cursor:pointer;"
+                style="padding:5px 10px;border-radius:8px;border:0;background:transparent;color:#73767d;font-size:12px;font-weight:600;cursor:pointer;"
               >Saved</button>
             </div>
             <div class="vz-sticker-drawer-body">
@@ -1207,47 +1294,6 @@ function buildPanelMarkup({
             accept="image/jpeg,image/png,image/webp,image/gif"
             style="display:none;"
           />
-
-          <div class="vz-comments-bar comment-form-row">
-            <button
-              type="button"
-              class="vz-comment-media-btn"
-              aria-label="Upload image"
-              title="Upload image"
-              style="border:0;background:#f3f4f6;color:#111827;width:36px;height:36px;border-radius:999px;font-size:16px;flex-shrink:0;cursor:pointer;"
-            >🖼</button>
-
-            <button
-              type="button"
-              class="vz-sticker-toggle-btn"
-              aria-label="Stickers"
-              title="Stickers"
-              style="border:0;background:#f3f4f6;color:#111827;width:36px;height:36px;border-radius:999px;font-size:16px;flex-shrink:0;cursor:pointer;"
-            >😊</button>
-
-            <input
-              type="text"
-              class="comment-input"
-              placeholder="${escapeHtml(placeholder)}"
-              enterkeyhint="send"
-              autocomplete="off"
-              autocorrect="off"
-              autocapitalize="sentences"
-              spellcheck="false"
-              inputmode="text"
-              aria-label="Write a comment"
-            />
-
-            <button
-              type="button"
-              class="vz-comments-send comment-send-btn"
-              data-id="${escapeHtml(id)}"
-              data-kind="${escapeHtml(kind)}"
-              aria-label="Send comment"
-            >
-              ↑
-            </button>
-          </div>
         </div>
       </div>
     </div>
@@ -1379,10 +1425,12 @@ function syncSendButtonState(panel) {
   const submitKey = `${kind}:${itemId}`;
   const isSending = inflightCommentSubmits.has(submitKey);
   const hasAttachment = pendingAttachments.has(submitKey);
+  const isReady = !isSending && (input.value.trim().length > 0 || hasAttachment);
 
   button.disabled = isSending;
   button.setAttribute("aria-busy", isSending ? "true" : "false");
-  button.classList.toggle("is-ready", !isSending && (input.value.trim().length > 0 || hasAttachment));
+  button.classList.toggle("is-ready", isReady);
+  button.style.background = isReady ? "#fe2c55" : "#fca5b8";
 }
 
 function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
@@ -1826,6 +1874,20 @@ function handleGlobalCommentClick(event) {
     event.stopPropagation();
     const url = lightboxImg.getAttribute("data-lightbox-url") || "";
     openCommentImageLightbox(url, lightboxImg.getAttribute("alt") || "Comment image");
+    return;
+  }
+
+  const mentionBtn = target.closest(".vz-mention-btn");
+  if (mentionBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    const panel = /** @type {HTMLElement | null} */ (mentionBtn.closest(".vz-comments-backdrop"));
+    const input = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
+    if (input) {
+      input.value = `${input.value}${input.value && !input.value.endsWith(" ") ? " " : ""}@`;
+      input.focus();
+      syncSendButtonState(panel);
+    }
     return;
   }
 
