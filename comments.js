@@ -49,6 +49,9 @@ const recentCommentSubmits = new Map();
 // Backend sticker hydration state (keyed by viewer uid or "guest")
 const stickerHydrationState = new Map(); // uid -> { loaded: boolean, inflight: Promise|null }
 
+// Create Sticker sheet state
+let createStickerDraft = null; // { panel, kind, itemId, sourceUrl, objectUrl, cropSize, offsetX, offsetY, label, videoEl, videoUrl }
+
 let activeViewportCleanup = null;
 let lockedScrollContainers = [];
 let vvRafId = 0;
@@ -465,24 +468,42 @@ export async function deleteSavedSticker(stickerId) {
 
   const nextSaved = readStoredStickers("saved").filter((s) => s.id !== cleanId);
   writeStoredStickers("saved", nextSaved);
+
+  const nextRecent = readStoredStickers("recent").filter((s) => s.id !== cleanId);
+  writeStoredStickers("recent", nextRecent);
 }
 
-function renderStickerTileHtml(s) {
+function renderStickerTileHtml(s, { showDelete = false } = {}) {
   const visual = s.url
     ? `<img src="${escapeHtml(s.url)}" alt="${escapeHtml(s.label || "Sticker")}" style="width:48px;height:48px;object-fit:contain;border-radius:8px;" />`
     : `<span style="font-size:30px;line-height:1;">${escapeHtml(s.emoji || "✨")}</span>`;
+
+  const deleteBtnHtml = showDelete
+    ? `<button
+        type="button"
+        class="vz-sticker-delete-btn"
+        data-sticker-id="${escapeHtml(s.id)}"
+        aria-label="Delete saved sticker"
+        title="Delete"
+        style="position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:999px;border:0;background:rgba(22,24,35,0.78);color:#ffffff;font-size:12px;font-weight:700;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;z-index:2;"
+      >×</button>`
+    : "";
+
   return `
-    <button
-      type="button"
-      class="vz-sticker-btn"
-      data-sticker-id="${escapeHtml(s.id)}"
-      data-sticker-emoji="${escapeHtml(s.emoji || "")}"
-      data-sticker-url="${escapeHtml(s.url || "")}"
-      data-sticker-label="${escapeHtml(s.label || "Sticker")}"
-      style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 4px;border-radius:10px;border:0;background:transparent;cursor:pointer;min-height:64px;"
-    >
-      ${visual}
-    </button>
+    <div style="position:relative;display:flex;align-items:stretch;min-height:64px;">
+      <button
+        type="button"
+        class="vz-sticker-btn"
+        data-sticker-id="${escapeHtml(s.id)}"
+        data-sticker-emoji="${escapeHtml(s.emoji || "")}"
+        data-sticker-url="${escapeHtml(s.url || "")}"
+        data-sticker-label="${escapeHtml(s.label || "Sticker")}"
+        style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 4px;border-radius:10px;border:0;background:transparent;cursor:pointer;min-height:64px;"
+      >
+        ${visual}
+      </button>
+      ${deleteBtnHtml}
+    </div>
   `;
 }
 
@@ -492,7 +513,7 @@ function renderStickerDrawerBody(tab = "all") {
 
   if (tab === "recents") {
     return recents.length
-      ? `<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">${recents.map(renderStickerTileHtml).join("")}</div>`
+      ? `<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">${recents.map((s) => renderStickerTileHtml(s)).join("")}</div>`
       : `<div style="font-size:12px;color:#73767d;text-align:center;padding:18px 8px;">No recently used stickers yet.</div>`;
   }
 
@@ -502,13 +523,13 @@ function renderStickerDrawerBody(tab = "all") {
         <button
           type="button"
           class="vz-sticker-add-btn"
-          aria-label="Add custom sticker from photos"
+          aria-label="Create custom sticker"
           style="position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:8px 4px;border-radius:10px;border:0;background:#f1f2f4;color:#161823;cursor:pointer;min-height:68px;"
         >
           <span style="position:absolute;top:0;left:0;background:#161823;color:#ffffff;font-size:9px;font-weight:700;padding:2px 5px;border-radius:8px 0 6px 0;">New</span>
           <span style="font-size:24px;font-weight:500;line-height:1;">+</span>
         </button>
-        ${saved.map(renderStickerTileHtml).join("")}
+        ${saved.map((s) => renderStickerTileHtml(s, { showDelete: true })).join("")}
       </div>
     `;
   }
@@ -519,7 +540,7 @@ function renderStickerDrawerBody(tab = "all") {
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">
         ${
           recents.length
-            ? recents.slice(0, 4).map(renderStickerTileHtml).join("")
+            ? recents.slice(0, 4).map((s) => renderStickerTileHtml(s)).join("")
             : `<div style="height:64px;border-radius:10px;background:#f4f5f7;"></div><div style="height:64px;border-radius:10px;background:#f4f5f7;"></div>`
         }
       </div>
@@ -530,19 +551,19 @@ function renderStickerDrawerBody(tab = "all") {
         <button
           type="button"
           class="vz-sticker-add-btn"
-          aria-label="Add custom sticker from photos"
+          aria-label="Create custom sticker"
           style="position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:8px 4px;border-radius:10px;border:0;background:#f1f2f4;color:#161823;cursor:pointer;min-height:68px;"
         >
           <span style="position:absolute;top:0;left:0;background:#161823;color:#ffffff;font-size:9px;font-weight:700;padding:2px 5px;border-radius:8px 0 6px 0;">New</span>
           <span style="font-size:24px;font-weight:500;line-height:1;">+</span>
         </button>
-        ${saved.slice(0, 3).map(renderStickerTileHtml).join("")}
+        ${saved.slice(0, 3).map((s) => renderStickerTileHtml(s, { showDelete: true })).join("")}
       </div>
     </div>
     <div>
       <div style="font-size:12px;font-weight:600;color:#73767d;margin:0 0 6px 2px;">Stickers</div>
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">
-        ${COMMENT_STICKERS.map(renderStickerTileHtml).join("")}
+        ${COMMENT_STICKERS.map((s) => renderStickerTileHtml(s)).join("")}
       </div>
     </div>
   `;
@@ -568,6 +589,314 @@ function setStickerDrawerTab(panel, tab = "all", { skipHydrate = false } = {}) {
   if (!skipHydrate && (tab === "saved" || tab === "all")) {
     void hydrateSavedStickers(panel);
   }
+}
+
+function findActiveVideoSourceUrl(panel, itemId) {
+  const reelCard = findReelCardById(itemId);
+  const videoEl = /** @type {HTMLVideoElement | null} */ (
+    reelCard?.querySelector("video") ||
+      document.querySelector(".vz-active-reel-docked video") ||
+      document.querySelector("video")
+  );
+  const src =
+    videoEl?.currentSrc ||
+    videoEl?.src ||
+    panel?.getAttribute("data-video-url") ||
+    "";
+  return { url: src, videoEl };
+}
+
+function closeCreateStickerSheet() {
+  if (createStickerDraft?.objectUrl?.startsWith("blob:")) {
+    try {
+      URL.revokeObjectURL(createStickerDraft.objectUrl);
+    } catch (_) {}
+  }
+  createStickerDraft = null;
+  document.getElementById("vz-create-sticker-sheet")?.remove();
+}
+
+function renderCropPreview(sheet) {
+  if (!createStickerDraft) return;
+  const canvas = /** @type {HTMLCanvasElement | null} */ (sheet.querySelector("#vz-sticker-crop-canvas"));
+  const img = /** @type {HTMLImageElement | null} */ (sheet.querySelector("#vz-sticker-source-img"));
+  if (!canvas || !img || !img.complete || !img.naturalWidth) return;
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const size = 220;
+  canvas.width = size;
+  canvas.height = size;
+  ctx.clearRect(0, 0, size, size);
+
+  const iw = img.naturalWidth;
+  const ih = img.naturalHeight;
+  const minSide = Math.min(iw, ih);
+  const cropSide = Math.max(40, Math.round(minSide * (createStickerDraft.cropSize || 1)));
+
+  const maxX = Math.max(0, iw - cropSide);
+  const maxY = Math.max(0, ih - cropSide);
+  const sx = Math.round(maxX * ((createStickerDraft.offsetX + 100) / 200));
+  const sy = Math.round(maxY * ((createStickerDraft.offsetY + 100) / 200));
+
+  ctx.drawImage(img, sx, sy, cropSide, cropSide, 0, 0, size, size);
+}
+
+async function exportCroppedStickerFile() {
+  const sheet = document.getElementById("vz-create-sticker-sheet");
+  const canvas = /** @type {HTMLCanvasElement | null} */ (sheet?.querySelector("#vz-sticker-crop-canvas"));
+  if (!canvas || !createStickerDraft) return null;
+
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png", 0.92));
+  if (!blob) return null;
+
+  const label = (createStickerDraft.label || "Sticker").trim() || "Sticker";
+  const safeName = label.toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || "sticker";
+  return new File([blob], `${safeName}.png`, { type: "image/png" });
+}
+
+function openCreateStickerSheet(panel) {
+  if (!panel) return;
+  closeCreateStickerSheet();
+
+  const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
+  const itemId = resolveItemId(panel, null);
+  const videoInfo = findActiveVideoSourceUrl(panel, itemId);
+
+  createStickerDraft = {
+    panel,
+    kind,
+    itemId,
+    sourceUrl: "",
+    objectUrl: "",
+    cropSize: 1,
+    offsetX: 0,
+    offsetY: 0,
+    label: "Sticker",
+    videoUrl: videoInfo.url
+  };
+
+  const backdrop = document.createElement("div");
+  backdrop.id = "vz-create-sticker-sheet";
+  backdrop.style.cssText =
+    "position:fixed;inset:0;z-index:100002;background:rgba(15,23,42,0.55);display:flex;align-items:flex-end;";
+
+  backdrop.innerHTML = `
+    <div style="width:100%;background:#ffffff;color:#161823;border-radius:18px 18px 0 0;padding:14px 16px 22px;display:flex;flex-direction:column;gap:12px;max-height:88dvh;overflow-y:auto;">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <strong style="font-size:15px;">Create Sticker</strong>
+        <button type="button" id="vz-create-sticker-close" style="border:0;background:#f1f2f4;color:#161823;width:30px;height:30px;border-radius:999px;font-weight:700;cursor:pointer;">✕</button>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" id="vz-sticker-pick-photo" style="flex:1;padding:10px 12px;border-radius:12px;border:1px solid #d1d5db;background:#f9fafb;color:#161823;font-size:13px;font-weight:600;cursor:pointer;">Upload Photo</button>
+        <button type="button" id="vz-sticker-capture-frame" style="flex:1;padding:10px 12px;border-radius:12px;border:1px solid #d1d5db;background:#f9fafb;color:#161823;font-size:13px;font-weight:600;cursor:pointer;" ${videoInfo.videoEl ? "" : "disabled"}>Capture Video Frame</button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px;border-radius:14px;background:#f4f5f7;">
+        <canvas id="vz-sticker-crop-canvas" width="220" height="220" style="width:220px;height:220px;border-radius:14px;background:#ffffff;border:1px solid #e5e7eb;"></canvas>
+        <img id="vz-sticker-source-img" alt="" style="display:none;" />
+        <div id="vz-sticker-crop-empty" style="font-size:12px;color:#73767d;">Pick a photo or capture a frame from the video.</div>
+      </div>
+
+      <div id="vz-sticker-crop-controls" style="display:none;flex-direction:column;gap:8px;">
+        <label style="display:flex;align-items:center;gap:10px;font-size:12px;color:#374151;">
+          <span style="width:52px;font-weight:600;">Zoom</span>
+          <input id="vz-sticker-zoom" type="range" min="35" max="100" value="100" style="flex:1;" />
+        </label>
+        <label style="display:flex;align-items:center;gap:10px;font-size:12px;color:#374151;">
+          <span style="width:52px;font-weight:600;">Pan X</span>
+          <input id="vz-sticker-pan-x" type="range" min="-100" max="100" value="0" style="flex:1;" />
+        </label>
+        <label style="display:flex;align-items:center;gap:10px;font-size:12px;color:#374151;">
+          <span style="width:52px;font-weight:600;">Pan Y</span>
+          <input id="vz-sticker-pan-y" type="range" min="-100" max="100" value="0" style="flex:1;" />
+        </label>
+        <input id="vz-sticker-label-input" type="text" maxlength="20" placeholder="Sticker label (optional)" style="padding:9px 12px;border-radius:10px;border:1px solid #d1d5db;font-size:13px;" />
+      </div>
+
+      <div id="vz-sticker-create-status" style="font-size:12px;color:#991b1b;min-height:16px;"></div>
+
+      <div style="display:flex;gap:8px;">
+        <button type="button" id="vz-sticker-use-only" disabled style="flex:1;padding:11px 12px;border-radius:12px;border:0;background:#fef08a;color:#161823;font-size:13px;font-weight:700;cursor:pointer;">Use in Comment</button>
+        <button type="button" id="vz-sticker-save-use" disabled style="flex:1;padding:11px 12px;border-radius:12px;border:0;background:#161823;color:#ffffff;font-size:13px;font-weight:700;cursor:pointer;">Save &amp; Use</button>
+      </div>
+    </div>
+  `;
+
+  const statusEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-sticker-create-status"));
+  const imgEl = /** @type {HTMLImageElement} */ (backdrop.querySelector("#vz-sticker-source-img"));
+  const emptyEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-sticker-crop-empty"));
+  const controlsEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-sticker-crop-controls"));
+  const useBtn = /** @type {HTMLButtonElement} */ (backdrop.querySelector("#vz-sticker-use-only"));
+  const saveBtn = /** @type {HTMLButtonElement} */ (backdrop.querySelector("#vz-sticker-save-use"));
+
+  const loadSourceIntoCropper = (src, label = "Sticker") => {
+    if (!createStickerDraft) return;
+    createStickerDraft.cropSize = 1;
+    createStickerDraft.offsetX = 0;
+    createStickerDraft.offsetY = 0;
+    createStickerDraft.label = label;
+    const labelInput = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#vz-sticker-label-input"));
+    if (labelInput) labelInput.value = label;
+    const zoomInput = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#vz-sticker-zoom"));
+    if (zoomInput) zoomInput.value = "100";
+    const pxInput = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#vz-sticker-pan-x"));
+    if (pxInput) pxInput.value = "0";
+    const pyInput = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#vz-sticker-pan-y"));
+    if (pyInput) pyInput.value = "0";
+
+    imgEl.onload = () => {
+      emptyEl.style.display = "none";
+      controlsEl.style.display = "flex";
+      useBtn.disabled = false;
+      saveBtn.disabled = false;
+      statusEl.textContent = "";
+      renderCropPreview(backdrop);
+    };
+    imgEl.onerror = () => {
+      statusEl.textContent = "Could not load image for cropping.";
+    };
+    imgEl.src = src;
+  };
+
+  backdrop.querySelector("#vz-create-sticker-close")?.addEventListener("click", closeCreateStickerSheet);
+  backdrop.addEventListener("click", (e) => {
+    if (e.target === backdrop) closeCreateStickerSheet();
+  });
+
+  backdrop.querySelector("#vz-sticker-pick-photo")?.addEventListener("click", () => {
+    const stickerInput = /** @type {HTMLInputElement | null} */ (panel.querySelector(".vz-custom-sticker-input"));
+    stickerInput?.click();
+  });
+
+  backdrop.querySelector("#vz-sticker-capture-frame")?.addEventListener("click", () => {
+    const { videoEl } = findActiveVideoSourceUrl(panel, itemId);
+    if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight) {
+      statusEl.textContent = "Video frame not ready yet.";
+      return;
+    }
+    try {
+      const cap = document.createElement("canvas");
+      cap.width = videoEl.videoWidth;
+      cap.height = videoEl.videoHeight;
+      const ctx = cap.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(videoEl, 0, 0, cap.width, cap.height);
+      const dataUrl = cap.toDataURL("image/png");
+      loadSourceIntoCropper(dataUrl, "Frame");
+    } catch (_) {
+      statusEl.textContent = "Cannot capture frame from this video due to CORS.";
+    }
+  });
+
+  const syncSliders = () => {
+    if (!createStickerDraft) return;
+    const zoom = Number((/** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-sticker-zoom")))?.value || 100);
+    const px = Number((/** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-sticker-pan-x")))?.value || 0);
+    const py = Number((/** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-sticker-pan-y")))?.value || 0);
+    const lbl = String((/** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-sticker-label-input")))?.value || "Sticker").trim();
+    createStickerDraft.cropSize = Math.max(0.35, Math.min(1, zoom / 100));
+    createStickerDraft.offsetX = Math.max(-100, Math.min(100, px));
+    createStickerDraft.offsetY = Math.max(-100, Math.min(100, py));
+    createStickerDraft.label = lbl || "Sticker";
+    renderCropPreview(backdrop);
+  };
+
+  backdrop.querySelector("#vz-sticker-zoom")?.addEventListener("input", syncSliders);
+  backdrop.querySelector("#vz-sticker-pan-x")?.addEventListener("input", syncSliders);
+  backdrop.querySelector("#vz-sticker-pan-y")?.addEventListener("input", syncSliders);
+  backdrop.querySelector("#vz-sticker-label-input")?.addEventListener("input", syncSliders);
+
+  const finalizeSticker = async ({ saveToPack }) => {
+    if (!createStickerDraft) return;
+    useBtn.disabled = true;
+    saveBtn.disabled = true;
+    statusEl.textContent = saveToPack ? "Saving sticker..." : "Attaching...";
+
+    try {
+      const file = await exportCroppedStickerFile();
+      if (!file) throw new Error("Could not export sticker.");
+
+      const key = `${kind}:${itemId}`;
+      const actor = resolveActorProfile(latestCommentBinding.options?.currentUser);
+      const base = apiBase();
+      const label = createStickerDraft.label || "Sticker";
+      const localPreviewUrl = URL.createObjectURL(file);
+
+      let finalUrl = "";
+      let finalId = `vz-custom-${Date.now()}`;
+
+      if (saveToPack && base) {
+        const uploaded = await prepareImageForUpload(file);
+        const persisted = await uploadStickerFileToBackend(uploaded, {
+          label,
+          source: "create_sheet"
+        });
+        const r2Url =
+          persisted?.url ||
+          (await uploadMediaToR2(base, uploaded, {
+            kind,
+            itemId,
+            scope: "sticker",
+            authorUid: actor.uid
+          }));
+
+        if (r2Url) {
+          finalUrl = r2Url;
+          finalId = persisted?.id || finalId;
+          const savedSticker = { id: finalId, label: persisted?.label || label, emoji: "", url: r2Url };
+          addSavedSticker(savedSticker);
+          recordRecentSticker(savedSticker);
+          stickerHydrationState.set(getViewerUid() || "guest", { loaded: true, inflight: null });
+        } else {
+          statusEl.textContent = "Cloud save failed — attaching for this comment only.";
+        }
+      }
+
+      setPendingAttachment(key, {
+        type: "sticker",
+        stickerId: finalId,
+        emoji: "",
+        stickerUrl: finalUrl || localPreviewUrl,
+        previewUrl: finalUrl || localPreviewUrl,
+        name: label
+      });
+
+      const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
+      if (drawer?.style.display === "block") {
+        setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "all", {
+          skipHydrate: true
+        });
+      }
+
+      closeCreateStickerSheet();
+      focusComposerAndOpenKeyboard(panel);
+    } catch (err) {
+      useBtn.disabled = false;
+      saveBtn.disabled = false;
+      statusEl.textContent = err instanceof Error && err.message ? err.message : "Failed to create sticker.";
+    }
+  };
+
+  useBtn.addEventListener("click", () => void finalizeSticker({ saveToPack: false }));
+  saveBtn.addEventListener("click", () => void finalizeSticker({ saveToPack: true }));
+
+  document.body.appendChild(backdrop);
+
+  // Expose helper so file picker can load straight into the cropper if open
+  backdrop._loadCropFile = (file) => {
+    if (createStickerDraft?.objectUrl?.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(createStickerDraft.objectUrl);
+      } catch (_) {}
+    }
+    const objUrl = URL.createObjectURL(file);
+    if (createStickerDraft) createStickerDraft.objectUrl = objUrl;
+    const baseName = (file.name || "Sticker").replace(/\.[^.]+$/, "").slice(0, 14);
+    loadSourceIntoCropper(objUrl, baseName || "Sticker");
+  };
 }
 
 function resolveComposerPlaceholder(ownerUid, fallbackUser) {
@@ -2014,6 +2343,7 @@ function closePanel(kind, id) {
   const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
   if (input && document.activeElement === input) input.blur();
 
+  closeCreateStickerSheet();
   toggleStickerDrawer(panelEl, false);
   panelEl.classList.remove("open", "vz-keyboard-open");
   panelEl.setAttribute("aria-hidden", "true");
@@ -2358,6 +2688,39 @@ function handleGlobalCommentClick(event) {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
 
+  const deleteStickerBtn = /** @type {HTMLButtonElement | null} */ (target.closest(".vz-sticker-delete-btn"));
+  if (deleteStickerBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    const stickerId = String(deleteStickerBtn.getAttribute("data-sticker-id") || "").trim();
+    const panel = /** @type {HTMLElement | null} */ (deleteStickerBtn.closest(".vz-comments-backdrop"));
+    if (!stickerId) return;
+
+    deleteStickerBtn.setAttribute("disabled", "true");
+    void (async () => {
+      try {
+        await deleteSavedSticker(stickerId);
+        stickerHydrationState.set(getViewerUid() || "guest", { loaded: true, inflight: null });
+        if (panel) {
+          const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
+          if (drawer) {
+            setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "saved", {
+              skipHydrate: true
+            });
+          }
+          showComposerNotice(panel, "Sticker deleted.", { tone: "success" });
+        }
+      } catch (err) {
+        deleteStickerBtn.removeAttribute("disabled");
+        if (panel) {
+          showComposerNotice(panel, err?.message || "Could not delete sticker.");
+        }
+      }
+    })();
+    return;
+  }
+
   const saveStickerBtn = /** @type {HTMLButtonElement | null} */ (target.closest(".vz-save-sticker-btn"));
   if (saveStickerBtn) {
     event.preventDefault();
@@ -2426,8 +2789,7 @@ function handleGlobalCommentClick(event) {
     event.preventDefault();
     event.stopPropagation();
     const panel = /** @type {HTMLElement | null} */ (stickerAddBtn.closest(".vz-comments-backdrop"));
-    const stickerInput = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".vz-custom-sticker-input"));
-    stickerInput?.click();
+    openCreateStickerSheet(panel);
     return;
   }
 
@@ -2654,7 +3016,7 @@ function bindCommentLongPress() {
       if (!target) return;
       if (
         target.closest(
-          ".vz-comment-reply-btn, .vz-vote-btn, .vz-replies-toggle, .vz-comment-image, .vz-save-sticker-btn"
+          ".vz-comment-reply-btn, .vz-vote-btn, .vz-replies-toggle, .vz-comment-image, .vz-save-sticker-btn, .vz-sticker-delete-btn"
         )
       ) {
         return;
@@ -2716,6 +3078,7 @@ function ensureHomeCommentsCleanupBound() {
 
   window.addEventListener("vezlivo:account-logged-out", () => {
     stickerHydrationState.clear();
+    closeCreateStickerSheet();
     for (const key of Array.from(pendingAttachments.keys())) {
       setPendingAttachment(key, null);
     }
@@ -2775,87 +3138,27 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
           const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
           const id = resolveItemId(panel, null);
           const key = `${kind}:${id}`;
-          const actor = resolveActorProfile(latestCommentBinding.options?.currentUser);
-          const base = apiBase();
 
-          const reader = new FileReader();
-          reader.onload = async () => {
-            const dataUrl = typeof reader.result === "string" ? reader.result : "";
-            if (!dataUrl) return;
-            const stickerId = `vz-custom-${Date.now()}`;
-            const label = (file.name || "Custom").replace(/\.[^.]+$/, "").slice(0, 14);
-            const customSticker = {
-              id: stickerId,
-              label,
-              emoji: "",
-              url: dataUrl
-            };
+          // Route into the Create Sticker crop sheet if open; otherwise attach directly WITHOUT auto-saving to Saved
+          const cropSheet = /** @type {any} */ (document.getElementById("vz-create-sticker-sheet"));
+          if (cropSheet && typeof cropSheet._loadCropFile === "function") {
+            cropSheet._loadCropFile(file);
+            input.value = "";
+            return;
+          }
 
-            setPendingAttachment(key, {
-              type: "sticker",
-              stickerId,
-              emoji: "",
-              stickerUrl: dataUrl,
-              previewUrl: dataUrl,
-              name: label
-            });
-            clearComposerNotice(panel);
-            focusComposerAndOpenKeyboard(panel);
-
-            if (base) {
-              const uploaded = await prepareImageForUpload(file);
-              const persistedSticker = await uploadStickerFileToBackend(uploaded, {
-                label,
-                source: "upload"
-              });
-              const r2Url =
-                persistedSticker?.url ||
-                (await uploadMediaToR2(base, uploaded, {
-                  kind,
-                  itemId: id,
-                  scope: "sticker",
-                  authorUid: actor.uid
-                }));
-
-              if (r2Url) {
-                const r2Sticker = {
-                  id: persistedSticker?.id || stickerId,
-                  label: persistedSticker?.label || label,
-                  emoji: "",
-                  url: r2Url
-                };
-                addSavedSticker(r2Sticker);
-                recordRecentSticker(r2Sticker);
-                stickerHydrationState.set(getViewerUid() || "guest", {
-                  loaded: true,
-                  inflight: null
-                });
-
-                const cur = pendingAttachments.get(key);
-                if (cur?.stickerId === stickerId) {
-                  setPendingAttachment(key, {
-                    ...cur,
-                    stickerId: r2Sticker.id,
-                    stickerUrl: r2Url,
-                    previewUrl: r2Url
-                  });
-                  syncAttachmentPreview(panel);
-                }
-                const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
-                if (drawer?.style.display === "block") {
-                  setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "all", {
-                    skipHydrate: true
-                  });
-                }
-              } else {
-                showComposerNotice(
-                  panel,
-                  "Sticker attached for this comment, but saving to your cloud pack failed."
-                );
-              }
-            }
-          };
-          reader.readAsDataURL(file);
+          const previewUrl = URL.createObjectURL(file);
+          const label = (file.name || "Custom").replace(/\.[^.]+$/, "").slice(0, 14);
+          setPendingAttachment(key, {
+            type: "sticker",
+            stickerId: `vz-custom-${Date.now()}`,
+            emoji: "",
+            stickerUrl: previewUrl,
+            previewUrl,
+            name: label
+          });
+          clearComposerNotice(panel);
+          focusComposerAndOpenKeyboard(panel);
           input.value = "";
           return;
         }
