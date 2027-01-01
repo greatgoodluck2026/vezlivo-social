@@ -276,16 +276,59 @@ function resolveTargetUserId(item) {
     String(
       item?.target_user_id ||
         item?.targetUserId ||
-        item?.user_id ||
-        item?.userId ||
-        item?.uid ||
         item?.owner_uid ||
         item?.ownerUid ||
         item?.author_uid ||
         item?.creator_uid ||
+        item?.user_id ||
+        item?.userId ||
+        item?.uid ||
         ""
     ).trim() || undefined
   );
+}
+
+function resolveReporterInfo(item) {
+  const uid = String(
+    item?.reporter_uid ||
+      item?.reporterUid ||
+      item?.reporter_id ||
+      item?.reporterId ||
+      (typeof item?.reporter === "string" ? item.reporter : item?.reporter?.uid) ||
+      ""
+  ).trim();
+  const handle = String(
+    item?.reporter_handle ||
+      item?.reporterHandle ||
+      item?.reporter?.handle ||
+      ""
+  ).trim();
+  const name = String(
+    item?.reporter_name ||
+      item?.reporterName ||
+      item?.reporter?.name ||
+      ""
+  ).trim();
+  return { uid, handle, name };
+}
+
+function resolveOwnerLabel(item) {
+  const uid = resolveTargetUserId(item) || "";
+  const handle = String(
+    item?.owner_handle ||
+      item?.ownerHandle ||
+      item?.creator_handle ||
+      item?.author_handle ||
+      ""
+  ).trim();
+  const name = String(
+    item?.owner_name ||
+      item?.ownerName ||
+      item?.creator_name ||
+      item?.author_name ||
+      ""
+  ).trim();
+  return { uid, handle, name };
 }
 
 function getItemDraftKey(item) {
@@ -320,7 +363,9 @@ function resolveReportMedia(report) {
       report?.thumbnailUrl ||
       report?.thumbnail_url ||
       report?.videoUrl ||
-      report?.video_url
+      report?.video_url ||
+      report?.media_preview_url ||
+      report?.mediaPreviewUrl
   );
 
   const keyFromDirect = extractMediaKeyFromUrl(directUrl);
@@ -346,9 +391,24 @@ function resolveReportMedia(report) {
     .replace(/^(r2|aruto):/i, "")
     .replace(/^\/+/, "");
 
-  const isProxy = Boolean(key || isAdminMediaEndpoint(directUrl));
-  const url = key ? `key:${key}` : directUrl;
-  const cacheKey = key ? `key:${key}` : directUrl;
+  const targetType = String(report?.target_type || report?.targetType || "").toLowerCase();
+  const videoId = String(
+    report?.video_id ||
+      report?.videoId ||
+      (targetType === "video" ? report?.post_id || report?.postId || report?.target_id || "" : "")
+  ).trim();
+  const ownerUid = resolveTargetUserId(report) || "";
+
+  // Best-effort fallback key for video reports when backend doesn't include video_key
+  const fallbackVideoKey =
+    !key && targetType === "video" && ownerUid && videoId
+      ? `videos/${ownerUid}/${videoId}.mp4`
+      : "";
+
+  const resolvedKey = key || fallbackVideoKey;
+  const isProxy = Boolean(resolvedKey || isAdminMediaEndpoint(directUrl));
+  const url = resolvedKey ? `key:${resolvedKey}` : directUrl;
+  const cacheKey = resolvedKey ? `key:${resolvedKey}` : directUrl;
 
   const kindRaw = String(report?.mediaKind || report?.media_kind || "").toLowerCase();
   const isScreenshot = Boolean(
@@ -365,11 +425,22 @@ function resolveReportMedia(report) {
   );
   const isVideo =
     !isScreenshot &&
-    (kindRaw === "video" ||
+    (targetType === "video" ||
+      kindRaw === "video" ||
       /\.(mp4|mov|webm|m3u8)(\?|$)/i.test(url) ||
-      Boolean(report?.videoUrl || report?.video_url || report?.videoKey || report?.video_key));
+      Boolean(report?.videoUrl || report?.video_url || report?.videoKey || report?.video_key || videoId));
 
-  return { url, cacheKey, isProxy, key, isVideo, isScreenshot };
+  return {
+    url,
+    cacheKey,
+    isProxy,
+    key: resolvedKey,
+    isVideo,
+    isScreenshot,
+    isEstimatedKey: Boolean(!key && fallbackVideoKey),
+    directVideoUrl:
+      !isProxy && /\.(mp4|mov|webm|m3u8)(\?|$)/i.test(directUrl) ? directUrl : ""
+  };
 }
 
 function buildActionPayload({ item, action, durationHours, reason, liftRestriction }) {
@@ -461,7 +532,7 @@ export async function renderAdminProfilePanel({
     const resolvedKey = String(media?.key || extractMediaKeyFromUrl(rawUrl) || "").trim();
 
     if (!rawUrl && !resolvedKey) {
-      toast("No proof attached.");
+      toast("No proof or video attached.");
       return;
     }
 
@@ -471,7 +542,7 @@ export async function renderAdminProfilePanel({
       lightbox = {
         url: rawUrl,
         isVideo: Boolean(media?.isVideo),
-        label: resolvedKey || "Proof",
+        label: resolvedKey || "Media preview",
         loading: false,
         error: "",
         media
@@ -485,7 +556,7 @@ export async function renderAdminProfilePanel({
       lightbox = {
         url: "",
         isVideo: Boolean(media?.isVideo),
-        label: "Proof",
+        label: "Media preview",
         loading: false,
         error: msg,
         media
@@ -537,7 +608,31 @@ export async function renderAdminProfilePanel({
       };
       paint();
     } catch (err) {
-      const msg = err?.message || "Could not load proof.";
+      // If an estimated .mp4 key failed, try public /videos/<key> once before showing error
+      if (media?.isEstimatedKey) {
+        const base = String(getBackendUrl?.() || "").trim().replace(/\/+$/, "");
+        const directCandidate = `${base}/videos/${resolvedKey.replace(/^videos\//, "")}`;
+        try {
+          const checkRes = await fetch(directCandidate, { method: "HEAD" });
+          if (checkRes.ok) {
+            mediaCache.set(cacheKey, { status: "ready", objectUrl: directCandidate, error: "" });
+            lightbox = {
+              url: directCandidate,
+              isVideo: true,
+              label: resolvedKey,
+              loading: false,
+              error: "",
+              media
+            };
+            paint();
+            return;
+          }
+        } catch {
+          // Fall through to error message
+        }
+      }
+
+      const msg = err?.message || "Could not load video/proof.";
       mediaCache.set(cacheKey, { status: "error", objectUrl: "", error: msg });
       lightbox = {
         url: "",
@@ -655,6 +750,7 @@ export async function renderAdminProfilePanel({
                               const isAppeal = r._kind === "appeal";
                               const targetType = String(r.target_type || r.targetType || (isAppeal ? "appeal" : "item")).toLowerCase();
                               const isComment = targetType === "comment";
+                              const isVideoTarget = targetType === "video";
                               const commentText = extractCommentText(r);
                               const options = isAppeal
                                 ? APPEAL_MODERATION_OPTIONS
@@ -691,17 +787,30 @@ export async function renderAdminProfilePanel({
 
                               const proofStatusText =
                                 cachedMedia?.status === "loading"
-                                  ? "Loading proof..."
+                                  ? "Loading media..."
                                   : cachedMedia?.status === "error"
                                     ? cachedMedia.error
                                     : "";
 
+                              const hasMedia = Boolean(media.url || media.key);
+                              const mediaButtonLabel =
+                                cachedMedia?.status === "loading"
+                                  ? "Loading..."
+                                  : media.isVideo || isVideoTarget
+                                    ? "Watch video"
+                                    : "View proof";
+
                               const proofRow = `
                                 <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
                                   ${
-                                    media.url || media.key
-                                      ? `<button type="button" data-view-proof="${escapeHtml(draftKey)}" style="padding:5px 11px;border-radius:8px;border:1px solid #1d4ed8;background:#eff6ff;color:#1d4ed8;font-size:12px;font-weight:600;cursor:pointer;">${cachedMedia?.status === "loading" ? "Loading proof..." : "View proof"}</button>`
+                                    hasMedia
+                                      ? `<button type="button" data-view-proof="${escapeHtml(draftKey)}" style="padding:6px 12px;border-radius:8px;border:1px solid #1d4ed8;background:#1d4ed8;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">${mediaButtonLabel}</button>`
                                       : `<span style="font-size:12px;color:#6b7280;background:#f3f4f6;border:1px solid #e5e7eb;padding:4px 9px;border-radius:8px;">No proof attached</span>`
+                                  }
+                                  ${
+                                    media.isEstimatedKey
+                                      ? `<span style="font-size:11px;color:#6b7280;">(estimated video key)</span>`
+                                      : ""
                                   }
                                   ${
                                     proofStatusText
@@ -711,21 +820,21 @@ export async function renderAdminProfilePanel({
                                 </div>
                               `;
 
-                              const targetUserId = resolveTargetUserId(r) || "";
-                              const reporterUid = String(
-                                r.reporter_uid || r.reporterUid || r.reporter || ""
-                              ).trim();
+                              const owner = resolveOwnerLabel(r);
+                              const reporter = resolveReporterInfo(r);
                               const targetId =
                                 r.target_id ||
                                 r.post_id ||
                                 r.postId ||
                                 r.video_id ||
                                 r.comment_id ||
-                                targetUserId ||
+                                owner.uid ||
                                 "";
                               const noteText = String(r.details || r.message || "").trim();
                               const adminNote = String(r.admin_note || r.adminNote || "").trim();
                               const reviewedAt = r.reviewed_at || r.reviewedAt || "";
+                              const reporterCount =
+                                r.reporter_report_count ?? r.reporterReportCount ?? null;
 
                               return `
                                 <article data-report-card="${escapeHtml(r.id)}" style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#fafafa;">
@@ -737,17 +846,38 @@ export async function renderAdminProfilePanel({
                                     )}</strong>
                                     <span style="font-size:12px;padding:2px 8px;border-radius:999px;${isAppeal ? appealBadgeStyle : "color:#6b7280;"}">${escapeHtml(r.status || "open")}</span>
                                   </div>
-                                  <div style="font-size:13px;color:#374151;margin-bottom:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-                                    <span>Target: <code>${escapeHtml(targetId)}</code></span>
-                                    ${
-                                      targetUserId
-                                        ? `<button type="button" data-inspect-user="${escapeHtml(targetUserId)}" style="padding:3px 9px;border-radius:6px;border:1px solid #1d4ed8;background:#2563eb;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">Inspect user</button>`
-                                        : ""
-                                    }
-                                    ${reporterUid ? `<span>· Reporter: <code>${escapeHtml(reporterUid)}</code></span>` : ""}
-                                    ${r.action_taken ? `<span>· Action: <code>${escapeHtml(r.action_taken)}</code></span>` : ""}
-                                    ${media.key ? `<span>· Key: <code>${escapeHtml(media.key)}</code></span>` : ""}
+
+                                  <div style="font-size:12px;color:#374151;margin-bottom:8px;display:flex;flex-direction:column;gap:5px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:8px 10px;">
+                                    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                                      <strong>Target:</strong> <code>${escapeHtml(targetId || "-")}</code>
+                                      ${r.action_taken ? `<span>· Action: <code>${escapeHtml(r.action_taken)}</code></span>` : ""}
+                                    </div>
+                                    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                                      <strong>Owner:</strong>
+                                      <span>${escapeHtml(owner.handle || owner.name || owner.uid || "unknown")}</span>
+                                      ${owner.uid ? `<code>${escapeHtml(owner.uid)}</code>` : ""}
+                                      ${
+                                        owner.uid
+                                          ? `<button type="button" data-inspect-user="${escapeHtml(owner.uid)}" style="padding:2px 8px;border-radius:6px;border:1px solid #1d4ed8;background:#eff6ff;color:#1d4ed8;font-size:11px;font-weight:600;cursor:pointer;">Inspect owner</button>`
+                                          : ""
+                                      }
+                                    </div>
+                                    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                                      <strong>Reporter:</strong>
+                                      ${
+                                        reporter.uid
+                                          ? `
+                                            <span>${escapeHtml(reporter.handle || reporter.name || reporter.uid)}</span>
+                                            <code>${escapeHtml(reporter.uid)}</code>
+                                            ${reporterCount !== null ? `<span style="color:#991b1b;font-weight:600;">(${escapeHtml(reporterCount)} reports)</span>` : ""}
+                                            <button type="button" data-inspect-user="${escapeHtml(reporter.uid)}" style="padding:2px 8px;border-radius:6px;border:1px solid #6b7280;background:#f9fafb;color:#111827;font-size:11px;font-weight:600;cursor:pointer;">Inspect reporter</button>
+                                            <button type="button" data-copy-text="${escapeHtml(reporter.uid)}" style="padding:2px 8px;border-radius:6px;border:1px solid #d1d5db;background:#fff;color:#374151;font-size:11px;cursor:pointer;">Copy ID</button>
+                                          `
+                                          : `<span style="color:#6b7280;">Not returned by backend</span>`
+                                      }
+                                    </div>
                                   </div>
+
                                   ${noteText ? `<div style="font-size:12px;color:#4b5563;background:#fff;border:1px solid #e5e7eb;padding:6px 10px;border-radius:8px;margin-bottom:8px;">Note: ${escapeHtml(noteText)}</div>` : ""}
                                   ${
                                     isAppeal && (adminNote || reviewedAt)
@@ -880,7 +1010,7 @@ export async function renderAdminProfilePanel({
             ? `
               <div data-lightbox style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.88);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;">
                 <div style="width:100%;max-width:720px;display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;color:#fff;font-size:12px;">
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(lightbox.label || "Proof")}</span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(lightbox.label || "Media preview")}</span>
                   <div style="display:flex;gap:8px;">
                     ${
                       lightbox.error
@@ -892,7 +1022,7 @@ export async function renderAdminProfilePanel({
                 </div>
                 ${
                   lightbox.loading
-                    ? `<div style="padding:24px;color:#e5e7eb;font-size:13px;">Loading proof...</div>`
+                    ? `<div style="padding:24px;color:#e5e7eb;font-size:13px;">Loading media...</div>`
                     : lightbox.error
                       ? `<div style="width:100%;max-width:520px;padding:16px;border-radius:12px;background:#2a1018;border:1px solid #fb7185;color:#fecdd3;font-size:13px;white-space:pre-wrap;word-break:break-word;">${escapeHtml(lightbox.error)}</div>`
                       : lightbox.isVideo
@@ -913,6 +1043,19 @@ export async function renderAdminProfilePanel({
     });
     container.querySelector("[data-create-video]")?.addEventListener("click", () => {
       if (typeof onOpenCreateVideo === "function") onOpenCreateVideo();
+    });
+
+    container.querySelectorAll("[data-copy-text]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const val = btn.getAttribute("data-copy-text") || "";
+        if (!val) return;
+        try {
+          await navigator.clipboard?.writeText(val);
+          toast(`Copied ${val}`);
+        } catch {
+          toast(val);
+        }
+      });
     });
 
     container.querySelectorAll("[data-inspect-user]").forEach((btn) => {
