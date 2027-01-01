@@ -46,7 +46,7 @@ body.vz-comments-open::after {
   content: "";
   position: fixed;
   inset: 0;
-  z-index: 2147482998;
+  z-index: 9990;
   background: rgba(0, 0, 0, 0.88);
   pointer-events: none;
 }
@@ -68,7 +68,7 @@ body.vz-comments-open .vz-active-reel-docked {
   transform: none !important;
   border: 0 !important;
   border-radius: 0 !important;
-  z-index: 2147482999 !important;
+  z-index: 9991 !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -146,7 +146,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   max-width: 100vw !important;
   height: var(--vz-sheet-h, 62vh) !important;
   max-height: none !important;
-  z-index: 2147483000 !important;
+  z-index: 9992 !important;
   display: none;
   align-items: stretch;
   background: transparent !important;
@@ -595,6 +595,16 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 .vz-sticker-drawer {
   background: #ffffff !important;
   border-top: 1px solid #eef0f3 !important;
+}
+
+/* OVERLAYS / SHEETS ABOVE COMMENTS */
+
+#vz-create-sticker-sheet,
+#vz-comment-action-sheet,
+#vz-comment-lightbox {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 10020 !important;
 }
 
 /* KEYBOARD OPEN */
