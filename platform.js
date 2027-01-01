@@ -513,7 +513,25 @@ export async function fetchAdminMediaBlob(key, { uid, token, timeoutMs = 25000 }
       /** @type {any} */ (err).status = res.status;
       throw err;
     }
-    return await res.blob();
+
+    const contentType = String(res.headers.get("content-type") || "").toLowerCase();
+    if (contentType.includes("application/json") || contentType.includes("text/html")) {
+      const rawText = await res.text().catch(() => "");
+      let parsedMessage = "";
+      if (rawText) {
+        try {
+          const parsed = JSON.parse(rawText);
+          parsedMessage = String(parsed?.error || parsed?.message || "").trim();
+        } catch (_) {}
+      }
+      throw new Error(parsedMessage || rawText.slice(0, 140) || "Proof response was not an image.");
+    }
+
+    const blob = await res.blob();
+    if (!blob || blob.size === 0) {
+      throw new Error("Proof file is empty.");
+    }
+    return blob;
   } catch (err) {
     if (err?.status) throw err;
     throw normalizeNetworkError(err, "Failed to load proof.", `GET ${targetUrl}`);
