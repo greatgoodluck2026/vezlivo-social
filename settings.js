@@ -220,6 +220,15 @@ function escapeHtml(val) {
     .replace(/"/g, "&quot;");
 }
 
+function inferImageMimeFromKey(key = "", fallback = "image/jpeg") {
+  const lower = String(key || "").toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  return fallback;
+}
+
 function getInitials(name) {
   const parts = String(name || "U").trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return "P";
@@ -831,6 +840,7 @@ export function mountSettings(container, options = {}) {
   let adminAppeals = [];
   let adminReports = [];
   const adminEvidenceBlobUrls = new Map();
+  const adminEvidenceState = new Map(); // appealId -> { status, error, key }
   let adminLightboxUrl = "";
 
   const clearAdminEvidenceBlobs = () => {
@@ -838,6 +848,7 @@ export function mountSettings(container, options = {}) {
       if (url && url.startsWith("blob:")) URL.revokeObjectURL(url);
     }
     adminEvidenceBlobUrls.clear();
+    adminEvidenceState.clear();
     adminLightboxUrl = "";
   };
 
@@ -917,29 +928,135 @@ export function mountSettings(container, options = {}) {
     }
   };
 
-  const loadAdminEvidenceImage = async (appealId, user) => {
+  const updateAdminEvidenceDom = (id, state, blobUrl = "") => {
+    const img = /** @type {HTMLImageElement | null} */ (
+      container.querySelector(`[data-admin-evidence-img="${CSS.escape(id)}"]`)
+    );
+    const statusEl = /** @type {HTMLElement | null} */ (
+      container.querySelector(`[data-admin-evidence-status="${CSS.escape(id)}"]`)
+    );
+    const retryBtn = /** @type {HTMLElement | null} */ (
+      container.querySelector(`[data-admin-retry-evidence="${CSS.escape(id)}"]`)
+    );
+
+    if (state.status === "loading") {
+      if (img) {
+        img.removeAttribute("src");
+        img.style.display = "none";
+      }
+      if (statusEl) {
+        statusEl.textContent = "Loading screenshot...";
+        statusEl.style.color = "#b8b0cc";
+      }
+      if (retryBtn) retryBtn.style.display = "none";
+    } else if (state.status === "ready" && blobUrl) {
+      if (img) {
+        img.src = blobUrl;
+        img.style.display = "block";
+      }
+      if (statusEl) {
+        statusEl.textContent = state.key ? `Evidence: ${state.key}` : "Evidence loaded";
+        statusEl.style.color = "#c4b5fd";
+      }
+      if (retryBtn) retryBtn.style.display = "none";
+    } else {
+      if (img) {
+        img.removeAttribute("src");
+        img.style.display = "none";
+      }
+      if (statusEl) {
+        statusEl.textContent = state.error || "Could not load screenshot.";
+        statusEl.style.color = "#fda4af";
+      }
+      if (retryBtn) retryBtn.style.display = "inline-flex";
+    }
+  };
+
+  const loadAdminEvidenceImage = async (appealId, user, { force = false, evidenceKey = "" } = {}) => {
     const id = String(appealId || "").trim();
-    if (!id || adminEvidenceBlobUrls.has(id)) return;
+    if (!id) return;
+    if (!force && adminEvidenceBlobUrls.has(id)) return;
+
+    const existingUrl = adminEvidenceBlobUrls.get(id);
+    if (force && existingUrl && existingUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(existingUrl);
+      adminEvidenceBlobUrls.delete(id);
+    }
+
     const token = String(getStoredAuthToken?.() || user?.token || "").trim();
     const base = String(getBackendUrl?.() || "").replace(/\/+$/, "");
-    if (!token || !base) return;
+    if (!token || !base) {
+      const errState = { status: "error", error: "Missing auth token or backend URL.", key: evidenceKey };
+      adminEvidenceState.set(id, errState);
+      updateAdminEvidenceDom(id, errState);
+      return;
+    }
+
+    const loadingState = { status: "loading", error: "", key: evidenceKey };
+    adminEvidenceState.set(id, loadingState);
+    updateAdminEvidenceDom(id, loadingState);
 
     try {
       const res = await fetch(`${base}/admin/appeals/${encodeURIComponent(id)}/evidence`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (!res.ok) return;
-      const blob = await res.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      adminEvidenceBlobUrls.set(id, blobUrl);
-      const img = /** @type {HTMLImageElement | null} */ (
-        container.querySelector(`[data-admin-evidence-img="${CSS.escape(id)}"]`)
-      );
-      if (img && container.isConnected) {
-        img.src = blobUrl;
-        img.style.display = "block";
+
+      const contentType = String(res.headers.get("content-type") || "").toLowerCase();
+      if (!res.ok) {
+        let msg = `Proof error (${res.status})`;
+        if (contentType.includes("application/json")) {
+          const errJson = await res.json().catch(() => null);
+          if (errJson?.error || errJson?.message) msg = `${errJson.error || errJson.message} (${res.status})`;
+        } else {
+          const txt = await res.text().catch(() => "");
+          if (txt) msg = `${txt.slice(0, 100)} (${res.status})`;
+        }
+        const errState = { status: "error", error: msg, key: evidenceKey };
+        adminEvidenceState.set(id, errState);
+        updateAdminEvidenceDom(id, errState);
+        return;
       }
-    } catch (_) {}
+
+      if (contentType.includes("application/json") || contentType.includes("text/html")) {
+        const txt = await res.text().catch(() => "");
+        let msg = "Backend returned non-image response.";
+        try {
+          const parsed = JSON.parse(txt);
+          msg = parsed?.error || parsed?.message || msg;
+        } catch (_) {
+          if (txt.trim()) msg = txt.trim().slice(0, 120);
+        }
+        const errState = { status: "error", error: msg, key: evidenceKey };
+        adminEvidenceState.set(id, errState);
+        updateAdminEvidenceDom(id, errState);
+        return;
+      }
+
+      const rawBlob = await res.blob();
+      if (!rawBlob || rawBlob.size === 0) {
+        const errState = { status: "error", error: "Proof file is empty (0 bytes).", key: evidenceKey };
+        adminEvidenceState.set(id, errState);
+        updateAdminEvidenceDom(id, errState);
+        return;
+      }
+
+      const mime =
+        rawBlob.type && rawBlob.type !== "application/octet-stream"
+          ? rawBlob.type
+          : inferImageMimeFromKey(evidenceKey, "image/jpeg");
+      const blob = mime === rawBlob.type ? rawBlob : new Blob([rawBlob], { type: mime });
+      const blobUrl = URL.createObjectURL(blob);
+
+      adminEvidenceBlobUrls.set(id, blobUrl);
+      const readyState = { status: "ready", error: "", key: evidenceKey };
+      adminEvidenceState.set(id, readyState);
+      updateAdminEvidenceDom(id, readyState, blobUrl);
+    } catch (err) {
+      const msg = err?.message || "Network error loading evidence.";
+      const errState = { status: "error", error: msg, key: evidenceKey };
+      adminEvidenceState.set(id, errState);
+      updateAdminEvidenceDom(id, errState);
+    }
   };
 
   const fetchAdminQueue = async (user) => {
@@ -977,8 +1094,10 @@ export function mountSettings(container, options = {}) {
       render();
 
       for (const ap of adminAppeals) {
-        const key = ap.evidenceKey ?? ap.evidence_key;
-        if (key && ap.id) void loadAdminEvidenceImage(ap.id, user);
+        const key = String(ap.evidenceKey ?? ap.evidence_key ?? "").trim();
+        if (key && ap.id) {
+          void loadAdminEvidenceImage(ap.id, user, { evidenceKey: key });
+        }
       }
     } catch (_) {
       adminError = "Network error loading moderation queue.";
@@ -1091,8 +1210,13 @@ export function mountSettings(container, options = {}) {
           .map((ap) => {
             const id = String(ap.id || "");
             const status = String(ap.status || "pending").toLowerCase();
-            const evidenceKey = ap.evidenceKey ?? ap.evidence_key ?? "";
+            const evidenceKey = String(ap.evidenceKey ?? ap.evidence_key ?? "").trim();
             const blobUrl = adminEvidenceBlobUrls.get(id) || "";
+            const evState = adminEvidenceState.get(id) || {
+              status: evidenceKey ? "loading" : "none",
+              error: "",
+              key: evidenceKey
+            };
             const targetType = ap.targetType ?? ap.target_type ?? "account";
             const targetId = ap.targetId ?? ap.target_id ?? "";
             return `
@@ -1106,14 +1230,30 @@ export function mountSettings(container, options = {}) {
                 ${
                   evidenceKey
                     ? `
-                      <div>
-                        <div style="font-size:11px;color:#b8b0cc;margin-bottom:6px;">Evidence: ${escapeHtml(evidenceKey)}</div>
+                      <div style="background:#120f1c;border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:10px;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                          <div data-admin-evidence-status="${escapeHtml(id)}" style="font-size:11px;color:${evState.status === "error" ? "#fda4af" : "#c4b5fd"};word-break:break-all;">
+                            ${escapeHtml(
+                              evState.status === "error"
+                                ? evState.error
+                                : evState.status === "ready"
+                                  ? `Evidence: ${evidenceKey}`
+                                  : "Loading screenshot..."
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            data-admin-retry-evidence="${escapeHtml(id)}"
+                            data-evidence-key="${escapeHtml(evidenceKey)}"
+                            style="display:${evState.status === "error" ? "inline-flex" : "none"};border:1px solid rgba(168,85,247,0.5);background:rgba(124,58,237,0.25);color:#e9d5ff;border-radius:8px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0;"
+                          >Retry</button>
+                        </div>
                         <img
                           data-admin-evidence-img="${escapeHtml(id)}"
                           data-admin-open-lightbox="${escapeHtml(id)}"
                           ${blobUrl ? `src="${escapeHtml(blobUrl)}"` : ""}
                           alt="Appeal evidence"
-                          style="display:${blobUrl ? "block" : "none"};width:100%;max-height:240px;object-fit:contain;border-radius:12px;background:#161322;border:1px solid rgba(255,255,255,0.12);cursor:zoom-in;"
+                          style="display:${blobUrl ? "block" : "none"};width:100%;max-height:240px;object-fit:contain;border-radius:10px;background:#161322;border:1px solid rgba(255,255,255,0.12);cursor:zoom-in;"
                         />
                       </div>
                     `
@@ -1233,6 +1373,14 @@ export function mountSettings(container, options = {}) {
           adminTab = nextTab;
           render();
         }
+      });
+    });
+
+    container.querySelectorAll("[data-admin-retry-evidence]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-admin-retry-evidence") || "";
+        const key = btn.getAttribute("data-evidence-key") || "";
+        void loadAdminEvidenceImage(id, user, { force: true, evidenceKey: key });
       });
     });
 
