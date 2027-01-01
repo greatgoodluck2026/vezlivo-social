@@ -9,6 +9,8 @@
   --vz-muted: #73767d;
   --vz-pink: #fe2c55;
   --vz-pink-idle: #fca5b8;
+  --vz-yellow: #facc15;
+  --vz-yellow-idle: #fef08a;
   --vz-gold: #1877f2;
   --vz-gold-light: #e7f0ff;
   --vz-vote-color: #334155;
@@ -520,28 +522,29 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 .vz-comments-sheet .comment-send-btn,
 .vz-comments-send {
   display: inline-flex !important;
-  flex: 0 0 34px !important;
+  flex: 0 0 auto !important;
   align-items: center !important;
   justify-content: center !important;
-  width: 34px !important;
-  min-width: 34px !important;
+  width: auto !important;
+  min-width: 64px !important;
   height: 34px !important;
   margin: 0 !important;
-  padding: 0 !important;
+  padding: 0 14px !important;
   border: 0 !important;
   border-radius: 999px !important;
-  background: var(--vz-pink-idle) !important;
-  color: #ffffff !important;
-  font-size: 18px !important;
-  font-weight: 700 !important;
+  background: var(--vz-yellow-idle) !important;
+  color: #161823 !important;
+  font-size: 12px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.06em !important;
   box-shadow: none !important;
   cursor: pointer !important;
 }
 
 .vz-comments-sheet .comment-send-btn.is-ready,
 .vz-comments-send.is-ready {
-  background: var(--vz-pink) !important;
-  color: #ffffff !important;
+  background: var(--vz-yellow) !important;
+  color: #161823 !important;
 }
 
 /* TOOLBAR ROW UNDER INPUT — DRAWN MONOCHROME ICONS, NO MIC */
