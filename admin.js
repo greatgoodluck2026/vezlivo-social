@@ -3,6 +3,7 @@
 
 import {
   adminRequest,
+  fetchAdminMediaBlob,
   getBackendUrl,
   getStoredAuthToken,
   invalidateVideosCache,
@@ -268,6 +269,10 @@ function resolveTargetUserId(item) {
   );
 }
 
+function getItemDraftKey(item) {
+  return `${item?._kind || "report"}:${String(item?.id ?? "")}`;
+}
+
 function resolveReportMedia(report) {
   const firstAttachment = Array.isArray(report?.attachments) ? report.attachments[0] : null;
   const attachmentUrl =
@@ -316,16 +321,13 @@ function resolveReportMedia(report) {
       ""
   )
     .trim()
+    .replace(/^(r2|aruto):/i, "")
     .replace(/^\/+/, "");
 
-  const base = String(getBackendUrl?.() || "").trim().replace(/\/+$/, "");
-  const proxyUrl =
-    !directUrl && key && base
-      ? `${base}/api/admin/media?key=${encodeURIComponent(key)}`
-      : "";
+  const isProxy = Boolean(!directUrl && key);
+  const url = directUrl || (key ? `key:${key}` : "");
+  const cacheKey = key ? `key:${key}` : directUrl;
 
-  const url = directUrl || proxyUrl;
-  const isProxy = Boolean(proxyUrl && !directUrl);
   const kindRaw = String(report?.mediaKind || report?.media_kind || "").toLowerCase();
   const isScreenshot = Boolean(
     report?.screenshotUrl ||
@@ -345,7 +347,7 @@ function resolveReportMedia(report) {
       /\.(mp4|mov|webm|m3u8)(\?|$)/i.test(url) ||
       Boolean(report?.videoUrl || report?.video_url || report?.videoKey || report?.video_key));
 
-  return { url, proxyUrl, isProxy, key, isVideo, isScreenshot };
+  return { url, cacheKey, isProxy, key, isVideo, isScreenshot };
 }
 
 function buildActionPayload({ item, action, durationHours, reason, liftRestriction }) {
@@ -400,8 +402,8 @@ export async function renderAdminProfilePanel({
   if (!container) return false;
 
   ensureAdminMobileStyles();
-  const resolvedToken = resolveToken(sessionToken);
-  const allowed = await isAdminAccount(email, resolvedToken);
+  const initialToken = resolveToken(sessionToken);
+  const allowed = await isAdminAccount(email, initialToken);
   if (!allowed) return false;
 
   let activeStatus = "open";
@@ -416,7 +418,7 @@ export async function renderAdminProfilePanel({
   let activeDraftKey = "";
   let loadSeq = 0;
 
-  // Cache proof blobs keyed by media.url -> { status, objectUrl, error }
+  // Cache proof blobs keyed by media.cacheKey -> { status, objectUrl, error }
   const mediaCache = new Map();
 
   const clearMediaCache = () => {
@@ -433,7 +435,7 @@ export async function renderAdminProfilePanel({
   };
 
   const openProof = async (media) => {
-    if (!media?.url) {
+    if (!media?.url && !media?.key) {
       toast("No proof attached.");
       return;
     }
@@ -448,7 +450,8 @@ export async function renderAdminProfilePanel({
       return;
     }
 
-    const cached = mediaCache.get(media.url);
+    const cacheKey = media.cacheKey || `key:${media.key}`;
+    const cached = mediaCache.get(cacheKey);
     if (cached?.status === "ready" && cached.objectUrl) {
       lightbox = {
         url: cached.objectUrl,
@@ -459,38 +462,24 @@ export async function renderAdminProfilePanel({
       return;
     }
 
-    mediaCache.set(media.url, { status: "loading", objectUrl: "", error: "" });
+    mediaCache.set(cacheKey, { status: "loading", objectUrl: "", error: "" });
     paint();
 
     try {
-      const headers = {};
-      if (resolvedToken) headers.Authorization = `Bearer ${resolvedToken}`;
-      const res = await fetch(media.url, { method: "GET", headers });
-      if (!res.ok) {
-        const msg =
-          res.status === 401 || res.status === 403
-            ? `Proof blocked (${res.status})`
-            : res.status === 404
-              ? "Proof file not found in R2 (404)"
-              : `Failed to load proof (${res.status})`;
-        mediaCache.set(media.url, { status: "error", objectUrl: "", error: msg });
-        toast(msg);
-        paint();
-        return;
-      }
-      const blob = await res.blob();
+      const token = resolveToken(sessionToken);
+      const blob = await fetchAdminMediaBlob(media.key, { token });
       const objectUrl = URL.createObjectURL(blob);
       const isVideo = media.isVideo || String(blob.type || "").startsWith("video/");
-      mediaCache.set(media.url, { status: "ready", objectUrl, error: "" });
+      mediaCache.set(cacheKey, { status: "ready", objectUrl, error: "" });
       lightbox = {
         url: objectUrl,
         isVideo,
         label: media.key || "Proof"
       };
       paint();
-    } catch {
-      const msg = "Could not load proof.";
-      mediaCache.set(media.url, { status: "error", objectUrl: "", error: msg });
+    } catch (err) {
+      const msg = err?.message || "Could not load proof.";
+      mediaCache.set(cacheKey, { status: "error", objectUrl: "", error: msg });
       toast(msg);
       paint();
     }
@@ -498,7 +487,7 @@ export async function renderAdminProfilePanel({
 
   const drafts = new Map();
   const getDraft = (item) => {
-    const key = `${item?._kind || "report"}:${String(item?.id ?? "")}`;
+    const key = getItemDraftKey(item);
     if (!drafts.has(key)) {
       drafts.set(key, {
         action: item?._kind === "appeal" ? "approve_appeal" : "resolve",
@@ -604,8 +593,9 @@ export async function renderAdminProfilePanel({
                                 ? APPEAL_MODERATION_OPTIONS
                                 : REPORT_MODERATION_OPTIONS;
                               const media = resolveReportMedia(r);
-                              const cachedMedia = media.url ? mediaCache.get(media.url) : null;
+                              const cachedMedia = media.cacheKey ? mediaCache.get(media.cacheKey) : null;
                               const draft = getDraft(r);
+                              const draftKey = getItemDraftKey(r);
                               const showDuration = [
                                 "restrict_video",
                                 "restrict_posting",
@@ -642,8 +632,8 @@ export async function renderAdminProfilePanel({
                               const proofRow = `
                                 <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
                                   ${
-                                    media.url
-                                      ? `<button type="button" data-view-proof="${escapeHtml(media.url)}" style="padding:5px 11px;border-radius:8px;border:1px solid #1d4ed8;background:#eff6ff;color:#1d4ed8;font-size:12px;font-weight:600;cursor:pointer;">${cachedMedia?.status === "loading" ? "Loading proof..." : "View proof"}</button>`
+                                    media.url || media.key
+                                      ? `<button type="button" data-view-proof="${escapeHtml(draftKey)}" style="padding:5px 11px;border-radius:8px;border:1px solid #1d4ed8;background:#eff6ff;color:#1d4ed8;font-size:12px;font-weight:600;cursor:pointer;">${cachedMedia?.status === "loading" ? "Loading proof..." : "View proof"}</button>`
                                       : `<span style="font-size:12px;color:#6b7280;background:#f3f4f6;border:1px solid #e5e7eb;padding:4px 9px;border-radius:8px;">No proof attached</span>`
                                   }
                                   ${
@@ -669,7 +659,6 @@ export async function renderAdminProfilePanel({
                               const noteText = String(r.details || r.message || "").trim();
                               const adminNote = String(r.admin_note || r.adminNote || "").trim();
                               const reviewedAt = r.reviewed_at || r.reviewedAt || "";
-                              const draftKey = `${r._kind || "report"}:${String(r.id ?? "")}`;
 
                               return `
                                 <article data-report-card="${escapeHtml(r.id)}" style="padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#fafafa;">
@@ -690,7 +679,7 @@ export async function renderAdminProfilePanel({
                                     }
                                     ${reporterUid ? `<span>· Reporter: <code>${escapeHtml(reporterUid)}</code></span>` : ""}
                                     ${r.action_taken ? `<span>· Action: <code>${escapeHtml(r.action_taken)}</code></span>` : ""}
-                                    ${media.key ? `<span>· R2: <code>${escapeHtml(media.key)}</code></span>` : ""}
+                                    ${media.key ? `<span>· Key: <code>${escapeHtml(media.key)}</code></span>` : ""}
                                   </div>
                                   ${noteText ? `<div style="font-size:12px;color:#4b5563;background:#fff;border:1px solid #e5e7eb;padding:6px 10px;border-radius:8px;margin-bottom:8px;">Note: ${escapeHtml(noteText)}</div>` : ""}
                                   ${
@@ -854,7 +843,7 @@ export async function renderAdminProfilePanel({
         inspectModal = { uid, loading: true, error: "", data: null };
         paint();
         try {
-          const data = await fetchUserInspection(uid, resolvedToken);
+          const data = await fetchUserInspection(uid, resolveToken(sessionToken));
           inspectModal = { uid, loading: false, error: "", data };
         } catch (err) {
           inspectModal = { uid, loading: false, error: err?.message || "Failed to load user.", data: null };
@@ -869,9 +858,9 @@ export async function renderAdminProfilePanel({
 
     container.querySelectorAll("[data-view-proof]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const url = btn.getAttribute("data-view-proof") || "";
-        const item = reports.find((r) => resolveReportMedia(r).url === url);
-        const media = item ? resolveReportMedia(item) : { url, isProxy: false, isVideo: false, key: "" };
+        const draftKey = btn.getAttribute("data-view-proof") || "";
+        const item = reports.find((r) => getItemDraftKey(r) === draftKey);
+        const media = item ? resolveReportMedia(item) : null;
         await openProof(media);
       });
     });
@@ -896,7 +885,7 @@ export async function renderAdminProfilePanel({
     form?.addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
-        await addAdminByEmail(inviteEmail, resolvedToken);
+        await addAdminByEmail(inviteEmail, resolveToken(sessionToken));
         toast(`Added ${normalizeEmail(inviteEmail)} as admin.`);
         inviteEmail = "";
         paint();
@@ -923,7 +912,7 @@ export async function renderAdminProfilePanel({
       btn.addEventListener("click", () => {
         const key = btn.getAttribute("data-pick-action") || "";
         const val = btn.getAttribute("data-action-value") || "";
-        const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
+        const item = reports.find((it) => getItemDraftKey(it) === key);
         if (!item || !val) return;
         getDraft(item).action = val;
         paint(key);
@@ -933,7 +922,7 @@ export async function renderAdminProfilePanel({
     container.querySelectorAll("[data-lift-restriction]").forEach((chk) => {
       chk.addEventListener("change", (e) => {
         const key = chk.getAttribute("data-lift-restriction") || "";
-        const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
+        const item = reports.find((it) => getItemDraftKey(it) === key);
         if (!item) return;
         getDraft(item).liftRestriction = Boolean(/** @type {HTMLInputElement} */ (e.target).checked);
       });
@@ -942,7 +931,7 @@ export async function renderAdminProfilePanel({
     container.querySelectorAll("[data-duration-select]").forEach((sel) => {
       sel.addEventListener("change", (e) => {
         const key = sel.getAttribute("data-duration-select") || "";
-        const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
+        const item = reports.find((it) => getItemDraftKey(it) === key);
         if (!item) return;
         const draft = getDraft(item);
         draft.durationHours = Number(/** @type {HTMLSelectElement} */ (e.target).value);
@@ -953,7 +942,7 @@ export async function renderAdminProfilePanel({
       inp.addEventListener("input", (e) => {
         const key = inp.getAttribute("data-reason-input") || "";
         activeDraftKey = key;
-        const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
+        const item = reports.find((it) => getItemDraftKey(it) === key);
         if (!item) return;
         const draft = getDraft(item);
         draft.reason = /** @type {HTMLInputElement} */ (e.target).value;
@@ -978,7 +967,7 @@ export async function renderAdminProfilePanel({
     container.querySelectorAll("[data-apply-action]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const key = btn.getAttribute("data-apply-action") || "";
-        const item = reports.find((it) => `${it._kind || "report"}:${String(it.id ?? "")}` === key);
+        const item = reports.find((it) => getItemDraftKey(it) === key);
         if (!item) return;
 
         const draft = getDraft(item);
@@ -1011,8 +1000,9 @@ export async function renderAdminProfilePanel({
         }
 
         /** @type {HTMLButtonElement} */ (btn).disabled = true;
+        const token = resolveToken(sessionToken);
         try {
-          await sendAdminAction(payload, resolvedToken);
+          await sendAdminAction(payload, token);
           drafts.delete(key);
           if (activeDraftKey === key) activeDraftKey = "";
           setBodyEditingState(false);
@@ -1020,7 +1010,7 @@ export async function renderAdminProfilePanel({
           await load();
           if (inspectModal?.uid) {
             try {
-              const data = await fetchUserInspection(inspectModal.uid, resolvedToken);
+              const data = await fetchUserInspection(inspectModal.uid, token);
               inspectModal = { uid: inspectModal.uid, loading: false, error: "", data };
               paint();
             } catch {
@@ -1051,7 +1041,8 @@ export async function renderAdminProfilePanel({
     error = "";
     paint();
     try {
-      const items = await getAdminReports(activeStatus, resolvedToken, appealFilter);
+      const token = resolveToken(sessionToken);
+      const items = await getAdminReports(activeStatus, token, appealFilter);
       if (seq !== loadSeq) return;
       clearMediaCache();
       reports = items;
