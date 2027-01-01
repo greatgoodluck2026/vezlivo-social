@@ -411,12 +411,12 @@ export async function renderAdminProfilePanel({
   let loading = true;
   let error = "";
   let inviteEmail = "";
-  let lightboxUrl = "";
+  let lightbox = null; // { url, isVideo, label }
   let inspectModal = null;
   let activeDraftKey = "";
   let loadSeq = 0;
 
-  // Cache authenticated media blobs keyed by media.url -> { status, objectUrl, error }
+  // Cache proof blobs keyed by media.url -> { status, objectUrl, error }
   const mediaCache = new Map();
 
   const clearMediaCache = () => {
@@ -432,45 +432,68 @@ export async function renderAdminProfilePanel({
     mediaCache.clear();
   };
 
-  const hydrateMedia = async (items) => {
-    const targets = (items || [])
-      .map((r) => resolveReportMedia(r))
-      .filter((m) => m.url && m.isProxy && !mediaCache.has(m.url));
-
-    if (!targets.length) return;
-
-    for (const m of targets) {
-      mediaCache.set(m.url, { status: "loading", objectUrl: "", error: "" });
+  const openProof = async (media) => {
+    if (!media?.url) {
+      toast("No proof attached.");
+      return;
     }
 
-    await Promise.all(
-      targets.map(async (m) => {
-        try {
-          const headers = {};
-          if (resolvedToken) headers.Authorization = `Bearer ${resolvedToken}`;
-          const res = await fetch(m.url, { method: "GET", headers });
-          if (!res.ok) {
-            const msg =
-              res.status === 401 || res.status === 403
-                ? `Auth blocked (${res.status})`
-                : res.status === 404
-                  ? "File not found in R2 (404)"
-                  : `Media error (${res.status})`;
-            mediaCache.set(m.url, { status: "error", objectUrl: "", error: msg });
-            return;
-          }
-          const blob = await res.blob();
-          const objectUrl = URL.createObjectURL(blob);
-          mediaCache.set(m.url, { status: "ready", objectUrl, error: "" });
-        } catch {
-          mediaCache.set(m.url, {
-            status: "error",
-            objectUrl: "",
-            error: "Failed to load evidence image"
-          });
-        }
-      })
-    );
+    if (!media.isProxy) {
+      lightbox = {
+        url: media.url,
+        isVideo: media.isVideo,
+        label: media.key || "Proof"
+      };
+      paint();
+      return;
+    }
+
+    const cached = mediaCache.get(media.url);
+    if (cached?.status === "ready" && cached.objectUrl) {
+      lightbox = {
+        url: cached.objectUrl,
+        isVideo: media.isVideo,
+        label: media.key || "Proof"
+      };
+      paint();
+      return;
+    }
+
+    mediaCache.set(media.url, { status: "loading", objectUrl: "", error: "" });
+    paint();
+
+    try {
+      const headers = {};
+      if (resolvedToken) headers.Authorization = `Bearer ${resolvedToken}`;
+      const res = await fetch(media.url, { method: "GET", headers });
+      if (!res.ok) {
+        const msg =
+          res.status === 401 || res.status === 403
+            ? `Proof blocked (${res.status})`
+            : res.status === 404
+              ? "Proof file not found in R2 (404)"
+              : `Failed to load proof (${res.status})`;
+        mediaCache.set(media.url, { status: "error", objectUrl: "", error: msg });
+        toast(msg);
+        paint();
+        return;
+      }
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const isVideo = media.isVideo || String(blob.type || "").startsWith("video/");
+      mediaCache.set(media.url, { status: "ready", objectUrl, error: "" });
+      lightbox = {
+        url: objectUrl,
+        isVideo,
+        label: media.key || "Proof"
+      };
+      paint();
+    } catch {
+      const msg = "Could not load proof.";
+      mediaCache.set(media.url, { status: "error", objectUrl: "", error: msg });
+      toast(msg);
+      paint();
+    }
   };
 
   const drafts = new Map();
@@ -582,10 +605,6 @@ export async function renderAdminProfilePanel({
                                 : REPORT_MODERATION_OPTIONS;
                               const media = resolveReportMedia(r);
                               const cachedMedia = media.url ? mediaCache.get(media.url) : null;
-                              const effectiveMediaUrl = media.isProxy
-                                ? cachedMedia?.objectUrl || ""
-                                : media.url;
-
                               const draft = getDraft(r);
                               const showDuration = [
                                 "restrict_video",
@@ -595,18 +614,6 @@ export async function renderAdminProfilePanel({
                                 "shorten_restriction"
                               ].includes(draft.action);
                               const isBan = draft.action === "ban_user";
-
-                              const badgeLabel = media.url
-                                ? media.isScreenshot
-                                  ? "Screenshot attached"
-                                  : media.isVideo
-                                    ? "Video attached"
-                                    : "Media attached"
-                                : isComment
-                                  ? "Comment report"
-                                  : isAppeal
-                                    ? "Appeal request"
-                                    : "No screenshot proof";
 
                               const appealStatus = String(r.status || "pending").toLowerCase();
                               const appealBadgeStyle =
@@ -625,29 +632,27 @@ export async function renderAdminProfilePanel({
                                 `
                                 : "";
 
-                              const mediaBlock = media.url
-                                ? media.isProxy && cachedMedia?.status === "loading"
-                                  ? `<div style="font-size:12px;color:#6b7280;background:#f3f4f6;padding:12px;border-radius:10px;margin-bottom:8px;">Loading evidence image...</div>`
-                                  : media.isProxy && cachedMedia?.status === "error"
-                                    ? `<div style="font-size:12px;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;padding:8px 10px;border-radius:8px;margin-bottom:8px;">${escapeHtml(cachedMedia.error || "Unable to load evidence image")}</div>`
-                                    : effectiveMediaUrl
-                                      ? media.isVideo
-                                        ? `<video src="${escapeHtml(effectiveMediaUrl)}" controls preload="metadata" playsinline style="width:100%;max-height:220px;border-radius:10px;background:#000;margin-bottom:8px;"></video>`
-                                        : `
-                                          <div style="margin-bottom:8px;">
-                                            <img
-                                              src="${escapeHtml(effectiveMediaUrl)}"
-                                              alt="Report or appeal evidence"
-                                              loading="lazy"
-                                              data-zoom-src="${escapeHtml(effectiveMediaUrl)}"
-                                              style="width:100%;max-height:240px;object-fit:contain;border-radius:10px;background:#111827;cursor:zoom-in;"
-                                            />
-                                          </div>
-                                        `
+                              const proofStatusText =
+                                cachedMedia?.status === "loading"
+                                  ? "Loading proof..."
+                                  : cachedMedia?.status === "error"
+                                    ? cachedMedia.error
+                                    : "";
+
+                              const proofRow = `
+                                <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
+                                  ${
+                                    media.url
+                                      ? `<button type="button" data-view-proof="${escapeHtml(media.url)}" style="padding:5px 11px;border-radius:8px;border:1px solid #1d4ed8;background:#eff6ff;color:#1d4ed8;font-size:12px;font-weight:600;cursor:pointer;">${cachedMedia?.status === "loading" ? "Loading proof..." : "View proof"}</button>`
+                                      : `<span style="font-size:12px;color:#6b7280;background:#f3f4f6;border:1px solid #e5e7eb;padding:4px 9px;border-radius:8px;">No proof attached</span>`
+                                  }
+                                  ${
+                                    proofStatusText
+                                      ? `<span style="font-size:12px;color:#991b1b;">${escapeHtml(proofStatusText)}</span>`
                                       : ""
-                                : isComment || isAppeal
-                                  ? ""
-                                  : `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:6px 10px;border-radius:8px;margin-bottom:8px;">No screenshot proof attached — prefer Resolve, Dismiss, or a temporary restriction.</div>`;
+                                  }
+                                </div>
+                              `;
 
                               const targetUserId = resolveTargetUserId(r) || "";
                               const reporterUid = String(
@@ -676,7 +681,6 @@ export async function renderAdminProfilePanel({
                                     )}</strong>
                                     <span style="font-size:12px;padding:2px 8px;border-radius:999px;${isAppeal ? appealBadgeStyle : "color:#6b7280;"}">${escapeHtml(r.status || "open")}</span>
                                   </div>
-                                  <div style="font-size:12px;color:#6b7280;margin-bottom:6px;">${escapeHtml(badgeLabel)}</div>
                                   <div style="font-size:13px;color:#374151;margin-bottom:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                                     <span>Target: <code>${escapeHtml(targetId)}</code></span>
                                     ${
@@ -698,7 +702,7 @@ export async function renderAdminProfilePanel({
                                       : ""
                                   }
                                   ${commentBox}
-                                  ${mediaBlock}
+                                  ${proofRow}
 
                                   <div role="group" aria-label="Moderation action" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
                                     ${options
@@ -816,11 +820,18 @@ export async function renderAdminProfilePanel({
         }
 
         ${
-          lightboxUrl
+          lightbox
             ? `
               <div data-lightbox style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.88);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;">
-                <button type="button" data-close-lightbox style="align-self:flex-end;margin-bottom:10px;padding:6px 14px;border-radius:999px;border:0;background:#fff;color:#111827;font-weight:600;cursor:pointer;">Close</button>
-                <img src="${escapeHtml(lightboxUrl)}" alt="Expanded evidence" style="max-width:100%;max-height:82vh;object-fit:contain;border-radius:12px;" />
+                <div style="width:100%;max-width:720px;display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;color:#fff;font-size:12px;">
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(lightbox.label || "Proof")}</span>
+                  <button type="button" data-close-lightbox style="padding:6px 14px;border-radius:999px;border:0;background:#fff;color:#111827;font-weight:600;cursor:pointer;">Close</button>
+                </div>
+                ${
+                  lightbox.isVideo
+                    ? `<video src="${escapeHtml(lightbox.url)}" controls autoplay playsinline style="max-width:100%;max-height:82vh;border-radius:12px;background:#000;"></video>`
+                    : `<img src="${escapeHtml(lightbox.url)}" alt="Proof" style="max-width:100%;max-height:82vh;object-fit:contain;border-radius:12px;" />`
+                }
               </div>
             `
             : ""
@@ -856,14 +867,16 @@ export async function renderAdminProfilePanel({
       paint();
     });
 
-    container.querySelectorAll("[data-zoom-src]").forEach((img) => {
-      img.addEventListener("click", () => {
-        lightboxUrl = img.getAttribute("data-zoom-src") || "";
-        paint();
+    container.querySelectorAll("[data-view-proof]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const url = btn.getAttribute("data-view-proof") || "";
+        const item = reports.find((r) => resolveReportMedia(r).url === url);
+        const media = item ? resolveReportMedia(item) : { url, isProxy: false, isVideo: false, key: "" };
+        await openProof(media);
       });
     });
     container.querySelector("[data-close-lightbox]")?.addEventListener("click", () => {
-      lightboxUrl = "";
+      lightbox = null;
       paint();
     });
 
@@ -1043,9 +1056,6 @@ export async function renderAdminProfilePanel({
       clearMediaCache();
       reports = items;
       loading = false;
-      paint();
-      await hydrateMedia(items);
-      if (seq !== loadSeq) return;
       paint();
     } catch (err) {
       if (seq !== loadSeq) return;
