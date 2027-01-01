@@ -12,126 +12,15 @@
   <link rel="stylesheet" href="./comments.css?v=5" />
   <link rel="stylesheet" href="./publicprofile.css?v=1" />
   <script>
-    (() => {
-      const params = new URLSearchParams(location.search);
-      const debugEnabled =
-        params.get("vzdebug") === "1" ||
-        (() => {
-          try { return localStorage.getItem("vz_debug") === "1"; } catch (_) { return false; }
-        })();
-
-      const logs = [];
-      const MAX_LOGS = 80;
-      let panelEl = null;
-      let bodyEl = null;
-
-      function renderLogs() {
-        if (!bodyEl) return;
-        bodyEl.textContent = logs
-          .map((entry) => `[${entry.t}] ${entry.type}: ${entry.msg}`)
-          .join("\n\n");
-        bodyEl.scrollTop = bodyEl.scrollHeight;
-      }
-
-      function record(type, msg, extra) {
-        const t = new Date().toISOString().slice(11, 23);
-        const text = extra ? `${msg} | ${extra}` : String(msg);
-        logs.push({ t, type, msg: text });
-        if (logs.length > MAX_LOGS) logs.shift();
-        renderLogs();
-      }
-
-      window.__vzDiag = { logs, enable: () => { try { localStorage.setItem("vz_debug", "1"); } catch (_) {} location.reload(); } };
-
-      function ensureDrawer() {
-        if (!debugEnabled || panelEl || !document.body) return;
-        panelEl = document.createElement("div");
-        panelEl.id = "vz-diag-drawer";
-        panelEl.style.cssText =
-          "position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;background:rgba(15,23,42,0.95);color:#f8fafc;border:1px solid #334155;border-radius:10px;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:42vh;display:flex;flex-direction:column;";
-
-        const bar = document.createElement("div");
-        bar.style.cssText = "display:flex;align-items:center;justify-content:space-between;padding:6px 10px;border-bottom:1px solid #334155;font-weight:700;";
-        bar.innerHTML = `<span>VZ DIAG</span><span style="display:flex;gap:6px;"><button id="vz-diag-copy" type="button" style="padding:2px 8px;border-radius:6px;border:0;background:#e2e8f0;color:#0f172a;">Copy</button><button id="vz-diag-clear" type="button" style="padding:2px 8px;border-radius:6px;border:0;background:#334155;color:#f8fafc;">Clear</button><button id="vz-diag-hide" type="button" style="padding:2px 8px;border-radius:6px;border:0;background:#ef4444;color:#fff;">✕</button></span>`;
-
-        bodyEl = document.createElement("pre");
-        bodyEl.style.cssText = "margin:0;padding:8px 10px;overflow:auto;white-space:pre-wrap;word-break:break-word;";
-
-        panelEl.append(bar, bodyEl);
-        document.body.appendChild(panelEl);
-
-        bar.querySelector("#vz-diag-hide")?.addEventListener("click", () => { panelEl.style.display = "none"; });
-        bar.querySelector("#vz-diag-clear")?.addEventListener("click", () => { logs.length = 0; renderLogs(); });
-        bar.querySelector("#vz-diag-copy")?.addEventListener("click", async () => {
-          try { await navigator.clipboard?.writeText(bodyEl.textContent || ""); } catch (_) {}
-        });
-        renderLogs();
-      }
-
-      if (debugEnabled) {
-        if (document.readyState === "loading") {
-          document.addEventListener("DOMContentLoaded", ensureDrawer, { once: true });
-        } else {
-          ensureDrawer();
-        }
-      }
-
-      // Intercept /comments requests to inspect actual outgoing fields & Worker response
-      if (typeof window.fetch === "function") {
-        const origFetch = window.fetch.bind(window);
-        window.fetch = async (input, init = {}) => {
-          const url = typeof input === "string" ? input : input?.url || "";
-          const method = (init?.method || input?.method || "GET").toUpperCase();
-          const isCommentsPost = method === "POST" && /\/comments(?:\?|$)/.test(url);
-
-          let bodySummary = "";
-          if (isCommentsPost && init?.body) {
-            if (typeof FormData !== "undefined" && init.body instanceof FormData) {
-              const entries = [];
-              for (const [k, v] of init.body.entries()) {
-                entries.push(v instanceof File ? `${k}=File(${v.name},${v.size}B)` : `${k}=${String(v).slice(0, 40)}`);
-              }
-              bodySummary = `FormData[${entries.join(", ")}]`;
-            } else if (typeof init.body === "string") {
-              try {
-                const parsed = JSON.parse(init.body);
-                bodySummary = `JSON(kind=${parsed.kind}, itemId=${parsed.itemId ?? "<MISSING>"}, item_id=${parsed.item_id ?? "<MISSING>"}, mediaType=${parsed.mediaType ?? "none"})`;
-              } catch (_) {
-                bodySummary = `raw(${init.body.slice(0, 80)})`;
-              }
-            }
-          }
-
-          try {
-            const res = await origFetch(input, init);
-            if (isCommentsPost) {
-              let respSnippet = "";
-              try { respSnippet = (await res.clone().text()).slice(0, 180); } catch (_) {}
-              record("FETCH_COMMENTS", `${res.status} ${url}`, `${bodySummary} -> ${respSnippet}`);
-            }
-            return res;
-          } catch (err) {
-            if (isCommentsPost) {
-              record("FETCH_ERR", `${method} ${url}`, `${bodySummary} -> ${err?.message || err}`);
-            }
-            throw err;
-          }
-        };
-      }
-
-      window.addEventListener("error", (e) => {
-        const msg = e?.error?.message || e?.message || String(e || "Unknown error");
-        const loc = `${e?.filename || ""}:${e?.lineno || ""}`;
-        console.error("Vezlivo window error:", msg, loc, e?.error || e);
-        record("ERROR", msg, loc);
-      });
-
-      window.addEventListener("unhandledrejection", (e) => {
-        const reason = e?.reason?.message || e?.reason || "Unhandled rejection";
-        console.error("Vezlivo unhandled rejection:", reason, e?.reason || e);
-        record("PROMISE", String(reason));
-      });
-    })();
+    window.addEventListener("error", (e) => {
+      const msg = e?.error?.message || e?.message || String(e || "Unknown error");
+      const loc = `${e?.filename || ""}:${e?.lineno || ""}`;
+      console.error("Vezlivo window error:", msg, loc, e?.error || e);
+    });
+    window.addEventListener("unhandledrejection", (e) => {
+      const reason = e?.reason?.message || e?.reason || "Unhandled rejection";
+      console.error("Vezlivo unhandled rejection:", reason, e?.reason || e);
+    });
   </script>
 </head>
 <body class="vz-purple-theme">
