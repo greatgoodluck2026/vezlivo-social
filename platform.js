@@ -473,6 +473,55 @@ export function adminRequest(
   return backendRequest(path, { method, body, uid, token, timeoutMs });
 }
 
+export async function fetchAdminMediaBlob(key, { uid, token, timeoutMs = 25000 } = {}) {
+  const cleanKey = String(key || "")
+    .trim()
+    .replace(/^(r2|aruto):/i, "")
+    .replace(/^\/+/, "");
+  if (!cleanKey) throw new Error("Missing media key");
+
+  const baseUrl = getBackendUrl();
+  const targetUrl = `${baseUrl}/api/admin/media?key=${encodeURIComponent(cleanKey)}`;
+
+  const loggedOut = isExplicitlyLoggedOut();
+  const stored = loggedOut ? null : readStoredSession();
+  const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
+  const effectiveUid = String(uid || (loggedOut ? "" : stored?.uid) || "").trim();
+
+  const headers = {};
+  if (effectiveToken) {
+    headers["Authorization"] = `Bearer ${effectiveToken}`;
+  } else if (effectiveUid && !loggedOut) {
+    headers["X-User-Id"] = effectiveUid;
+  }
+
+  const timeout = createTimeoutController(timeoutMs);
+  try {
+    const res = await fetch(targetUrl, {
+      method: "GET",
+      headers,
+      signal: timeout.signal
+    });
+    if (!res.ok) {
+      const err = new Error(
+        res.status === 401 || res.status === 403
+          ? `Proof blocked (${res.status})`
+          : res.status === 404
+            ? "Proof file not found (404)"
+            : `Failed to load proof (${res.status})`
+      );
+      /** @type {any} */ (err).status = res.status;
+      throw err;
+    }
+    return await res.blob();
+  } catch (err) {
+    if (err?.status) throw err;
+    throw normalizeNetworkError(err, "Failed to load proof.", `GET ${targetUrl}`);
+  } finally {
+    timeout.clear();
+  }
+}
+
 export async function hydrateAccountSession({ uid, token, timeoutMs = 25000 } = {}) {
   if (isExplicitlyLoggedOut() && !token) return null;
 
