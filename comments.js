@@ -37,6 +37,10 @@ const ALLOWED_COMMENT_IMAGE_TYPES = new Set([
 const THUMB_UP_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3zm3 11h7.28a2 2 0 0 0 1.97-1.66l1.2-7A2 2 0 0 0 18.48 10H14V6.5A2.5 2.5 0 0 0 11.5 4L8.6 10.3A2 2 0 0 0 10 13v8z"/></svg>`;
 const THUMB_DOWN_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 14V3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-3zm-3-11H6.72a2 2 0 0 0-1.97 1.66l-1.2 7A2 2 0 0 0 5.52 14H10v3.5A2.5 2.5 0 0 0 12.5 20l2.9-6.3A2 2 0 0 0 14 11V3z"/></svg>`;
 
+const MEDIA_ICON_SVG = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.3"/><path d="M3 16.5l5-4.5 4 3.5 3-2.5 6 4.5"/></svg>`;
+const STICKER_ICON_SVG = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9c0-2-.7-3.3-2.2-4.8L15.2 4.4A9 9 0 0 0 12 3z"/><path d="M15 3.6V7.5a2 2 0 0 0 2 2h3.6"/><circle cx="9.2" cy="11.2" r="1" fill="currentColor" stroke="none"/><circle cx="14.2" cy="11.2" r="1" fill="currentColor" stroke="none"/><path d="M8.8 14.5c.9 1.2 2 1.8 3.2 1.8s2.3-.6 3.2-1.8"/></svg>`;
+const MENTION_ICON_SVG = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>`;
+
 const inflightCommentSubmits = new Set();
 const recentCommentSubmits = new Map();
 
@@ -1219,33 +1223,24 @@ function buildPanelMarkup({
                   class="vz-comment-media-btn"
                   aria-label="Upload image"
                   title="Upload image"
-                  style="border:0;background:transparent;color:#161823;padding:2px;font-size:20px;line-height:1;cursor:pointer;"
-                >🖼</button>
+                  style="border:0;background:transparent;color:#161823;padding:2px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;"
+                >${MEDIA_ICON_SVG}</button>
 
                 <button
                   type="button"
                   class="vz-sticker-toggle-btn"
                   aria-label="Stickers"
                   title="Stickers"
-                  style="border:0;background:transparent;color:#161823;padding:2px;font-size:20px;line-height:1;cursor:pointer;"
-                >😊</button>
+                  style="border:0;background:transparent;color:#161823;padding:2px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;"
+                >${STICKER_ICON_SVG}</button>
 
                 <button
                   type="button"
                   class="vz-mention-btn"
                   aria-label="Mention"
                   title="Mention"
-                  style="border:0;background:transparent;color:#161823;padding:2px;font-size:20px;font-weight:600;line-height:1;cursor:pointer;"
-                >@</button>
-
-                <button
-                  type="button"
-                  class="vz-voice-btn"
-                  aria-label="Voice comment"
-                  title="Voice comment"
-                  disabled
-                  style="border:0;background:transparent;color:#9ca3af;padding:2px;font-size:20px;line-height:1;cursor:default;"
-                >🎤</button>
+                  style="border:0;background:transparent;color:#161823;padding:2px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;"
+                >${MENTION_ICON_SVG}</button>
               </div>
             </div>
           </div>
