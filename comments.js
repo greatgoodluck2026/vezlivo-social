@@ -235,7 +235,8 @@ function readStoredStickers(kind) {
   try {
     const raw = localStorage.getItem(stickerStorageKey(kind));
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((s) => s && typeof s === "object" && !/^data:/i.test(String(s.url || "")));
   } catch (_) {
     return [];
   }
@@ -243,17 +244,22 @@ function readStoredStickers(kind) {
 
 function writeStoredStickers(kind, list) {
   try {
-    localStorage.setItem(stickerStorageKey(kind), JSON.stringify(list));
+    const safeList = (Array.isArray(list) ? list : []).filter(
+      (s) => s && typeof s === "object" && !/^data:/i.test(String(s.url || ""))
+    );
+    localStorage.setItem(stickerStorageKey(kind), JSON.stringify(safeList));
   } catch (_) {}
 }
 
 function recordRecentSticker(sticker) {
   if (!sticker?.id) return;
+  const cleanUrl = resolveMediaUrl(sticker.url || "");
+  if (/^data:/i.test(cleanUrl)) return;
   const clean = {
     id: String(sticker.id),
     label: String(sticker.label || "Sticker"),
     emoji: String(sticker.emoji || "✨"),
-    url: resolveMediaUrl(sticker.url || "")
+    url: cleanUrl
   };
   const next = [
     clean,
@@ -264,11 +270,13 @@ function recordRecentSticker(sticker) {
 
 function addSavedSticker(sticker) {
   if (!sticker?.id) return [];
+  const cleanUrl = resolveMediaUrl(sticker.url || "");
+  if (/^data:/i.test(cleanUrl)) return readStoredStickers("saved");
   const clean = {
     id: String(sticker.id),
     label: String(sticker.label || "Custom"),
     emoji: String(sticker.emoji || ""),
-    url: resolveMediaUrl(sticker.url || "")
+    url: cleanUrl
   };
   const next = [
     clean,
@@ -1939,7 +1947,6 @@ async function submitComment(button) {
             method: "POST",
             headers: authHeaders({ json: true }),
             body: JSON.stringify({
-              ...(probeData?.comment?.id ? { commentId: probeData.comment.id } : {}),
               kind,
               itemId: id,
               item_id: id,
@@ -2534,8 +2541,6 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
               emoji: "",
               url: dataUrl
             };
-            addSavedSticker(customSticker);
-            recordRecentSticker(customSticker);
 
             setPendingAttachment(key, {
               type: "sticker",
@@ -2564,6 +2569,10 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
                 if (cur?.stickerId === stickerId) {
                   setPendingAttachment(key, { ...cur, stickerUrl: r2Url, previewUrl: r2Url });
                   syncAttachmentPreview(panel);
+                }
+                const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
+                if (drawer?.style.display === "block") {
+                  setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "all");
                 }
               }
             }
@@ -2698,7 +2707,7 @@ export function filterComments(comments, { query = "", author = "", blockedWords
   return comments.filter((comment) => {
     if (!comment || typeof comment !== "object") return false;
     const text = normalizeCommentText(comment.text);
-    const commentAuthor = String(comment.author || "").trim();
+    const commentAuthor = String(comment.author || comment.authorName || "").trim();
     const handle = String(comment.authorHandle || comment.handle || "").trim();
     const email = String(comment.authorEmail || comment.email || "").trim();
     const authorCombined = `${commentAuthor} ${handle} ${email}`.toLowerCase();
@@ -2710,6 +2719,15 @@ export function filterComments(comments, { query = "", author = "", blockedWords
   });
 }
 
+function toEpochMs(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  const str = String(value ?? "").trim();
+  if (!str) return 0;
+  if (/^\d+$/.test(str)) return Number(str);
+  const parsed = Date.parse(str);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 export function sortComments(comments, order = "oldest") {
   if (!Array.isArray(comments)) return [];
   const indexed = comments.map((item, index) => ({ item, index }));
@@ -2717,9 +2735,9 @@ export function sortComments(comments, order = "oldest") {
   if (order === "newest") {
     return indexed
       .sort((a, b) => {
-        const timeA = Date.parse(String(a.item?.createdAt || "")) || 0;
-        const timeB = Date.parse(String(b.item?.createdAt || "")) || 0;
-        if (timeA && timeB && timeA !== timeB) return timeB - timeA;
+        const timeA = toEpochMs(a.item?.createdAt);
+        const timeB = toEpochMs(b.item?.createdAt);
+        if (timeA !== timeB) return timeB - timeA;
         return b.index - a.index;
       })
       .map((entry) => entry.item);
@@ -2727,7 +2745,12 @@ export function sortComments(comments, order = "oldest") {
 
   if (order === "author") {
     return indexed
-      .sort((a, b) => String(a.item?.author || "").localeCompare(String(b.item?.author || "")) || a.index - b.index)
+      .sort(
+        (a, b) =>
+          String(a.item?.author || a.item?.authorName || "").localeCompare(
+            String(b.item?.author || b.item?.authorName || "")
+          ) || a.index - b.index
+      )
       .map((entry) => entry.item);
   }
 
