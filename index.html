@@ -4,7 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="description" content="Vezlivo — Create, share, and connect across your devices." />
+  <meta name="theme-color" content="#6d28d9" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Vezlivo" />
   <title>Vezlivo</title>
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./public/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./public/icon-192.png" />
 
   <!-- Paste verification meta or script tags (e.g., from Bitdefender) below -->
 
@@ -76,5 +85,14 @@
   </div>
 
   <script type="module" src="./app.js?v=20"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch((err) => {
+          console.warn("Vezlivo SW registration failed:", err);
+        });
+      });
+    }
+  </script>
 </body>
 </html>
