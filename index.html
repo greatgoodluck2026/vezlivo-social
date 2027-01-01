@@ -105,7 +105,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch((err) => {
+        navigator.serviceWorker.register("./sw.js?v=20", { scope: "./" }).catch((err) => {
           console.warn("Vezlivo SW registration failed:", err);
         });
       });
@@ -131,35 +131,57 @@
         const origFetch = window.fetch.bind(window);
         window.fetch = async (input, init) => {
           const url = typeof input === "string" ? input : input?.url || "";
+          const lower = url.toLowerCase();
           const isProofReq =
-            url.includes("/api/admin/media") ||
-            (url.includes("/admin/appeals/") && url.includes("/evidence"));
+            lower.includes("/api/admin/media") ||
+            lower.includes("/admin/appeals/") ||
+            lower.includes("evidence") ||
+            lower.includes("proof");
 
-          if (!isProofReq) return origFetch(input, init);
+          try {
+            const res = await origFetch(input, init);
+            if (!isProofReq) return res;
 
-          const res = await origFetch(input, init);
-          const ct = res.headers.get("content-type") || "(none)";
-          const len = res.headers.get("content-length") || "?";
-          const clone = res.clone();
+            const ct = res.headers.get("content-type") || "(none)";
+            const len = res.headers.get("content-length") || "?";
+            res.clone().arrayBuffer().then((buf) => {
+              const snippet = new TextDecoder().decode(buf.slice(0, 180));
+              const bad = !res.ok || ct.includes("json") || ct.includes("html") || buf.byteLength === 0;
+              window.vzProofDiag?.show(
+                [
+                  `URL: ${url}`,
+                  `STATUS: ${res.status} ${res.ok ? "OK" : "ERR"}`,
+                  `CONTENT-TYPE: ${ct} (len=${len})`,
+                  `BYTES: ${buf.byteLength}`,
+                  `BODY: ${snippet}`
+                ].join("\n"),
+                bad
+              );
+            }).catch(() => {});
 
-          clone.arrayBuffer().then((buf) => {
-            const snippet = new TextDecoder().decode(buf.slice(0, 180));
-            const bad = !res.ok || ct.includes("json") || ct.includes("html") || buf.byteLength === 0;
-            window.vzProofDiag?.show(
-              [
-                `URL: ${url}`,
-                `STATUS: ${res.status} ${res.ok ? "OK" : "ERR"}`,
-                `CONTENT-TYPE: ${ct} (len=${len})`,
-                `BYTES: ${buf.byteLength}`,
-                `BODY: ${snippet}`
-              ].join("\n"),
-              bad
-            );
-          }).catch(() => {});
-
-          return res;
+            return res;
+          } catch (err) {
+            if (isProofReq) {
+              window.vzProofDiag?.show(
+                `FETCH THREW\nURL: ${url}\nERR: ${err?.message || err}`,
+                true
+              );
+            }
+            throw err;
+          }
         };
       }
+
+      document.addEventListener("error", (e) => {
+        const target = e.target;
+        if (target && target.tagName === "IMG") {
+          const src = target.currentSrc || target.getAttribute("src") || "(empty)";
+          window.vzProofDiag?.show(
+            `IMG ERROR\nsrc: ${src}\nalt: ${target.alt || ""}`,
+            true
+          );
+        }
+      }, true);
     })();
   </script>
 </body>
