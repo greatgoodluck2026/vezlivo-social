@@ -610,7 +610,7 @@ export async function renderAdminProfilePanel({
                                     <span>Target: <code>${escapeHtml(targetId)}</code></span>
                                     ${
                                       targetUserId
-                                        ? `<button type="button" data-inspect-user="${escapeHtml(targetUserId)}" style="padding:2px 8px;border-radius:6px;border:1px solid #d1d5db;background:#fff;color:#111827;font-size:11px;cursor:pointer;">Inspect user</button>`
+                                        ? `<button type="button" data-inspect-user="${escapeHtml(targetUserId)}" style="padding:3px 9px;border-radius:6px;border:1px solid #1d4ed8;background:#2563eb;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">Inspect user</button>`
                                         : ""
                                     }
                                     ${reporterUid ? `<span>· Reporter: <code>${escapeHtml(reporterUid)}</code></span>` : ""}
