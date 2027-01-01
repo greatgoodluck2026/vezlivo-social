@@ -228,6 +228,7 @@ function escapeHtml(value) {
 function sanitizeMediaUrl(raw) {
   const clean = String(raw || "").trim();
   if (!clean) return "";
+  if (clean.startsWith("//")) return "";
   if (
     /^https?:\/\//i.test(clean) ||
     clean.startsWith("/") ||
@@ -324,6 +325,7 @@ function resolveReportMedia(report) {
       : "";
 
   const url = directUrl || proxyUrl;
+  const isProxy = Boolean(proxyUrl && !directUrl);
   const kindRaw = String(report?.mediaKind || report?.media_kind || "").toLowerCase();
   const isScreenshot = Boolean(
     report?.screenshotUrl ||
@@ -343,7 +345,7 @@ function resolveReportMedia(report) {
       /\.(mp4|mov|webm|m3u8)(\?|$)/i.test(url) ||
       Boolean(report?.videoUrl || report?.video_url || report?.videoKey || report?.video_key));
 
-  return { url, key, isVideo, isScreenshot };
+  return { url, proxyUrl, isProxy, key, isVideo, isScreenshot };
 }
 
 function buildActionPayload({ item, action, durationHours, reason, liftRestriction }) {
@@ -412,6 +414,64 @@ export async function renderAdminProfilePanel({
   let lightboxUrl = "";
   let inspectModal = null;
   let activeDraftKey = "";
+  let loadSeq = 0;
+
+  // Cache authenticated media blobs keyed by media.url -> { status, objectUrl, error }
+  const mediaCache = new Map();
+
+  const clearMediaCache = () => {
+    for (const entry of mediaCache.values()) {
+      if (entry?.objectUrl) {
+        try {
+          URL.revokeObjectURL(entry.objectUrl);
+        } catch {
+          // Ignore revoke failures
+        }
+      }
+    }
+    mediaCache.clear();
+  };
+
+  const hydrateMedia = async (items) => {
+    const targets = (items || [])
+      .map((r) => resolveReportMedia(r))
+      .filter((m) => m.url && m.isProxy && !mediaCache.has(m.url));
+
+    if (!targets.length) return;
+
+    for (const m of targets) {
+      mediaCache.set(m.url, { status: "loading", objectUrl: "", error: "" });
+    }
+
+    await Promise.all(
+      targets.map(async (m) => {
+        try {
+          const headers = {};
+          if (resolvedToken) headers.Authorization = `Bearer ${resolvedToken}`;
+          const res = await fetch(m.url, { method: "GET", headers });
+          if (!res.ok) {
+            const msg =
+              res.status === 401 || res.status === 403
+                ? `Auth blocked (${res.status})`
+                : res.status === 404
+                  ? "File not found in R2 (404)"
+                  : `Media error (${res.status})`;
+            mediaCache.set(m.url, { status: "error", objectUrl: "", error: msg });
+            return;
+          }
+          const blob = await res.blob();
+          const objectUrl = URL.createObjectURL(blob);
+          mediaCache.set(m.url, { status: "ready", objectUrl, error: "" });
+        } catch {
+          mediaCache.set(m.url, {
+            status: "error",
+            objectUrl: "",
+            error: "Failed to load evidence image"
+          });
+        }
+      })
+    );
+  };
 
   const drafts = new Map();
   const getDraft = (item) => {
@@ -521,6 +581,11 @@ export async function renderAdminProfilePanel({
                                 ? APPEAL_MODERATION_OPTIONS
                                 : REPORT_MODERATION_OPTIONS;
                               const media = resolveReportMedia(r);
+                              const cachedMedia = media.url ? mediaCache.get(media.url) : null;
+                              const effectiveMediaUrl = media.isProxy
+                                ? cachedMedia?.objectUrl || ""
+                                : media.url;
+
                               const draft = getDraft(r);
                               const showDuration = [
                                 "restrict_video",
@@ -561,19 +626,25 @@ export async function renderAdminProfilePanel({
                                 : "";
 
                               const mediaBlock = media.url
-                                ? media.isVideo
-                                  ? `<video src="${escapeHtml(media.url)}" controls preload="metadata" playsinline style="width:100%;max-height:220px;border-radius:10px;background:#000;margin-bottom:8px;"></video>`
-                                  : `
-                                    <div style="margin-bottom:8px;">
-                                      <img
-                                        src="${escapeHtml(media.url)}"
-                                        alt="Report or appeal evidence"
-                                        loading="lazy"
-                                        data-zoom-src="${escapeHtml(media.url)}"
-                                        style="width:100%;max-height:240px;object-fit:contain;border-radius:10px;background:#111827;cursor:zoom-in;"
-                                      />
-                                    </div>
-                                  `
+                                ? media.isProxy && cachedMedia?.status === "loading"
+                                  ? `<div style="font-size:12px;color:#6b7280;background:#f3f4f6;padding:12px;border-radius:10px;margin-bottom:8px;">Loading evidence image...</div>`
+                                  : media.isProxy && cachedMedia?.status === "error"
+                                    ? `<div style="font-size:12px;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;padding:8px 10px;border-radius:8px;margin-bottom:8px;">${escapeHtml(cachedMedia.error || "Unable to load evidence image")}</div>`
+                                    : effectiveMediaUrl
+                                      ? media.isVideo
+                                        ? `<video src="${escapeHtml(effectiveMediaUrl)}" controls preload="metadata" playsinline style="width:100%;max-height:220px;border-radius:10px;background:#000;margin-bottom:8px;"></video>`
+                                        : `
+                                          <div style="margin-bottom:8px;">
+                                            <img
+                                              src="${escapeHtml(effectiveMediaUrl)}"
+                                              alt="Report or appeal evidence"
+                                              loading="lazy"
+                                              data-zoom-src="${escapeHtml(effectiveMediaUrl)}"
+                                              style="width:100%;max-height:240px;object-fit:contain;border-radius:10px;background:#111827;cursor:zoom-in;"
+                                            />
+                                          </div>
+                                        `
+                                      : ""
                                 : isComment || isAppeal
                                   ? ""
                                   : `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:6px 10px;border-radius:8px;margin-bottom:8px;">No screenshot proof attached — prefer Resolve, Dismiss, or a temporary restriction.</div>`;
@@ -962,15 +1033,24 @@ export async function renderAdminProfilePanel({
   };
 
   const load = async () => {
+    const seq = ++loadSeq;
     loading = true;
     error = "";
     paint();
     try {
-      reports = await getAdminReports(activeStatus, resolvedToken, appealFilter);
+      const items = await getAdminReports(activeStatus, resolvedToken, appealFilter);
+      if (seq !== loadSeq) return;
+      clearMediaCache();
+      reports = items;
+      loading = false;
+      paint();
+      await hydrateMedia(items);
+      if (seq !== loadSeq) return;
+      paint();
     } catch (err) {
+      if (seq !== loadSeq) return;
       error = err?.message || "Unable to load items.";
       reports = [];
-    } finally {
       loading = false;
       paint();
     }
