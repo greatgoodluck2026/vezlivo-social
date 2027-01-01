@@ -12,6 +12,16 @@ const trackedAudioContexts = new Set();
 const activeCleanupCallbacks = new Set();
 const videoWatchSeconds = new WeakMap();
 
+function applyCrossOriginForCapture(videoEl, src) {
+  if (!videoEl || !src) return;
+  try {
+    const url = new URL(src, window.location.origin);
+    if (url.origin !== window.location.origin && videoEl.crossOrigin !== "anonymous") {
+      videoEl.crossOrigin = "anonymous";
+    }
+  } catch (_) {}
+}
+
 function ensureReelBufferStyles() {
   if (typeof document === "undefined") return;
   if (document.getElementById("vz-reel-buffer-style")) return;
@@ -181,11 +191,13 @@ function ensureVideoAttached(videoEl, { preload = "metadata" } = {}) {
     videoEl.preload = preload;
   }
   if (currentAttr !== targetSrc) {
+    applyCrossOriginForCapture(videoEl, targetSrc);
     videoEl.setAttribute("src", targetSrc);
     try {
       videoEl.load();
     } catch (_) {}
   } else if (videoEl.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+    applyCrossOriginForCapture(videoEl, targetSrc);
     try {
       videoEl.load();
     } catch (_) {}
@@ -206,6 +218,7 @@ function recoverMediaElement(videoEl) {
   try {
     videoEl.removeAttribute("src");
     videoEl.load();
+    applyCrossOriginForCapture(videoEl, src);
     videoEl.setAttribute("src", src);
     videoEl.preload = "auto";
     videoEl.load();
@@ -222,6 +235,7 @@ function warmVideoHead(videoEl, { preload = "metadata" } = {}) {
   delete videoEl.dataset.vzDetached;
   delete videoEl.dataset.vzErrorRetries;
   if (videoEl.getAttribute("src") !== targetSrc) {
+    applyCrossOriginForCapture(videoEl, targetSrc);
     videoEl.setAttribute("src", targetSrc);
   }
   if (videoEl.preload !== preload) {
