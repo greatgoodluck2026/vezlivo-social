@@ -9,8 +9,28 @@ const commentCache = new Map();
 const expandedReplies = new Set();
 const commentReactions = new Map(); // commentId -> "up" | "down"
 const activeReplyTarget = new Map(); // `${kind}:${id}` -> { id, authorName, authorUid }
+const pendingAttachments = new Map(); // `${kind}:${id}` -> { type: "image" | "sticker", file?: File, previewUrl: string, stickerId?: string, stickerUrl?: string, name?: string }
 
 const QUICK_EMOJIS = ["🥰", "😂", "😄", "😳", "😏", "😅"];
+
+const COMMENT_STICKERS = [
+  { id: "vz-fire", label: "Fire", emoji: "🔥", url: "" },
+  { id: "vz-clap", label: "Clap", emoji: "👏", url: "" },
+  { id: "vz-skull", label: "Skull", emoji: "💀", url: "" },
+  { id: "vz-heart-eyes", label: "Love", emoji: "😍", url: "" },
+  { id: "vz-100", label: "100", emoji: "💯", url: "" },
+  { id: "vz-eyes", label: "Watching", emoji: "👀", url: "" },
+  { id: "vz-salute", label: "Respect", emoji: "🫡", url: "" },
+  { id: "vz-party", label: "Party", emoji: "🥳", url: "" }
+];
+
+const MAX_COMMENT_IMAGE_BYTES = 8 * 1024 * 1024;
+const ALLOWED_COMMENT_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif"
+]);
 
 const THUMB_UP_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3zm3 11h7.28a2 2 0 0 0 1.97-1.66l1.2-7A2 2 0 0 0 18.48 10H14V6.5A2.5 2.5 0 0 0 11.5 4L8.6 10.3A2 2 0 0 0 10 13v8z"/></svg>`;
 const THUMB_DOWN_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 14V3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-3zm-3-11H6.72a2 2 0 0 0-1.97 1.66l-1.2 7A2 2 0 0 0 5.52 14H10v3.5A2.5 2.5 0 0 0 12.5 20l2.9-6.3A2 2 0 0 0 14 11V3z"/></svg>`;
@@ -51,12 +71,54 @@ function dedupeCommentsById(comments = []) {
   const out = [];
   for (const c of Array.isArray(comments) ? comments : []) {
     if (!c || typeof c !== "object") continue;
-    const key = String(c.id || `${c.authorUid || ""}:${c.createdAt || ""}:${c.text || ""}`);
+    const key = String(
+      c.id ||
+        `${c.authorUid || ""}:${c.createdAt || ""}:${c.text || ""}:${c.mediaUrl || c.stickerId || ""}`
+    );
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(c);
   }
   return out;
+}
+
+function resolveMediaUrl(raw) {
+  const url = String(raw || "").trim();
+  if (/^(https?:\/\/|\/|blob:|data:image\/)/i.test(url)) return url;
+  return "";
+}
+
+function resolveCommentMedia(comment) {
+  if (!comment || typeof comment !== "object") return null;
+
+  const stickerId = String(comment.stickerId || comment.sticker_id || "").trim();
+  const stickerUrl = resolveMediaUrl(comment.stickerUrl || comment.sticker_url || "");
+  const stickerMeta = COMMENT_STICKERS.find((s) => s.id === stickerId);
+
+  if (stickerUrl || stickerMeta) {
+    return {
+      kind: "sticker",
+      stickerId: stickerId || stickerMeta?.id || "",
+      url: stickerUrl || stickerMeta?.url || "",
+      emoji: comment.stickerEmoji || stickerMeta?.emoji || "✨",
+      label: stickerMeta?.label || "Sticker"
+    };
+  }
+
+  const mediaType = String(comment.mediaType || comment.media_type || "").toLowerCase();
+  const mediaUrl = resolveMediaUrl(
+    comment.mediaUrl || comment.media_url || comment.imageUrl || comment.image_url || ""
+  );
+
+  if (mediaUrl && (mediaType === "image" || !mediaType)) {
+    return {
+      kind: "image",
+      url: mediaUrl,
+      label: "Comment image"
+    };
+  }
+
+  return null;
 }
 
 function resolveActorName(fallbackUser) {
@@ -273,7 +335,7 @@ function apiBase() {
   }
 }
 
-function authHeaders() {
+function authHeaders({ json = true } = {}) {
   let token = "";
   try {
     token = String(
@@ -281,9 +343,100 @@ function authHeaders() {
     ).trim();
   } catch (_) {}
 
-  const headers = { "Content-Type": "application/json" };
+  const headers = {};
+  if (json) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
+}
+
+function setPendingAttachment(key, nextAttachment) {
+  const prev = pendingAttachments.get(key);
+  if (prev?.previewUrl?.startsWith("blob:") && prev.previewUrl !== nextAttachment?.previewUrl) {
+    try {
+      URL.revokeObjectURL(prev.previewUrl);
+    } catch (_) {}
+  }
+  if (nextAttachment) {
+    pendingAttachments.set(key, nextAttachment);
+  } else {
+    pendingAttachments.delete(key);
+  }
+}
+
+function syncAttachmentPreview(panel) {
+  if (!panel) return;
+  const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
+  const id = String(panel.getAttribute("data-id") || "").trim();
+  const key = `${kind}:${id}`;
+  const attachment = pendingAttachments.get(key);
+  const composer = panel.querySelector(".vz-comments-composer");
+  if (!composer) return;
+
+  let strip = composer.querySelector(".vz-attachment-preview");
+  if (!attachment) {
+    strip?.remove();
+    return;
+  }
+
+  if (!strip) {
+    strip = document.createElement("div");
+    strip.className = "vz-attachment-preview";
+    strip.style.cssText =
+      "display:flex;align-items:center;gap:10px;padding:6px 10px;margin-bottom:6px;border-radius:12px;background:#f3f4f6;border:1px solid #e5e7eb;";
+    const bar = composer.querySelector(".vz-comments-bar");
+    if (bar) composer.insertBefore(strip, bar);
+    else composer.prepend(strip);
+  }
+
+  const thumbHtml =
+    attachment.type === "sticker"
+      ? attachment.stickerUrl
+        ? `<img src="${escapeHtml(attachment.stickerUrl)}" alt="${escapeHtml(attachment.name || "Sticker")}" style="width:44px;height:44px;object-fit:contain;border-radius:8px;" />`
+        : `<span style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;font-size:30px;background:#ffffff;border-radius:8px;">${escapeHtml(attachment.emoji || "✨")}</span>`
+      : `<img src="${escapeHtml(attachment.previewUrl || "")}" alt="${escapeHtml(attachment.name || "Image")}" style="width:52px;height:52px;object-fit:cover;border-radius:8px;border:1px solid #d1d5db;" />`;
+
+  strip.innerHTML = `
+    ${thumbHtml}
+    <div style="flex:1;min-width:0;">
+      <div style="font-size:12px;font-weight:700;color:#111827;">${attachment.type === "sticker" ? "Sticker attached" : "Image attached"}</div>
+      <div style="font-size:11px;color:#6b7280;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(attachment.name || "")}</div>
+    </div>
+    <button type="button" class="vz-attachment-clear" aria-label="Remove attachment" style="border:0;background:#e5e7eb;color:#111827;width:26px;height:26px;border-radius:999px;font-weight:700;cursor:pointer;">✕</button>
+  `;
+}
+
+function toggleStickerDrawer(panel, forceOpen = null) {
+  if (!panel) return;
+  const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
+  if (!drawer) return;
+  const nextOpen =
+    typeof forceOpen === "boolean"
+      ? forceOpen
+      : drawer.style.display !== "grid";
+  drawer.style.display = nextOpen ? "grid" : "none";
+  panel.querySelector(".vz-sticker-toggle-btn")?.classList.toggle("is-active", nextOpen);
+}
+
+function openCommentImageLightbox(url, alt = "Comment image") {
+  if (!url) return;
+  document.getElementById("vz-comment-lightbox")?.remove();
+
+  const overlay = document.createElement("div");
+  overlay.id = "vz-comment-lightbox";
+  overlay.style.cssText =
+    "position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;";
+  overlay.innerHTML = `
+    <button type="button" id="vz-comment-lightbox-close" style="align-self:flex-end;margin-bottom:10px;border:0;background:#ffffff;color:#111827;border-radius:999px;padding:8px 14px;font-weight:700;cursor:pointer;">Close</button>
+    <img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" style="max-width:100%;max-height:82dvh;object-fit:contain;border-radius:12px;" />
+  `;
+
+  const close = () => overlay.remove();
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay || (e.target instanceof Element && e.target.closest("#vz-comment-lightbox-close"))) {
+      close();
+    }
+  });
+  document.body.appendChild(overlay);
 }
 
 function emitCommentsCountSync(kind, id, count, deletedCommentId = "") {
@@ -316,7 +469,7 @@ async function notifyCommentLike({ kind, itemId, commentId, commentAuthorUid, li
   try {
     await fetch(`${base}/comments/like`, {
       method: "POST",
-      headers: authHeaders(),
+      headers: authHeaders({ json: true }),
       body: JSON.stringify({
         kind,
         itemId,
@@ -364,7 +517,7 @@ async function deleteCommentById({ kind, itemId, commentId }) {
 
   const res = await fetch(`${base}/comments/${encodeURIComponent(commentId)}`, {
     method: "DELETE",
-    headers: authHeaders(),
+    headers: authHeaders({ json: true }),
     body: JSON.stringify({ kind, itemId })
   });
   const data = await res.json().catch(() => ({}));
@@ -394,7 +547,7 @@ async function reportCommentById({ kind, itemId, commentId, reportedUid, reason 
 
   const res = await fetch(`${base}/comments/${encodeURIComponent(commentId)}/report`, {
     method: "POST",
-    headers: authHeaders(),
+    headers: authHeaders({ json: true }),
     body: JSON.stringify({ kind, itemId, reportedUid, reason })
   });
   const data = await res.json().catch(() => ({}));
@@ -615,6 +768,39 @@ export function renderPostCommentButton(item) {
   `;
 }
 
+function renderCommentMediaHtml(comment) {
+  const media = resolveCommentMedia(comment);
+  if (!media) return "";
+
+  if (media.kind === "sticker") {
+    if (media.url) {
+      return `
+        <div class="vz-comment-media vz-comment-media--sticker">
+          <img src="${escapeHtml(media.url)}" alt="${escapeHtml(media.label)}" loading="lazy" style="width:88px;height:88px;object-fit:contain;display:block;" />
+        </div>
+      `;
+    }
+    return `
+      <div class="vz-comment-media vz-comment-media--sticker" style="font-size:52px;line-height:1.1;padding:4px 0;">
+        ${escapeHtml(media.emoji)}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="vz-comment-media vz-comment-media--image" style="margin-top:6px;">
+      <img
+        class="vz-comment-image"
+        data-lightbox-url="${escapeHtml(media.url)}"
+        src="${escapeHtml(media.url)}"
+        alt="${escapeHtml(media.label)}"
+        loading="lazy"
+        style="max-width:220px;max-height:240px;border-radius:12px;object-fit:cover;display:block;border:1px solid rgba(15,23,42,0.12);cursor:zoom-in;"
+      />
+    </div>
+  `;
+}
+
 function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {}) {
   const commentId = String(comment.id || "");
   const author = String(comment.authorName || comment.author || "").trim() || "Member";
@@ -624,6 +810,7 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
   const avatarUrl = resolveCommentAvatarUrl(comment);
   const initials = resolveInitials(author);
   const reaction = commentReactions.get(commentId) || "";
+  const mediaHtml = renderCommentMediaHtml(comment);
 
   const avatarHtml = avatarUrl
     ? `<img class="vz-comment-avatar-img" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(author)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span class="vz-comment-avatar-fallback" style="display:none;" aria-hidden="true">${escapeHtml(initials)}</span>`
@@ -642,7 +829,8 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
           <span class="vz-comment-time">· ${escapeHtml(timeLabel)}</span>
           ${isAuthor ? `<span class="vz-comment-author-badge">Author</span>` : ""}
         </div>
-        <div class="vz-comment-text">${escapeHtml(comment.text || "")}</div>
+        ${comment.text ? `<div class="vz-comment-text">${escapeHtml(comment.text)}</div>` : ""}
+        ${mediaHtml}
         <div class="vz-comment-actions">
           <button
             type="button"
@@ -829,7 +1017,53 @@ function buildPanelMarkup({
             ).join("")}
           </div>
 
+          <div
+            class="vz-sticker-drawer"
+            aria-label="Stickers"
+            style="display:none;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:8px;margin-bottom:6px;border-radius:12px;background:#f9fafb;border:1px solid #e5e7eb;"
+          >
+            ${COMMENT_STICKERS.map(
+              (s) => `
+                <button
+                  type="button"
+                  class="vz-sticker-btn"
+                  data-sticker-id="${escapeHtml(s.id)}"
+                  data-sticker-emoji="${escapeHtml(s.emoji)}"
+                  data-sticker-url="${escapeHtml(s.url)}"
+                  data-sticker-label="${escapeHtml(s.label)}"
+                  style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px 4px;border-radius:10px;border:1px solid #e5e7eb;background:#ffffff;cursor:pointer;"
+                >
+                  <span style="font-size:24px;line-height:1;">${escapeHtml(s.emoji)}</span>
+                  <span style="font-size:10px;color:#4b5563;font-weight:600;">${escapeHtml(s.label)}</span>
+                </button>
+              `
+            ).join("")}
+          </div>
+
+          <input
+            type="file"
+            class="vz-comment-image-input"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            style="display:none;"
+          />
+
           <div class="vz-comments-bar comment-form-row">
+            <button
+              type="button"
+              class="vz-comment-media-btn"
+              aria-label="Upload image"
+              title="Upload image"
+              style="border:0;background:#f3f4f6;color:#111827;width:36px;height:36px;border-radius:999px;font-size:16px;flex-shrink:0;cursor:pointer;"
+            >🖼</button>
+
+            <button
+              type="button"
+              class="vz-sticker-toggle-btn"
+              aria-label="Stickers"
+              title="Stickers"
+              style="border:0;background:#f3f4f6;color:#111827;width:36px;height:36px;border-radius:999px;font-size:14px;font-weight:700;flex-shrink:0;cursor:pointer;"
+            >STK</button>
+
             <input
               type="text"
               class="comment-input"
@@ -983,10 +1217,11 @@ function syncSendButtonState(panel) {
   const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
   const submitKey = `${kind}:${itemId}`;
   const isSending = inflightCommentSubmits.has(submitKey);
+  const hasAttachment = pendingAttachments.has(submitKey);
 
   button.disabled = isSending;
   button.setAttribute("aria-busy", isSending ? "true" : "false");
-  button.classList.toggle("is-ready", !isSending && input.value.trim().length > 0);
+  button.classList.toggle("is-ready", !isSending && (input.value.trim().length > 0 || hasAttachment));
 }
 
 function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
@@ -1127,6 +1362,7 @@ function syncPanelAndBadge(kind, id, comments, count) {
     if (list) list.innerHTML = renderCommentRowsHtml(deduped, { ownerUid });
 
     syncReplyBanner(panel);
+    syncAttachmentPreview(panel);
     syncSendButtonState(panel);
   }
 
@@ -1190,6 +1426,7 @@ function openPanel(kind, id, { focusInput = false } = {}) {
   }
 
   syncReplyBanner(panelEl);
+  syncAttachmentPreview(panelEl);
   syncSendButtonState(panelEl);
   setDockedReelClass(panelEl, true);
   attachViewportKeyboardSync(panelEl);
@@ -1218,6 +1455,7 @@ function closePanel(kind, id) {
   const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
   if (input && document.activeElement === input) input.blur();
 
+  toggleStickerDrawer(panelEl, false);
   panelEl.classList.remove("open", "vz-keyboard-open");
   panelEl.setAttribute("aria-hidden", "true");
   panelEl.style.display = "none";
@@ -1239,12 +1477,13 @@ async function submitComment(button) {
   const input = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
   const text = input?.value.trim() || "";
 
-  if (!text || !id) return;
-
   const submitKey = `${kind}:${id}`;
+  const attachment = pendingAttachments.get(submitKey) || null;
+
+  if ((!text && !attachment) || !id) return;
   if (inflightCommentSubmits.has(submitKey)) return;
 
-  const dedupeKey = `${submitKey}:${text}`;
+  const dedupeKey = `${submitKey}:${text}:${attachment?.type || ""}:${attachment?.stickerId || attachment?.name || ""}`;
   const now = Date.now();
   if (now - (recentCommentSubmits.get(dedupeKey) || 0) < 2000) return;
 
@@ -1254,6 +1493,7 @@ async function submitComment(button) {
   inflightCommentSubmits.add(submitKey);
   recentCommentSubmits.set(dedupeKey, now);
   clearComposerNotice(panel);
+  toggleStickerDrawer(panel, false);
   if (input) input.value = "";
   syncSendButtonState(panel);
 
@@ -1267,22 +1507,49 @@ async function submitComment(button) {
     "";
 
   try {
-    const response = await fetch(`${base}/comments`, {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({
-        kind,
-        itemId: id,
-        parentId: replyTarget?.id || null,
-        parentAuthorUid: replyTarget?.authorUid || "",
-        text,
-        authorName: actor.name,
-        authorAvatar: actor.avatar || "",
-        authorUid: actor.uid || "",
-        ownerUid,
-        platform: isNativeApp?.() ? "native" : "web"
-      })
-    });
+    let response;
+    if (attachment?.type === "image" && attachment.file) {
+      const fd = new FormData();
+      fd.append("kind", kind);
+      fd.append("itemId", id);
+      fd.append("parentId", replyTarget?.id || "");
+      fd.append("parentAuthorUid", replyTarget?.authorUid || "");
+      fd.append("text", text);
+      fd.append("mediaType", "image");
+      fd.append("authorName", actor.name);
+      fd.append("authorAvatar", actor.avatar || "");
+      fd.append("authorUid", actor.uid || "");
+      fd.append("ownerUid", ownerUid);
+      fd.append("platform", isNativeApp?.() ? "native" : "web");
+      fd.append("image", attachment.file, attachment.name || "comment-image.jpg");
+
+      response = await fetch(`${base}/comments`, {
+        method: "POST",
+        headers: authHeaders({ json: false }),
+        body: fd
+      });
+    } else {
+      response = await fetch(`${base}/comments`, {
+        method: "POST",
+        headers: authHeaders({ json: true }),
+        body: JSON.stringify({
+          kind,
+          itemId: id,
+          parentId: replyTarget?.id || null,
+          parentAuthorUid: replyTarget?.authorUid || "",
+          text,
+          mediaType: attachment?.type === "sticker" ? "sticker" : null,
+          stickerId: attachment?.type === "sticker" ? attachment.stickerId : null,
+          stickerEmoji: attachment?.type === "sticker" ? attachment.emoji : null,
+          stickerUrl: attachment?.type === "sticker" ? attachment.stickerUrl || null : null,
+          authorName: actor.name,
+          authorAvatar: actor.avatar || "",
+          authorUid: actor.uid || "",
+          ownerUid,
+          platform: isNativeApp?.() ? "native" : "web"
+        })
+      });
+    }
 
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.ok || !data.comment) {
@@ -1301,8 +1568,24 @@ async function submitComment(button) {
       return;
     }
 
+    const fallbackMedia =
+      attachment?.type === "image"
+        ? {
+            mediaType: "image",
+            mediaUrl: data.comment.mediaUrl || data.comment.media_url || attachment.previewUrl || ""
+          }
+        : attachment?.type === "sticker"
+          ? {
+              mediaType: "sticker",
+              stickerId: data.comment.stickerId || data.comment.sticker_id || attachment.stickerId,
+              stickerEmoji: data.comment.stickerEmoji || attachment.emoji,
+              stickerUrl: data.comment.stickerUrl || attachment.stickerUrl || ""
+            }
+          : {};
+
     const savedComment = {
       ...data.comment,
+      ...fallbackMedia,
       parentId: data.comment.parentId ?? replyTarget?.id ?? null,
       authorName: data.comment.authorName || data.comment.author || actor.name,
       author: data.comment.author || data.comment.authorName || actor.name,
@@ -1314,6 +1597,11 @@ async function submitComment(button) {
       expandedReplies.add(String(replyTarget.id));
       activeReplyTarget.delete(submitKey);
     }
+
+    setPendingAttachment(submitKey, null);
+    const fileInput = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".vz-comment-image-input"));
+    if (fileInput) fileInput.value = "";
+    syncAttachmentPreview(panel);
 
     const key = `${kind}:${id}`;
     const previous = commentCache.get(key)?.comments || [];
@@ -1370,6 +1658,78 @@ async function submitComment(button) {
 function handleGlobalCommentClick(event) {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
+
+  const lightboxImg = target.closest(".vz-comment-image[data-lightbox-url]");
+  if (lightboxImg) {
+    event.preventDefault();
+    event.stopPropagation();
+    const url = lightboxImg.getAttribute("data-lightbox-url") || "";
+    openCommentImageLightbox(url, lightboxImg.getAttribute("alt") || "Comment image");
+    return;
+  }
+
+  const mediaBtn = target.closest(".vz-comment-media-btn");
+  if (mediaBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    const panel = /** @type {HTMLElement | null} */ (mediaBtn.closest(".vz-comments-backdrop"));
+    const fileInput = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".vz-comment-image-input"));
+    fileInput?.click();
+    return;
+  }
+
+  const stickerToggle = target.closest(".vz-sticker-toggle-btn");
+  if (stickerToggle) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    const panel = /** @type {HTMLElement | null} */ (stickerToggle.closest(".vz-comments-backdrop"));
+    toggleStickerDrawer(panel);
+    return;
+  }
+
+  const stickerBtn = target.closest(".vz-sticker-btn");
+  if (stickerBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    const panel = /** @type {HTMLElement | null} */ (stickerBtn.closest(".vz-comments-backdrop"));
+    if (!panel) return;
+    const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
+    const id = String(panel.getAttribute("data-id") || "").trim();
+    const key = `${kind}:${id}`;
+
+    clearComposerNotice(panel);
+    setPendingAttachment(key, {
+      type: "sticker",
+      stickerId: stickerBtn.getAttribute("data-sticker-id") || "vz-sticker",
+      emoji: stickerBtn.getAttribute("data-sticker-emoji") || "✨",
+      stickerUrl: stickerBtn.getAttribute("data-sticker-url") || "",
+      previewUrl: stickerBtn.getAttribute("data-sticker-url") || "",
+      name: stickerBtn.getAttribute("data-sticker-label") || "Sticker"
+    });
+    toggleStickerDrawer(panel, false);
+    syncAttachmentPreview(panel);
+    syncSendButtonState(panel);
+    return;
+  }
+
+  const clearAttachmentBtn = target.closest(".vz-attachment-clear");
+  if (clearAttachmentBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    const panel = /** @type {HTMLElement | null} */ (clearAttachmentBtn.closest(".vz-comments-backdrop"));
+    if (!panel) return;
+    const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
+    const id = String(panel.getAttribute("data-id") || "").trim();
+    setPendingAttachment(`${kind}:${id}`, null);
+    const fileInput = /** @type {HTMLInputElement | null} */ (panel.querySelector(".vz-comment-image-input"));
+    if (fileInput) fileInput.value = "";
+    syncAttachmentPreview(panel);
+    syncSendButtonState(panel);
+    return;
+  }
 
   const closeButton = target.closest(".comment-close-btn");
   if (closeButton) {
@@ -1544,7 +1904,7 @@ function bindCommentLongPress() {
       if (event.button !== undefined && event.button !== 0) return;
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
-      if (target.closest(".vz-comment-reply-btn, .vz-vote-btn, .vz-replies-toggle")) return;
+      if (target.closest(".vz-comment-reply-btn, .vz-vote-btn, .vz-replies-toggle, .vz-comment-image")) return;
 
       const row = /** @type {HTMLElement | null} */ (target.closest(".vz-comment-row"));
       const panel = /** @type {HTMLElement | null} */ (row?.closest(".vz-comments-backdrop"));
@@ -1601,6 +1961,9 @@ function ensureHomeCommentsCleanupBound() {
   window.__vzHomeCommentsCleanupBound = true;
 
   window.addEventListener("vezlivo:account-logged-out", () => {
+    for (const key of Array.from(pendingAttachments.keys())) {
+      setPendingAttachment(key, null);
+    }
     document.querySelectorAll(".vz-comments-backdrop.open").forEach((el) => {
       el.classList.remove("open", "vz-keyboard-open");
       el.setAttribute("aria-hidden", "true");
@@ -1623,6 +1986,47 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
     document.addEventListener("click", handleGlobalCommentClick, true);
 
     document.addEventListener(
+      "change",
+      (event) => {
+        const input = event.target instanceof HTMLInputElement ? event.target : null;
+        if (!input?.matches(".vz-comment-image-input")) return;
+        const panel = /** @type {HTMLElement | null} */ (input.closest(".vz-comments-backdrop"));
+        if (!panel) return;
+
+        const file = input.files?.[0] || null;
+        if (!file) return;
+
+        const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
+        const id = String(panel.getAttribute("data-id") || "").trim();
+        const key = `${kind}:${id}`;
+
+        if (!ALLOWED_COMMENT_IMAGE_TYPES.has(file.type)) {
+          input.value = "";
+          showComposerNotice(panel, "Only JPG, PNG, WebP, or GIF images are allowed.");
+          return;
+        }
+        if (file.size > MAX_COMMENT_IMAGE_BYTES) {
+          input.value = "";
+          showComposerNotice(panel, "Image must be 8 MB or smaller.");
+          return;
+        }
+
+        clearComposerNotice(panel);
+        toggleStickerDrawer(panel, false);
+        const previewUrl = URL.createObjectURL(file);
+        setPendingAttachment(key, {
+          type: "image",
+          file,
+          previewUrl,
+          name: file.name
+        });
+        syncAttachmentPreview(panel);
+        syncSendButtonState(panel);
+      },
+      true
+    );
+
+    document.addEventListener(
       "input",
       (event) => {
         const target = event.target instanceof Element ? event.target : null;
@@ -1637,6 +2041,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       if (!target?.matches(".comment-input")) return;
       const panel = target.closest(".vz-comments-backdrop");
       if (!panel) return;
+      toggleStickerDrawer(panel, false);
       applyDockMetricsImmediately(panel);
       setTimeout(() => {
         try {
