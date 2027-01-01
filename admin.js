@@ -240,6 +240,25 @@ function sanitizeMediaUrl(raw) {
   return "";
 }
 
+function isAdminMediaEndpoint(raw = "") {
+  return /(?:^|\/)api\/admin\/media(?:\?|$)/i.test(String(raw || ""));
+}
+
+function extractMediaKeyFromUrl(raw = "") {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  if (clean.startsWith("key:")) return clean.slice(4).trim();
+  try {
+    const parsed = new URL(
+      clean,
+      typeof window !== "undefined" ? window.location.origin : "https://example.invalid"
+    );
+    return String(parsed.searchParams.get("key") || "").trim();
+  } catch {
+    return "";
+  }
+}
+
 function extractCommentText(report) {
   const raw =
     report?.comment_text ??
@@ -304,6 +323,8 @@ function resolveReportMedia(report) {
       report?.video_url
   );
 
+  const keyFromDirect = extractMediaKeyFromUrl(directUrl);
+
   const key = String(
     report?.screenshotKey ||
       report?.screenshot_key ||
@@ -318,14 +339,15 @@ function resolveReportMedia(report) {
       report?.media_key ||
       report?.videoKey ||
       report?.video_key ||
+      (isAdminMediaEndpoint(directUrl) ? keyFromDirect : "") ||
       ""
   )
     .trim()
     .replace(/^(r2|aruto):/i, "")
     .replace(/^\/+/, "");
 
-  const isProxy = Boolean(!directUrl && key);
-  const url = directUrl || (key ? `key:${key}` : "");
+  const isProxy = Boolean(key || isAdminMediaEndpoint(directUrl));
+  const url = key ? `key:${key}` : directUrl;
   const cacheKey = key ? `key:${key}` : directUrl;
 
   const kindRaw = String(report?.mediaKind || report?.media_kind || "").toLowerCase();
@@ -413,7 +435,7 @@ export async function renderAdminProfilePanel({
   let loading = true;
   let error = "";
   let inviteEmail = "";
-  let lightbox = null; // { url, isVideo, label }
+  let lightbox = null; // { url, isVideo, label, loading, error, media }
   let inspectModal = null;
   let activeDraftKey = "";
   let loadSeq = 0;
@@ -435,51 +457,96 @@ export async function renderAdminProfilePanel({
   };
 
   const openProof = async (media) => {
-    if (!media?.url && !media?.key) {
+    const rawUrl = String(media?.url || "").trim();
+    const resolvedKey = String(media?.key || extractMediaKeyFromUrl(rawUrl) || "").trim();
+
+    if (!rawUrl && !resolvedKey) {
       toast("No proof attached.");
       return;
     }
 
-    if (!media.isProxy) {
+    const needsAuthFetch = Boolean(media?.isProxy || isAdminMediaEndpoint(rawUrl));
+
+    if (!needsAuthFetch && rawUrl) {
       lightbox = {
-        url: media.url,
-        isVideo: media.isVideo,
-        label: media.key || "Proof"
+        url: rawUrl,
+        isVideo: Boolean(media?.isVideo),
+        label: resolvedKey || "Proof",
+        loading: false,
+        error: "",
+        media
       };
       paint();
       return;
     }
 
-    const cacheKey = media.cacheKey || `key:${media.key}`;
+    if (!resolvedKey) {
+      const msg = "Missing media key for authenticated proof fetch.";
+      lightbox = {
+        url: "",
+        isVideo: Boolean(media?.isVideo),
+        label: "Proof",
+        loading: false,
+        error: msg,
+        media
+      };
+      toast(msg);
+      paint();
+      return;
+    }
+
+    const cacheKey = media?.cacheKey || `key:${resolvedKey}`;
     const cached = mediaCache.get(cacheKey);
     if (cached?.status === "ready" && cached.objectUrl) {
       lightbox = {
         url: cached.objectUrl,
-        isVideo: media.isVideo,
-        label: media.key || "Proof"
+        isVideo: Boolean(media?.isVideo),
+        label: resolvedKey,
+        loading: false,
+        error: "",
+        media
       };
       paint();
       return;
     }
 
     mediaCache.set(cacheKey, { status: "loading", objectUrl: "", error: "" });
+    lightbox = {
+      url: "",
+      isVideo: Boolean(media?.isVideo),
+      label: resolvedKey,
+      loading: true,
+      error: "",
+      media
+    };
     paint();
 
     try {
       const token = resolveToken(sessionToken);
-      const blob = await fetchAdminMediaBlob(media.key, { token });
+      const blob = await fetchAdminMediaBlob(resolvedKey, { token });
       const objectUrl = URL.createObjectURL(blob);
-      const isVideo = media.isVideo || String(blob.type || "").startsWith("video/");
+      const isVideo = Boolean(media?.isVideo) || String(blob.type || "").startsWith("video/");
       mediaCache.set(cacheKey, { status: "ready", objectUrl, error: "" });
       lightbox = {
         url: objectUrl,
         isVideo,
-        label: media.key || "Proof"
+        label: resolvedKey,
+        loading: false,
+        error: "",
+        media
       };
       paint();
     } catch (err) {
       const msg = err?.message || "Could not load proof.";
       mediaCache.set(cacheKey, { status: "error", objectUrl: "", error: msg });
+      lightbox = {
+        url: "",
+        isVideo: Boolean(media?.isVideo),
+        label: resolvedKey,
+        loading: false,
+        error: msg,
+        media
+      };
       toast(msg);
       paint();
     }
@@ -814,12 +881,23 @@ export async function renderAdminProfilePanel({
               <div data-lightbox style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.88);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;">
                 <div style="width:100%;max-width:720px;display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;color:#fff;font-size:12px;">
                   <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(lightbox.label || "Proof")}</span>
-                  <button type="button" data-close-lightbox style="padding:6px 14px;border-radius:999px;border:0;background:#fff;color:#111827;font-weight:600;cursor:pointer;">Close</button>
+                  <div style="display:flex;gap:8px;">
+                    ${
+                      lightbox.error
+                        ? `<button type="button" data-retry-lightbox style="padding:6px 12px;border-radius:999px;border:1px solid #93c5fd;background:#1d4ed8;color:#fff;font-weight:600;cursor:pointer;">Retry</button>`
+                        : ""
+                    }
+                    <button type="button" data-close-lightbox style="padding:6px 14px;border-radius:999px;border:0;background:#fff;color:#111827;font-weight:600;cursor:pointer;">Close</button>
+                  </div>
                 </div>
                 ${
-                  lightbox.isVideo
-                    ? `<video src="${escapeHtml(lightbox.url)}" controls autoplay playsinline style="max-width:100%;max-height:82vh;border-radius:12px;background:#000;"></video>`
-                    : `<img src="${escapeHtml(lightbox.url)}" alt="Proof" style="max-width:100%;max-height:82vh;object-fit:contain;border-radius:12px;" />`
+                  lightbox.loading
+                    ? `<div style="padding:24px;color:#e5e7eb;font-size:13px;">Loading proof...</div>`
+                    : lightbox.error
+                      ? `<div style="width:100%;max-width:520px;padding:16px;border-radius:12px;background:#2a1018;border:1px solid #fb7185;color:#fecdd3;font-size:13px;white-space:pre-wrap;word-break:break-word;">${escapeHtml(lightbox.error)}</div>`
+                      : lightbox.isVideo
+                        ? `<video src="${escapeHtml(lightbox.url)}" controls autoplay playsinline style="max-width:100%;max-height:82vh;border-radius:12px;background:#000;"></video>`
+                        : `<img src="${escapeHtml(lightbox.url)}" alt="Proof" style="max-width:100%;max-height:82vh;object-fit:contain;border-radius:12px;" />`
                 }
               </div>
             `
@@ -863,6 +941,15 @@ export async function renderAdminProfilePanel({
         const media = item ? resolveReportMedia(item) : null;
         await openProof(media);
       });
+    });
+    container.querySelector("[data-retry-lightbox]")?.addEventListener("click", async () => {
+      const currentMedia = lightbox?.media;
+      if (!currentMedia) return;
+      const key =
+        currentMedia.cacheKey ||
+        `key:${currentMedia.key || extractMediaKeyFromUrl(currentMedia.url)}`;
+      if (key) mediaCache.delete(key);
+      await openProof(currentMedia);
     });
     container.querySelector("[data-close-lightbox]")?.addEventListener("click", () => {
       lightbox = null;
