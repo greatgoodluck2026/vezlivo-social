@@ -118,13 +118,26 @@ function resolveCommentMedia(comment) {
 
   const mediaType = String(comment.mediaType || comment.media_type || "").toLowerCase();
   const mediaUrl = resolveMediaUrl(
-    comment.mediaUrl || comment.media_url || comment.imageUrl || comment.image_url || ""
+    comment.mediaUrl ||
+      comment.media_url ||
+      comment.imageUrl ||
+      comment.image_url ||
+      comment.url ||
+      ""
   );
 
   if (mediaUrl && (mediaType === "image" || !mediaType)) {
     return {
       kind: "image",
       url: mediaUrl,
+      label: "Comment image"
+    };
+  }
+
+  if (mediaType === "image") {
+    return {
+      kind: "image",
+      url: "",
       label: "Comment image"
     };
   }
@@ -1069,15 +1082,28 @@ function renderCommentMediaHtml(comment) {
             src="${escapeHtml(media.url)}"
             alt="${escapeHtml(media.label)}"
             loading="lazy"
-            onerror="console.warn('Comment sticker failed:', this.src); this.closest('.vz-comment-media')?.remove();"
+            onerror="console.warn('Comment sticker failed:', this.src); this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='block';"
             style="width:88px;height:88px;object-fit:contain;border-radius:12px;display:block;"
           />
+          <div style="display:none;font-size:11px;color:#73767d;padding:4px 6px;background:#f4f5f7;border-radius:8px;">
+            Sticker failed to load
+          </div>
         </div>
       `;
     }
     return `
       <div class="vz-comment-media vz-comment-media--sticker" style="font-size:52px;line-height:1.1;padding:4px 0;">
         ${escapeHtml(media.emoji)}
+      </div>
+    `;
+  }
+
+  if (!media.url) {
+    return `
+      <div class="vz-comment-media vz-comment-media--image" style="margin-top:4px;">
+        <div style="font-size:11px;color:#73767d;padding:6px 10px;background:#f4f5f7;border-radius:10px;max-width:240px;">
+          Image attached (missing URL from server)
+        </div>
       </div>
     `;
   }
@@ -1090,9 +1116,12 @@ function renderCommentMediaHtml(comment) {
         src="${escapeHtml(media.url)}"
         alt="${escapeHtml(media.label)}"
         loading="lazy"
-        onerror="console.warn('Comment image failed:', this.src); this.closest('.vz-comment-media')?.remove();"
+        onerror="console.warn('Comment image failed:', this.src); this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='block';"
         style="width:100%;max-width:240px;max-height:240px;border-radius:12px;object-fit:cover;display:block;border:1px solid rgba(22,24,35,0.1);cursor:zoom-in;"
       />
+      <div style="display:none;font-size:11px;color:#73767d;padding:6px 10px;background:#f4f5f7;border-radius:10px;max-width:240px;">
+        Image failed to load
+      </div>
     </div>
   `;
 }
@@ -1884,36 +1913,48 @@ async function submitComment(button) {
         body: fd
       });
 
-      if (response.status === 400 || response.status === 415 || response.status === 422) {
-        const probeData = await response.clone().json().catch(() => null);
-        if (probeData?.error && /itemid/i.test(String(probeData.error))) {
-          uploadedR2Url = await uploadMediaToR2(base, uploadFile, {
-            kind,
-            itemId: id,
-            scope: "comment",
-            authorUid: actor.uid
+      const probeData = await response.clone().json().catch(() => null);
+      const probeUrl = resolveMediaUrl(
+        probeData?.comment?.mediaUrl ||
+          probeData?.comment?.media_url ||
+          probeData?.comment?.imageUrl ||
+          probeData?.comment?.image_url ||
+          ""
+      );
+
+      if (
+        response.status === 400 ||
+        response.status === 415 ||
+        response.status === 422 ||
+        (response.ok && probeData?.ok && probeData?.comment && !probeUrl)
+      ) {
+        uploadedR2Url = await uploadMediaToR2(base, uploadFile, {
+          kind,
+          itemId: id,
+          scope: "comment",
+          authorUid: actor.uid
+        });
+        if (uploadedR2Url) {
+          response = await fetch(`${base}/comments`, {
+            method: "POST",
+            headers: authHeaders({ json: true }),
+            body: JSON.stringify({
+              ...(probeData?.comment?.id ? { commentId: probeData.comment.id } : {}),
+              kind,
+              itemId: id,
+              item_id: id,
+              parentId: replyTarget?.id || null,
+              parentAuthorUid: replyTarget?.authorUid || "",
+              text,
+              mediaType: "image",
+              mediaUrl: uploadedR2Url,
+              authorName: actor.name,
+              authorAvatar: actor.avatar || "",
+              authorUid: actor.uid || "",
+              ownerUid,
+              platform: isNativeApp?.() ? "native" : "web"
+            })
           });
-          if (uploadedR2Url) {
-            response = await fetch(`${base}/comments`, {
-              method: "POST",
-              headers: authHeaders({ json: true }),
-              body: JSON.stringify({
-                kind,
-                itemId: id,
-                item_id: id,
-                parentId: replyTarget?.id || null,
-                parentAuthorUid: replyTarget?.authorUid || "",
-                text,
-                mediaType: "image",
-                mediaUrl: uploadedR2Url,
-                authorName: actor.name,
-                authorAvatar: actor.avatar || "",
-                authorUid: actor.uid || "",
-                ownerUid,
-                platform: isNativeApp?.() ? "native" : "web"
-              })
-            });
-          }
         }
       }
     } else {
@@ -1980,6 +2021,8 @@ async function submitComment(button) {
     const persistedMediaUrl = resolveMediaUrl(
       data.comment.mediaUrl ||
         data.comment.media_url ||
+        data.comment.imageUrl ||
+        data.comment.image_url ||
         uploadedR2Url ||
         ""
     );
