@@ -27,6 +27,8 @@ const COMMENT_STICKERS = [
 const MAX_RECENT_STICKERS = 12;
 const MAX_SAVED_STICKERS = 24;
 const MAX_COMMENT_IMAGE_BYTES = 8 * 1024 * 1024;
+const COMPRESS_IMAGE_THRESHOLD_BYTES = 1.5 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION = 1600;
 const ALLOWED_COMMENT_IMAGE_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -558,6 +560,43 @@ function syncAttachmentPreview(panel) {
     </div>
     <button type="button" class="vz-attachment-clear" aria-label="Remove attachment" style="border:0;background:#e5e7eb;color:#161823;width:26px;height:26px;border-radius:999px;font-weight:700;cursor:pointer;">✕</button>
   `;
+}
+
+async function prepareImageForUpload(file) {
+  if (!file || file.type === "image/gif") return file;
+  if (file.size <= COMPRESS_IMAGE_THRESHOLD_BYTES) return file;
+  if (typeof document === "undefined" || typeof createImageBitmap !== "function") {
+    return file;
+  }
+
+  try {
+    const bitmap = await createImageBitmap(file);
+    const { width, height } = bitmap;
+    const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(width, height));
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      bitmap.close?.();
+      return file;
+    }
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    bitmap.close?.();
+
+    const compressedBlob = await new Promise((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.84)
+    );
+    if (!compressedBlob || compressedBlob.size >= file.size) return file;
+
+    const nextName = (file.name || "comment-image").replace(/\.[^.]+$/, "") + ".jpg";
+    return new File([compressedBlob], nextName, { type: "image/jpeg" });
+  } catch (_) {
+    return file;
+  }
 }
 
 function toggleStickerDrawer(panel, forceOpen = null) {
@@ -1211,10 +1250,8 @@ function buildPanelMarkup({
                   data-id="${escapeHtml(id)}"
                   data-kind="${escapeHtml(kind)}"
                   aria-label="Send comment"
-                  style="width:34px;height:34px;border-radius:999px;border:0;background:#fca5b8;color:#ffffff;font-size:18px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;cursor:pointer;"
-                >
-                  ↑
-                </button>
+                  style="min-width:64px;height:34px;padding:0 14px;border-radius:999px;border:0;background:#fef08a;color:#161823;font-size:12px;font-weight:800;letter-spacing:0.06em;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;cursor:pointer;"
+                >SEND</button>
               </div>
 
               <div class="vz-composer-toolbar" style="display:flex;align-items:center;gap:18px;padding:0 4px;">
@@ -1424,8 +1461,10 @@ function syncSendButtonState(panel) {
 
   button.disabled = isSending;
   button.setAttribute("aria-busy", isSending ? "true" : "false");
+  button.textContent = isSending ? "..." : "SEND";
   button.classList.toggle("is-ready", isReady);
-  button.style.background = isReady ? "#fe2c55" : "#fca5b8";
+  button.style.background = isReady ? "#facc15" : "#fef08a";
+  button.style.color = "#161823";
 }
 
 function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
@@ -1713,6 +1752,7 @@ async function submitComment(button) {
   try {
     let response;
     if (attachment?.type === "image" && attachment.file) {
+      const uploadFile = await prepareImageForUpload(attachment.file);
       const fd = new FormData();
       fd.append("kind", kind);
       fd.append("itemId", id);
@@ -1725,7 +1765,7 @@ async function submitComment(button) {
       fd.append("authorUid", actor.uid || "");
       fd.append("ownerUid", ownerUid);
       fd.append("platform", isNativeApp?.() ? "native" : "web");
-      fd.append("image", attachment.file, attachment.name || "comment-image.jpg");
+      fd.append("image", uploadFile, uploadFile.name || "comment-image.jpg");
 
       response = await fetch(`${base}/comments`, {
         method: "POST",
@@ -1762,7 +1802,7 @@ async function submitComment(button) {
       const errMsg =
         data?.code === "COMMENT_MUTED"
           ? data.error || "Your account is temporarily muted from commenting."
-          : data?.error || "Could not post comment.";
+          : data?.error || `Upload failed (${response.status}) — could not post comment.`;
       showComposerNotice(panel, errMsg);
       window.dispatchEvent(
         new CustomEvent("vezlivo:comments-error", {
@@ -1846,7 +1886,8 @@ async function submitComment(button) {
   } catch (error) {
     recentCommentSubmits.delete(dedupeKey);
     if (input && !input.value) input.value = text;
-    showComposerNotice(panel, "Network error — please try again.");
+    const detail = error instanceof Error && error.message ? ` (${error.message})` : "";
+    showComposerNotice(panel, `Network error — please try again.${detail}`);
     console.error("Vezlivo comment submission error:", error);
     window.dispatchEvent(
       new CustomEvent("vezlivo:comments-error", {
