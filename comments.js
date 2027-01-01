@@ -44,6 +44,7 @@ const STICKER_ICON_SVG = `<svg viewBox="0 0 24 24" width="22" height="22" fill="
 const MENTION_ICON_SVG = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>`;
 
 const inflightCommentSubmits = new Set();
+const inflightDeletes = new Set();
 const recentCommentSubmits = new Map();
 
 // Backend sticker hydration state (keyed by viewer uid or "guest")
@@ -85,13 +86,15 @@ function dedupeCommentsById(comments = []) {
   const out = [];
   for (const c of Array.isArray(comments) ? comments : []) {
     if (!c || typeof c !== "object") continue;
+    const normalizedParent = String(c.parentId ?? c.parent_id ?? "").trim() || null;
+    const normalized = { ...c, parentId: normalizedParent };
     const key = String(
-      c.id ||
-        `${c.authorUid || ""}:${c.createdAt || ""}:${c.text || ""}:${c.mediaUrl || c.stickerId || ""}`
+      normalized.id ||
+        `${normalized.authorUid || ""}:${normalized.createdAt || ""}:${normalized.text || ""}:${normalized.mediaUrl || normalized.stickerId || ""}`
     );
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(c);
+    out.push(normalized);
   }
   return out;
 }
@@ -117,7 +120,7 @@ function resolveCommentMedia(comment) {
       kind: "sticker",
       stickerId: stickerId || stickerMeta?.id || "",
       url: stickerUrl || stickerMeta?.url || "",
-      emoji: comment.stickerEmoji || stickerMeta?.emoji || "✨",
+      emoji: comment.stickerEmoji || comment.sticker_emoji || stickerMeta?.emoji || "✨",
       label: stickerMeta?.label || "Sticker"
     };
   }
@@ -177,6 +180,7 @@ function resolveActorName(fallbackUser) {
 function resolveCommentAvatarUrl(comment) {
   const raw =
     comment?.authorAvatar ||
+    comment?.author_avatar ||
     comment?.avatarUrl ||
     comment?.avatar_url ||
     comment?.avatar ||
@@ -885,8 +889,7 @@ function openCreateStickerSheet(panel) {
 
   document.body.appendChild(backdrop);
 
-  // Expose helper so file picker can load straight into the cropper if open
-  backdrop._loadCropFile = (file) => {
+  /** @type {any} */ (backdrop)._loadCropFile = (file) => {
     if (createStickerDraft?.objectUrl?.startsWith("blob:")) {
       try {
         URL.revokeObjectURL(createStickerDraft.objectUrl);
@@ -903,9 +906,7 @@ function resolveComposerPlaceholder(ownerUid, fallbackUser) {
   const actor = resolveActorProfile(fallbackUser);
   const cleanOwnerUid = String(ownerUid || "").trim();
   const isOwner = Boolean(cleanOwnerUid && actor.uid && cleanOwnerUid === actor.uid);
-  return isOwner
-    ? `Add another comment as ${actor.name}...`
-    : `Add comment...`;
+  return isOwner ? `Add another comment as ${actor.name}...` : "Add comment...";
 }
 
 function formatRelativeTime(createdAt) {
@@ -1032,8 +1033,7 @@ function resolveItemId(panel, button) {
   if (match?.[1]) return match[1].trim();
 
   const docked = document.querySelector(".vz-active-reel-docked");
-  const fromDocked = String(docked?.getAttribute("data-id") || "").trim();
-  return fromDocked;
+  return String(docked?.getAttribute("data-id") || "").trim();
 }
 
 function setPendingAttachment(key, nextAttachment) {
@@ -1295,7 +1295,7 @@ function removeCommentTree(comments = [], targetId) {
     added = false;
     for (const c of comments) {
       const id = String(c?.id || "");
-      const parentId = String(c?.parentId || "");
+      const parentId = String(c?.parentId ?? c?.parent_id ?? "");
       if (id && parentId && toRemove.has(parentId) && !toRemove.has(id)) {
         toRemove.add(id);
         added = true;
@@ -1311,36 +1311,44 @@ async function deleteCommentById({ kind, itemId, commentId }) {
   const base = apiBase();
   if (!base || !itemId || !commentId) return;
 
-  const key = `${kind}:${itemId}`;
-  const cached = commentCache.get(key);
-  const prevComments = cached?.comments || [];
-  const prevCount =
-    typeof cached?.count === "number" ? cached.count : prevComments.length;
+  const deleteKey = `${kind}:${itemId}:${commentId}`;
+  if (inflightDeletes.has(deleteKey)) return;
+  inflightDeletes.add(deleteKey);
 
-  const res = await fetch(`${base}/comments/${encodeURIComponent(commentId)}`, {
-    method: "DELETE",
-    headers: authHeaders({ json: true }),
-    body: JSON.stringify({ kind, itemId })
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.ok === false) {
-    throw new Error(data.error || "Could not delete comment");
+  try {
+    const key = `${kind}:${itemId}`;
+    const cached = commentCache.get(key);
+    const prevComments = cached?.comments || [];
+    const prevCount =
+      typeof cached?.count === "number" ? cached.count : prevComments.length;
+
+    const res = await fetch(`${base}/comments/${encodeURIComponent(commentId)}`, {
+      method: "DELETE",
+      headers: authHeaders({ json: true }),
+      body: JSON.stringify({ kind, itemId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || "Could not delete comment");
+    }
+
+    const { next, removed } = removeCommentTree(prevComments, commentId);
+    const nextCount =
+      typeof data.count === "number"
+        ? Math.max(0, data.count)
+        : Math.max(0, prevCount - Math.max(1, removed));
+
+    syncPanelAndBadge(kind, itemId, next, nextCount);
+    emitCommentsCountSync(kind, itemId, nextCount, commentId);
+
+    latestCommentBinding.mutateItem?.(kind, itemId, (item) => ({
+      ...item,
+      commentsCount: nextCount,
+      commentsList: next
+    }));
+  } finally {
+    inflightDeletes.delete(deleteKey);
   }
-
-  const { next, removed } = removeCommentTree(prevComments, commentId);
-  const nextCount =
-    typeof data.count === "number"
-      ? Math.max(0, data.count)
-      : Math.max(0, prevCount - Math.max(1, removed));
-
-  syncPanelAndBadge(kind, itemId, next, nextCount);
-  emitCommentsCountSync(kind, itemId, nextCount, commentId);
-
-  latestCommentBinding.mutateItem?.(kind, itemId, (item) => ({
-    ...item,
-    commentsCount: nextCount,
-    commentsList: next
-  }));
 }
 
 async function reportCommentById({ kind, itemId, commentId, reportedUid, reason }) {
@@ -1463,7 +1471,8 @@ function openCommentActionSheet(panel, rowEl) {
           panel,
           res?.duplicate
             ? "You already reported this comment."
-            : res?.message || "Comment reported for moderation review."
+            : res?.message || "Comment reported for moderation review.",
+          { tone: "success" }
         );
         closeSheet();
       } catch (err) {
@@ -1715,7 +1724,7 @@ function renderCommentRowsHtml(comments = [], { ownerUid = "" } = {}) {
   const repliesByParent = new Map();
 
   for (const comment of deduped) {
-    const parentId = String(comment.parentId || "").trim();
+    const parentId = String(comment.parentId ?? comment.parent_id ?? "").trim();
     if (parentId) {
       const bucket = repliesByParent.get(parentId) || [];
       bucket.push(comment);
@@ -2360,7 +2369,8 @@ function closePanel(kind, id) {
 }
 
 async function submitComment(button) {
-  const panel = /** @type {HTMLElement | null} */ (button.closest(".vz-comments-backdrop")) ||
+  const panel =
+    /** @type {HTMLElement | null} */ (button.closest(".vz-comments-backdrop")) ||
     findCommentPanel(
       getActiveRootEl(),
       button.getAttribute("data-kind") === "video" ? "video" : "post",
@@ -2571,10 +2581,11 @@ async function submitComment(button) {
     const savedComment = {
       ...data.comment,
       ...fallbackMedia,
-      parentId: data.comment.parentId ?? replyTarget?.id ?? null,
+      parentId: data.comment.parentId ?? data.comment.parent_id ?? replyTarget?.id ?? null,
       authorName: data.comment.authorName || data.comment.author || actor.name,
       author: data.comment.author || data.comment.authorName || actor.name,
-      authorAvatar: data.comment.authorAvatar || data.comment.avatarUrl || actor.avatar || "",
+      authorAvatar:
+        data.comment.authorAvatar || data.comment.author_avatar || data.comment.avatarUrl || actor.avatar || "",
       authorUid: data.comment.authorUid || data.comment.uid || actor.uid || ""
     };
 
@@ -3078,6 +3089,7 @@ function ensureHomeCommentsCleanupBound() {
 
   window.addEventListener("vezlivo:account-logged-out", () => {
     stickerHydrationState.clear();
+    activeReplyTarget.clear();
     closeCreateStickerSheet();
     for (const key of Array.from(pendingAttachments.keys())) {
       setPendingAttachment(key, null);
@@ -3139,7 +3151,6 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
           const id = resolveItemId(panel, null);
           const key = `${kind}:${id}`;
 
-          // Route into the Create Sticker crop sheet if open; otherwise attach directly WITHOUT auto-saving to Saved
           const cropSheet = /** @type {any} */ (document.getElementById("vz-create-sticker-sheet"));
           if (cropSheet && typeof cropSheet._loadCropFile === "function") {
             cropSheet._loadCropFile(file);
