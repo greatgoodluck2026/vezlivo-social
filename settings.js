@@ -330,23 +330,35 @@ function resolveUserUid(user) {
 
 function getAppealForStrike(record, appeals = []) {
   const recId = String(record?.id ?? record?.recordId ?? record?.record_id ?? "").trim();
-  const recTarget = String(record?.targetId ?? record?.target_id ?? "").trim();
+  const recTargetType = String(record?.targetType ?? record?.target_type ?? "").trim().toLowerCase();
+  const recTargetId = String(record?.targetId ?? record?.target_id ?? "").trim();
 
-  return (
-    appeals.find((a) => {
+  if (!Array.isArray(appeals) || !appeals.length) return null;
+
+  if (recId) {
+    const byRecord = appeals.find((a) => {
       const aRecId = String(a?.recordId ?? a?.record_id ?? "").trim();
-      return recId && aRecId === recId;
-    }) ||
-    appeals.find((a) => {
-      const aTarget = String(a?.targetId ?? a?.target_id ?? "").trim();
-      return recId && aTarget === recId;
-    }) ||
-    appeals.find((a) => {
-      const aTarget = String(a?.targetId ?? a?.target_id ?? "").trim();
-      return recTarget && aTarget === recTarget;
-    }) ||
-    null
-  );
+      return aRecId && aRecId === recId;
+    });
+    if (byRecord) return byRecord;
+  }
+
+  if (recTargetId) {
+    return (
+      appeals.find((a) => {
+        const aTargetType = String(a?.targetType ?? a?.target_type ?? "").trim().toLowerCase();
+        const aTargetId = String(a?.targetId ?? a?.target_id ?? "").trim();
+        const aRecId = String(a?.recordId ?? a?.record_id ?? "").trim();
+        return (
+          !aRecId &&
+          aTargetId === recTargetId &&
+          (!recTargetType || !aTargetType || aTargetType === recTargetType)
+        );
+      }) || null
+    );
+  }
+
+  return null;
 }
 
 function normalizeModerationRecord(raw, user) {
@@ -552,9 +564,10 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
           const commentText = rec.commentText || rec.comment_text || "";
           const createdAt = rec.createdAt || rec.created_at;
           const expiresAt = rec.expiresAt || rec.expires_at;
-          const recId = String(rec.id ?? rec.recordId ?? rec.record_id ?? idx);
+          const rawRecId = String(rec.id ?? rec.recordId ?? rec.record_id ?? "").trim();
+          const recId = rawRecId || `row-${idx}`;
           const recTargetType = String(rec.targetType ?? rec.target_type ?? "account");
-          const recTargetId = String(rec.targetId ?? rec.target_id ?? recId);
+          const recTargetId = String(rec.targetId ?? rec.target_id ?? "").trim();
 
           const matchedAppeal = getAppealForStrike(rec, mod.appeals);
           const appealStatus = String(matchedAppeal?.status || "").toLowerCase();
@@ -570,7 +583,7 @@ function renderSafetyStandardsCenter(mod, user, appealState) {
             appealActionHtml = `
               <button
                 type="button"
-                data-appeal-strike="${escapeHtml(recId)}"
+                data-appeal-strike="${escapeHtml(rawRecId)}"
                 data-target-type="${escapeHtml(recTargetType)}"
                 data-target-id="${escapeHtml(recTargetId)}"
                 data-strike-reason="${escapeHtml(rec.reason || "Safety Violation")}"
