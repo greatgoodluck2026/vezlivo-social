@@ -486,6 +486,22 @@ function findCommentPanel(rootEl, kind, id) {
   return rootEl?.querySelector?.(selector) || document.querySelector(selector) || null;
 }
 
+function resolveItemId(panel, button) {
+  const fromBtn = String(button?.getAttribute("data-id") || "").trim();
+  if (fromBtn) return fromBtn;
+
+  const fromPanel = String(panel?.getAttribute("data-id") || "").trim();
+  if (fromPanel) return fromPanel;
+
+  const domId = String(panel?.id || "").trim();
+  const match = domId.match(/^home-comments-(?:post|video)-(.+)$/);
+  if (match?.[1]) return match[1].trim();
+
+  const docked = document.querySelector(".vz-active-reel-docked");
+  const fromDocked = String(docked?.getAttribute("data-id") || "").trim();
+  return fromDocked;
+}
+
 function apiBase() {
   try {
     return String(getBackendUrl?.() || "").replace(/\/+$/, "");
@@ -525,7 +541,7 @@ function setPendingAttachment(key, nextAttachment) {
 function syncAttachmentPreview(panel) {
   if (!panel) return;
   const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
-  const id = String(panel.getAttribute("data-id") || "").trim();
+  const id = resolveItemId(panel, null);
   const key = `${kind}:${id}`;
   const attachment = pendingAttachments.get(key);
   const composer = panel.querySelector(".vz-comments-composer");
@@ -560,6 +576,32 @@ function syncAttachmentPreview(panel) {
     </div>
     <button type="button" class="vz-attachment-clear" aria-label="Remove attachment" style="border:0;background:#e5e7eb;color:#161823;width:26px;height:26px;border-radius:999px;font-weight:700;cursor:pointer;">✕</button>
   `;
+}
+
+function focusComposerAndOpenKeyboard(panel) {
+  if (!panel) return;
+  toggleStickerDrawer(panel, false);
+  syncAttachmentPreview(panel);
+  syncSendButtonState(panel);
+  applyDockMetricsImmediately(panel);
+
+  const input = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
+  if (!input) return;
+
+  const focusNow = () => {
+    try {
+      input.focus({ preventScroll: true });
+    } catch (_) {
+      input.focus();
+    }
+    try {
+      input.scrollIntoView({ block: "nearest" });
+    } catch (_) {}
+  };
+
+  requestAnimationFrame(focusNow);
+  setTimeout(focusNow, 60);
+  setTimeout(focusNow, 180);
 }
 
 async function prepareImageForUpload(file) {
@@ -597,6 +639,52 @@ async function prepareImageForUpload(file) {
   } catch (_) {
     return file;
   }
+}
+
+async function uploadMediaToR2(base, file, { kind, itemId, scope = "comment", authorUid = "" }) {
+  const endpoints = [
+    `${base}/comments/upload`,
+    `${base}/upload/comment`,
+    `${base}/upload`
+  ];
+
+  for (const endpoint of endpoints) {
+    try {
+      const fd = new FormData();
+      fd.append("kind", kind);
+      fd.append("itemId", itemId);
+      fd.append("item_id", itemId);
+      fd.append("scope", scope);
+      if (authorUid) {
+        fd.append("authorUid", authorUid);
+        fd.append("uid", authorUid);
+      }
+      fd.append("file", file, file.name || `${scope}.jpg`);
+      fd.append("image", file, file.name || `${scope}.jpg`);
+
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: authHeaders({ json: false }),
+        body: fd
+      });
+      if (!res.ok) continue;
+
+      const data = await res.json().catch(() => null);
+      const url = resolveMediaUrl(
+        data?.url ||
+          data?.mediaUrl ||
+          data?.media_url ||
+          data?.imageUrl ||
+          data?.image_url ||
+          data?.publicUrl ||
+          data?.keyUrl ||
+          ""
+      );
+      if (url) return url;
+    } catch (_) {}
+  }
+
+  return "";
 }
 
 function toggleStickerDrawer(panel, forceOpen = null) {
@@ -779,7 +867,7 @@ function openCommentActionSheet(panel, rowEl) {
   document.getElementById("vz-comment-action-sheet")?.remove();
 
   const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
-  const itemId = String(panel.getAttribute("data-id") || "").trim();
+  const itemId = resolveItemId(panel, null);
   const ownerUid = String(panel.getAttribute("data-owner-uid") || "").trim();
   const commentId = String(rowEl.getAttribute("data-comment-id") || "").trim();
   const authorUid = String(rowEl.getAttribute("data-author-uid") || "").trim();
@@ -1122,7 +1210,7 @@ function renderCommentRowsHtml(comments = [], { ownerUid = "" } = {}) {
 function syncReplyBanner(panel) {
   if (!panel) return;
   const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
-  const id = String(panel.getAttribute("data-id") || "").trim();
+  const id = resolveItemId(panel, null);
   const ownerUid = String(panel.getAttribute("data-owner-uid") || "").trim();
   const key = `${kind}:${id}`;
   const target = activeReplyTarget.get(key);
@@ -1437,7 +1525,7 @@ function setDockedReelClass(panel, active) {
     el.classList.remove("vz-active-reel-docked");
   });
   if (!active || !panel) return;
-  const itemId = panel.getAttribute("data-id");
+  const itemId = resolveItemId(panel, null);
   const kind = panel.getAttribute("data-kind");
   if (kind !== "video" || !itemId) return;
   const reelCard = findReelCardById(itemId);
@@ -1452,7 +1540,7 @@ function syncSendButtonState(panel) {
   const button = /** @type {HTMLButtonElement | null} */ (panel.querySelector(".comment-send-btn"));
   if (!input || !button) return;
 
-  const itemId = String(panel.getAttribute("data-id") || "").trim();
+  const itemId = resolveItemId(panel, button);
   const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
   const submitKey = `${kind}:${itemId}`;
   const isSending = inflightCommentSubmits.has(submitKey);
@@ -1691,7 +1779,7 @@ function closePanel(kind, id) {
   if (!panel) return;
 
   const panelEl = /** @type {HTMLElement} */ (panel);
-  const panelId = panelEl.getAttribute("data-id");
+  const panelId = resolveItemId(panelEl, null);
   const panelKind = panelEl.getAttribute("data-kind");
   const anchorCard = panelKind === "video" ? findReelCardById(panelId) : null;
 
@@ -1714,16 +1802,26 @@ function closePanel(kind, id) {
 }
 
 async function submitComment(button) {
-  const id = String(button.getAttribute("data-id") || "").trim();
-  const kind = button.getAttribute("data-kind") === "video" ? "video" : "post";
-  const panel = findCommentPanel(getActiveRootEl(), kind, id);
+  const panel = /** @type {HTMLElement | null} */ (button.closest(".vz-comments-backdrop")) ||
+    findCommentPanel(
+      getActiveRootEl(),
+      button.getAttribute("data-kind") === "video" ? "video" : "post",
+      button.getAttribute("data-id") || ""
+    );
+  const kind = (button.getAttribute("data-kind") || panel?.getAttribute("data-kind")) === "video"
+    ? "video"
+    : "post";
+  const id = resolveItemId(panel, button);
   const input = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
   const text = input?.value.trim() || "";
 
   const submitKey = `${kind}:${id}`;
   const attachment = pendingAttachments.get(submitKey) || null;
 
-  if ((!text && !attachment) || !id) return;
+  if ((!text && !attachment) || !id) {
+    if (!id) showComposerNotice(panel, "Could not resolve item ID for this comment.");
+    return;
+  }
   if (inflightCommentSubmits.has(submitKey)) return;
 
   const dedupeKey = `${submitKey}:${text}:${attachment?.type || ""}:${attachment?.stickerId || attachment?.name || ""}`;
@@ -1751,11 +1849,14 @@ async function submitComment(button) {
 
   try {
     let response;
+    let uploadedR2Url = "";
+
     if (attachment?.type === "image" && attachment.file) {
       const uploadFile = await prepareImageForUpload(attachment.file);
       const fd = new FormData();
       fd.append("kind", kind);
       fd.append("itemId", id);
+      fd.append("item_id", id);
       fd.append("parentId", replyTarget?.id || "");
       fd.append("parentAuthorUid", replyTarget?.authorUid || "");
       fd.append("text", text);
@@ -1772,20 +1873,74 @@ async function submitComment(button) {
         headers: authHeaders({ json: false }),
         body: fd
       });
+
+      if (response.status === 400 || response.status === 415 || response.status === 422) {
+        const probeData = await response.clone().json().catch(() => null);
+        if (probeData?.error && /itemid/i.test(String(probeData.error))) {
+          uploadedR2Url = await uploadMediaToR2(base, uploadFile, {
+            kind,
+            itemId: id,
+            scope: "comment",
+            authorUid: actor.uid
+          });
+          if (uploadedR2Url) {
+            response = await fetch(`${base}/comments`, {
+              method: "POST",
+              headers: authHeaders({ json: true }),
+              body: JSON.stringify({
+                kind,
+                itemId: id,
+                item_id: id,
+                parentId: replyTarget?.id || null,
+                parentAuthorUid: replyTarget?.authorUid || "",
+                text,
+                mediaType: "image",
+                mediaUrl: uploadedR2Url,
+                authorName: actor.name,
+                authorAvatar: actor.avatar || "",
+                authorUid: actor.uid || "",
+                ownerUid,
+                platform: isNativeApp?.() ? "native" : "web"
+              })
+            });
+          }
+        }
+      }
     } else {
+      const stickerFile =
+        attachment?.type === "sticker" && attachment.stickerUrl?.startsWith("data:image/")
+          ? await (await fetch(attachment.stickerUrl)).blob().catch(() => null)
+          : null;
+
+      if (stickerFile) {
+        const stFile = new File([stickerFile], `${attachment.name || "sticker"}.png`, {
+          type: stickerFile.type || "image/png"
+        });
+        uploadedR2Url = await uploadMediaToR2(base, stFile, {
+          kind,
+          itemId: id,
+          scope: "sticker",
+          authorUid: actor.uid
+        });
+      }
+
       response = await fetch(`${base}/comments`, {
         method: "POST",
         headers: authHeaders({ json: true }),
         body: JSON.stringify({
           kind,
           itemId: id,
+          item_id: id,
           parentId: replyTarget?.id || null,
           parentAuthorUid: replyTarget?.authorUid || "",
           text,
           mediaType: attachment?.type === "sticker" ? "sticker" : null,
           stickerId: attachment?.type === "sticker" ? attachment.stickerId : null,
           stickerEmoji: attachment?.type === "sticker" ? attachment.emoji : null,
-          stickerUrl: attachment?.type === "sticker" ? attachment.stickerUrl || null : null,
+          stickerUrl:
+            attachment?.type === "sticker"
+              ? uploadedR2Url || (attachment.stickerUrl?.startsWith("http") ? attachment.stickerUrl : null)
+              : null,
           authorName: actor.name,
           authorAvatar: actor.avatar || "",
           authorUid: actor.uid || "",
@@ -1816,14 +1971,24 @@ async function submitComment(button) {
       attachment?.type === "image"
         ? {
             mediaType: "image",
-            mediaUrl: data.comment.mediaUrl || data.comment.media_url || attachment.previewUrl || ""
+            mediaUrl:
+              data.comment.mediaUrl ||
+              data.comment.media_url ||
+              uploadedR2Url ||
+              attachment.previewUrl ||
+              ""
           }
         : attachment?.type === "sticker"
           ? {
               mediaType: "sticker",
               stickerId: data.comment.stickerId || data.comment.sticker_id || attachment.stickerId,
               stickerEmoji: data.comment.stickerEmoji || attachment.emoji,
-              stickerUrl: data.comment.stickerUrl || attachment.stickerUrl || ""
+              stickerUrl:
+                data.comment.stickerUrl ||
+                data.comment.sticker_url ||
+                uploadedR2Url ||
+                attachment.stickerUrl ||
+                ""
             }
           : {};
 
@@ -1976,7 +2141,7 @@ function handleGlobalCommentClick(event) {
     const panel = /** @type {HTMLElement | null} */ (stickerBtn.closest(".vz-comments-backdrop"));
     if (!panel) return;
     const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
-    const id = String(panel.getAttribute("data-id") || "").trim();
+    const id = resolveItemId(panel, null);
     const key = `${kind}:${id}`;
 
     const stickerPayload = {
@@ -1996,9 +2161,7 @@ function handleGlobalCommentClick(event) {
       previewUrl: stickerPayload.url,
       name: stickerPayload.label
     });
-    toggleStickerDrawer(panel, false);
-    syncAttachmentPreview(panel);
-    syncSendButtonState(panel);
+    focusComposerAndOpenKeyboard(panel);
     return;
   }
 
@@ -2009,7 +2172,7 @@ function handleGlobalCommentClick(event) {
     const panel = /** @type {HTMLElement | null} */ (clearAttachmentBtn.closest(".vz-comments-backdrop"));
     if (!panel) return;
     const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
-    const id = String(panel.getAttribute("data-id") || "").trim();
+    const id = resolveItemId(panel, null);
     setPendingAttachment(`${kind}:${id}`, null);
     const fileInput = /** @type {HTMLInputElement | null} */ (panel.querySelector(".vz-comment-image-input"));
     if (fileInput) fileInput.value = "";
@@ -2051,7 +2214,7 @@ function handleGlobalCommentClick(event) {
     const panel = /** @type {HTMLElement | null} */ (repliesToggle.closest(".vz-comments-backdrop"));
     if (panel) {
       const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
-      const id = String(panel.getAttribute("data-id") || "");
+      const id = resolveItemId(panel, null);
       const cached = commentCache.get(`${kind}:${id}`);
       if (cached) syncPanelAndBadge(kind, id, cached.comments, cached.count);
     }
@@ -2065,7 +2228,7 @@ function handleGlobalCommentClick(event) {
     const panel = /** @type {HTMLElement | null} */ (replyBtn.closest(".vz-comments-backdrop"));
     if (!panel) return;
     const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
-    const id = String(panel.getAttribute("data-id") || "");
+    const id = resolveItemId(panel, null);
     activeReplyTarget.set(`${kind}:${id}`, {
       id: String(replyBtn.getAttribute("data-comment-id") || ""),
       authorName: String(replyBtn.getAttribute("data-author") || "Member"),
@@ -2084,7 +2247,7 @@ function handleGlobalCommentClick(event) {
     const panel = /** @type {HTMLElement | null} */ (replyCancel.closest(".vz-comments-backdrop"));
     if (!panel) return;
     const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
-    const id = String(panel.getAttribute("data-id") || "");
+    const id = resolveItemId(panel, null);
     activeReplyTarget.delete(`${kind}:${id}`);
     syncReplyBanner(panel);
     return;
@@ -2113,7 +2276,7 @@ function handleGlobalCommentClick(event) {
     if (vote === "up") {
       const panel = /** @type {HTMLElement | null} */ (voteBtn.closest(".vz-comments-backdrop"));
       const kind = panel?.getAttribute("data-kind") === "post" ? "post" : "video";
-      const itemId = String(panel?.getAttribute("data-id") || "").trim();
+      const itemId = resolveItemId(panel, null);
       const commentAuthorUid = String(
         voteBtn.getAttribute("data-author-uid") ||
           row?.getAttribute("data-author-uid") ||
@@ -2294,19 +2457,57 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
             return;
           }
 
+          const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
+          const id = resolveItemId(panel, null);
+          const key = `${kind}:${id}`;
+          const actor = resolveActorProfile(latestCommentBinding.options?.currentUser);
+          const base = apiBase();
+
           const reader = new FileReader();
-          reader.onload = () => {
+          reader.onload = async () => {
             const dataUrl = typeof reader.result === "string" ? reader.result : "";
             if (!dataUrl) return;
+            const stickerId = `vz-custom-${Date.now()}`;
+            const label = (file.name || "Custom").replace(/\.[^.]+$/, "").slice(0, 14);
             const customSticker = {
-              id: `vz-custom-${Date.now()}`,
-              label: (file.name || "Custom").replace(/\.[^.]+$/, "").slice(0, 14),
+              id: stickerId,
+              label,
               emoji: "",
               url: dataUrl
             };
             addSavedSticker(customSticker);
-            setStickerDrawerTab(panel, "saved");
+            recordRecentSticker(customSticker);
+
+            setPendingAttachment(key, {
+              type: "sticker",
+              stickerId,
+              emoji: "",
+              stickerUrl: dataUrl,
+              previewUrl: dataUrl,
+              name: label
+            });
             clearComposerNotice(panel);
+            focusComposerAndOpenKeyboard(panel);
+
+            if (base) {
+              const uploaded = await prepareImageForUpload(file);
+              const r2Url = await uploadMediaToR2(base, uploaded, {
+                kind,
+                itemId: id,
+                scope: "sticker",
+                authorUid: actor.uid
+              });
+              if (r2Url) {
+                const r2Sticker = { ...customSticker, url: r2Url };
+                addSavedSticker(r2Sticker);
+                recordRecentSticker(r2Sticker);
+                const cur = pendingAttachments.get(key);
+                if (cur?.stickerId === stickerId) {
+                  setPendingAttachment(key, { ...cur, stickerUrl: r2Url, previewUrl: r2Url });
+                  syncAttachmentPreview(panel);
+                }
+              }
+            }
           };
           reader.readAsDataURL(file);
           input.value = "";
@@ -2321,7 +2522,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
         if (!file) return;
 
         const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
-        const id = String(panel.getAttribute("data-id") || "").trim();
+        const id = resolveItemId(panel, null);
         const key = `${kind}:${id}`;
 
         if (!ALLOWED_COMMENT_IMAGE_TYPES.has(file.type)) {
@@ -2336,7 +2537,6 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
         }
 
         clearComposerNotice(panel);
-        toggleStickerDrawer(panel, false);
         const previewUrl = URL.createObjectURL(file);
         setPendingAttachment(key, {
           type: "image",
@@ -2344,8 +2544,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
           previewUrl,
           name: file.name
         });
-        syncAttachmentPreview(panel);
-        syncSendButtonState(panel);
+        focusComposerAndOpenKeyboard(panel);
       },
       true
     );
