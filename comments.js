@@ -90,10 +90,13 @@ function dedupeCommentsById(comments = []) {
   return out;
 }
 
-function resolveMediaUrl(raw) {
+function resolveMediaUrl(raw, { allowBlob = false } = {}) {
   const url = String(raw || "").trim();
-  if (/^(https?:\/\/|\/|blob:|data:image\/)/i.test(url)) return url;
-  return "";
+  if (!url) return "";
+  if (allowBlob) {
+    return /^(https?:\/\/|\/|blob:|data:image\/)/i.test(url) ? url : "";
+  }
+  return /^(https?:\/\/|\/|data:image\/)/i.test(url) ? url : "";
 }
 
 function resolveCommentMedia(comment) {
@@ -166,11 +169,7 @@ function resolveCommentAvatarUrl(comment) {
     comment?.profile_pic ||
     "";
 
-  const url = String(raw || "").trim();
-  if (/^(https?:\/\/|\/|data:image\/)/i.test(url)) {
-    return url;
-  }
-  return "";
+  return resolveMediaUrl(raw);
 }
 
 function withAvatarCacheBust(url, versionTag) {
@@ -561,12 +560,15 @@ function syncAttachmentPreview(panel) {
     composer.prepend(strip);
   }
 
+  const previewSrc = resolveMediaUrl(attachment.previewUrl || "", { allowBlob: true });
+  const stickerSrc = resolveMediaUrl(attachment.stickerUrl || "", { allowBlob: true });
+
   const thumbHtml =
     attachment.type === "sticker"
-      ? attachment.stickerUrl
-        ? `<img src="${escapeHtml(attachment.stickerUrl)}" alt="${escapeHtml(attachment.name || "Sticker")}" style="width:44px;height:44px;object-fit:contain;border-radius:8px;" />`
+      ? stickerSrc
+        ? `<img src="${escapeHtml(stickerSrc)}" alt="${escapeHtml(attachment.name || "Sticker")}" style="width:44px;height:44px;object-fit:contain;border-radius:8px;" />`
         : `<span style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;font-size:30px;background:#ffffff;border-radius:8px;">${escapeHtml(attachment.emoji || "✨")}</span>`
-      : `<img src="${escapeHtml(attachment.previewUrl || "")}" alt="${escapeHtml(attachment.name || "Image")}" style="width:52px;height:52px;object-fit:cover;border-radius:8px;" />`;
+      : `<img src="${escapeHtml(previewSrc)}" alt="${escapeHtml(attachment.name || "Image")}" style="width:52px;height:52px;object-fit:cover;border-radius:8px;" />`;
 
   strip.innerHTML = `
     ${thumbHtml}
@@ -704,7 +706,8 @@ function toggleStickerDrawer(panel, forceOpen = null) {
 }
 
 function openCommentImageLightbox(url, alt = "Comment image") {
-  if (!url) return;
+  const safeUrl = resolveMediaUrl(url);
+  if (!safeUrl) return;
   document.getElementById("vz-comment-lightbox")?.remove();
 
   const overlay = document.createElement("div");
@@ -713,7 +716,7 @@ function openCommentImageLightbox(url, alt = "Comment image") {
     "position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;";
   overlay.innerHTML = `
     <button type="button" id="vz-comment-lightbox-close" style="align-self:flex-end;margin-bottom:10px;border:0;background:#ffffff;color:#161823;border-radius:999px;padding:8px 14px;font-weight:700;cursor:pointer;">Close</button>
-    <img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" style="max-width:100%;max-height:82dvh;object-fit:contain;border-radius:12px;" />
+    <img src="${escapeHtml(safeUrl)}" alt="${escapeHtml(alt)}" style="max-width:100%;max-height:82dvh;object-fit:contain;border-radius:12px;" />
   `;
 
   const close = () => overlay.remove();
@@ -1061,8 +1064,14 @@ function renderCommentMediaHtml(comment) {
   if (media.kind === "sticker") {
     if (media.url) {
       return `
-        <div class="vz-comment-media vz-comment-media--sticker">
-          <img src="${escapeHtml(media.url)}" alt="${escapeHtml(media.label)}" loading="lazy" style="width:88px;height:88px;object-fit:contain;display:block;" />
+        <div class="vz-comment-media vz-comment-media--sticker" style="margin-top:4px;">
+          <img
+            src="${escapeHtml(media.url)}"
+            alt="${escapeHtml(media.label)}"
+            loading="lazy"
+            onerror="console.warn('Comment sticker failed:', this.src); this.closest('.vz-comment-media')?.remove();"
+            style="width:88px;height:88px;object-fit:contain;border-radius:12px;display:block;"
+          />
         </div>
       `;
     }
@@ -1074,14 +1083,15 @@ function renderCommentMediaHtml(comment) {
   }
 
   return `
-    <div class="vz-comment-media vz-comment-media--image" style="margin-top:6px;">
+    <div class="vz-comment-media vz-comment-media--image" style="margin-top:4px;">
       <img
         class="vz-comment-image"
         data-lightbox-url="${escapeHtml(media.url)}"
         src="${escapeHtml(media.url)}"
         alt="${escapeHtml(media.label)}"
         loading="lazy"
-        style="max-width:220px;max-height:240px;border-radius:12px;object-fit:cover;display:block;border:1px solid rgba(22,24,35,0.1);cursor:zoom-in;"
+        onerror="console.warn('Comment image failed:', this.src); this.closest('.vz-comment-media')?.remove();"
+        style="width:100%;max-width:240px;max-height:240px;border-radius:12px;object-fit:cover;display:block;border:1px solid rgba(22,24,35,0.1);cursor:zoom-in;"
       />
     </div>
   `;
@@ -1115,8 +1125,8 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
           <span class="vz-comment-time">· ${escapeHtml(timeLabel)}</span>
           ${isAuthor ? `<span class="vz-comment-author-badge">Author</span>` : ""}
         </div>
-        ${comment.text ? `<div class="vz-comment-text">${escapeHtml(comment.text)}</div>` : ""}
         ${mediaHtml}
+        ${comment.text ? `<div class="vz-comment-text" style="margin-top:6px;">${escapeHtml(comment.text)}</div>` : ""}
         <div class="vz-comment-actions">
           <button
             type="button"
@@ -1967,28 +1977,34 @@ async function submitComment(button) {
       return;
     }
 
+    const persistedMediaUrl = resolveMediaUrl(
+      data.comment.mediaUrl ||
+        data.comment.media_url ||
+        uploadedR2Url ||
+        ""
+    );
+
+    const persistedStickerUrl = resolveMediaUrl(
+      data.comment.stickerUrl ||
+        data.comment.sticker_url ||
+        uploadedR2Url ||
+        (attachment?.stickerUrl?.startsWith("http") || attachment?.stickerUrl?.startsWith("data:")
+          ? attachment.stickerUrl
+          : "")
+    );
+
     const fallbackMedia =
       attachment?.type === "image"
         ? {
             mediaType: "image",
-            mediaUrl:
-              data.comment.mediaUrl ||
-              data.comment.media_url ||
-              uploadedR2Url ||
-              attachment.previewUrl ||
-              ""
+            mediaUrl: persistedMediaUrl
           }
         : attachment?.type === "sticker"
           ? {
               mediaType: "sticker",
               stickerId: data.comment.stickerId || data.comment.sticker_id || attachment.stickerId,
               stickerEmoji: data.comment.stickerEmoji || attachment.emoji,
-              stickerUrl:
-                data.comment.stickerUrl ||
-                data.comment.sticker_url ||
-                uploadedR2Url ||
-                attachment.stickerUrl ||
-                ""
+              stickerUrl: persistedStickerUrl
             }
           : {};
 
