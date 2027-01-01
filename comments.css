@@ -544,7 +544,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   color: #ffffff !important;
 }
 
-/* TOOLBAR ROW UNDER INPUT */
+/* TOOLBAR ROW UNDER INPUT — DRAWN MONOCHROME ICONS, NO MIC */
 
 .vz-composer-toolbar {
   display: flex !important;
@@ -553,24 +553,38 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   padding: 0 4px !important;
 }
 
+.vz-voice-btn,
+.vz-composer-tools,
+.vz-composer-tool-group,
+.vz-composer-icon-btn {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.vz-composer-toolbar button,
 .vz-comment-media-btn,
 .vz-sticker-toggle-btn,
-.vz-mention-btn,
-.vz-voice-btn {
+.vz-mention-btn {
   display: inline-flex !important;
   align-items: center;
   justify-content: center;
   padding: 2px !important;
   border: 0 !important;
   background: transparent !important;
-  font-size: 20px;
+  color: #161823 !important;
+  font-size: 21px;
+  font-weight: 600;
   line-height: 1;
   cursor: pointer;
 }
 
-.vz-voice-btn:disabled {
-  color: #9ca3af !important;
-  cursor: default !important;
+.vz-composer-toolbar svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
 }
 
 /* STICKER DRAWER */
