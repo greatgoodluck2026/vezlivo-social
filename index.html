@@ -84,15 +84,16 @@
     </nav>
   </div>
 
-  <!-- On-screen Proof Diagnostic Strip -->
+  <!-- On-screen Proof & Auth Diagnostic Strip -->
   <div id="vz-proof-diag-bar" hidden style="
     position:fixed;left:10px;right:10px;bottom:76px;z-index:10000;
     background:#120f1d;color:#f5f3ff;border:1px solid #a855f7;
     border-radius:12px;padding:10px 12px;font-family:monospace;font-size:11px;
+    max-height:45vh;overflow:auto;
     box-shadow:0 10px 30px rgba(0,0,0,0.65);
   ">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-      <strong style="color:#e9d5ff;">Proof Diagnostic</strong>
+      <strong style="color:#e9d5ff;">Proof & Auth Diagnostic</strong>
       <button id="vz-proof-diag-close" type="button" style="
         border:none;background:#2b2340;color:#fff;border-radius:6px;
         padding:2px 8px;font-size:11px;cursor:pointer;
@@ -118,6 +119,37 @@
         if (bar) bar.hidden = true;
       });
 
+      const readSessionKeys = () => {
+        const keys = [];
+        try {
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i) || "";
+            if (/session|auth|token|vezlivo|vz/i.test(k)) keys.push(k);
+          }
+        } catch (_) {}
+        return keys;
+      };
+
+      const readAuthHeader = (input, init) => {
+        const h = init?.headers;
+        if (h) {
+          if (typeof Headers !== "undefined" && h instanceof Headers) {
+            return h.get("Authorization") || h.get("authorization") || "";
+          }
+          if (Array.isArray(h)) {
+            const found = h.find(([k]) => String(k).toLowerCase() === "authorization");
+            return found ? found[1] : "";
+          }
+          if (typeof h === "object") {
+            return h.Authorization || h.authorization || "";
+          }
+        }
+        if (typeof Request !== "undefined" && input instanceof Request) {
+          return input.headers.get("Authorization") || "";
+        }
+        return "";
+      };
+
       window.vzProofDiag = {
         show(text, isError = true) {
           if (!bar || !out) return;
@@ -137,31 +169,66 @@
             lower.includes("/admin/appeals/") ||
             lower.includes("evidence") ||
             lower.includes("proof");
+          const isAuthReq =
+            lower.includes("/auth/") ||
+            lower.endsWith("/me") ||
+            lower.includes("/me?") ||
+            lower.includes("userinfo") ||
+            lower.includes("tokeninfo");
+
+          const authHeader = readAuthHeader(input, init);
 
           try {
             const res = await origFetch(input, init);
-            if (!isProofReq) return res;
 
-            const ct = res.headers.get("content-type") || "(none)";
-            const len = res.headers.get("content-length") || "?";
-            res.clone().arrayBuffer().then((buf) => {
-              const snippet = new TextDecoder().decode(buf.slice(0, 180));
-              const bad = !res.ok || ct.includes("json") || ct.includes("html") || buf.byteLength === 0;
-              window.vzProofDiag?.show(
-                [
-                  `URL: ${url}`,
-                  `STATUS: ${res.status} ${res.ok ? "OK" : "ERR"}`,
-                  `CONTENT-TYPE: ${ct} (len=${len})`,
-                  `BYTES: ${buf.byteLength}`,
-                  `BODY: ${snippet}`
-                ].join("\n"),
-                bad
-              );
-            }).catch(() => {});
+            if (isProofReq) {
+              const ct = res.headers.get("content-type") || "(none)";
+              const len = res.headers.get("content-length") || "?";
+              res.clone().arrayBuffer().then((buf) => {
+                const snippet = new TextDecoder().decode(buf.slice(0, 180));
+                const bad = !res.ok || ct.includes("json") || ct.includes("html") || buf.byteLength === 0;
+                window.vzProofDiag?.show(
+                  [
+                    `URL: ${url}`,
+                    `STATUS: ${res.status} ${res.ok ? "OK" : "ERR"}`,
+                    `CONTENT-TYPE: ${ct} (len=${len})`,
+                    `BYTES: ${buf.byteLength}`,
+                    `BODY: ${snippet}`
+                  ].join("\n"),
+                  bad
+                );
+              }).catch(() => {});
+            }
+
+            if (isAuthReq) {
+              res.clone().text().then((txt) => {
+                let hasToken = false;
+                let hasUid = false;
+                try {
+                  const parsed = JSON.parse(txt);
+                  hasToken = Boolean(parsed?.token || parsed?.idToken || parsed?.access_token);
+                  hasUid = Boolean(parsed?.uid || parsed?.user?.uid);
+                } catch (_) {}
+
+                const bad = !res.ok || (lower.includes("/auth/google") && !hasToken);
+                if (bad || lower.endsWith("/me") || lower.includes("/auth/")) {
+                  window.vzProofDiag?.show(
+                    [
+                      `AUTH ${res.status} ${url}`,
+                      `SENT BEARER: ${authHeader ? "yes" : "NO"}`,
+                      `GOT TOKEN/UID: ${hasToken ? "yes" : "NO"} / ${hasUid ? "yes" : "NO"}`,
+                      `LS KEYS: ${readSessionKeys().join(",") || "(none)"}`,
+                      `BODY: ${txt.slice(0, 180)}`
+                    ].join("\n"),
+                    bad
+                  );
+                }
+              }).catch(() => {});
+            }
 
             return res;
           } catch (err) {
-            if (isProofReq) {
+            if (isProofReq || isAuthReq) {
               window.vzProofDiag?.show(
                 `FETCH THREW\nURL: ${url}\nERR: ${err?.message || err}`,
                 true
@@ -171,6 +238,27 @@
           }
         };
       }
+
+      window.addEventListener("vezlivo:account-hydrated", (e) => {
+        const s = e?.detail?.session || window.vezlivoSession || null;
+        window.vzProofDiag?.show(
+          [
+            "HYDRATED",
+            `uid: ${s?.uid || "(none)"}`,
+            `email: ${s?.email || "(none)"}`,
+            `token: ${s?.token ? "yes" : "NO"}`,
+            `LS KEYS: ${readSessionKeys().join(",") || "(none)"}`
+          ].join("\n"),
+          false
+        );
+      });
+
+      window.addEventListener("vezlivo:logged-out", () => {
+        window.vzProofDiag?.show(
+          `LOGGED OUT EVENT\nLS KEYS: ${readSessionKeys().join(",") || "(none)"}`,
+          true
+        );
+      });
 
       document.addEventListener("error", (e) => {
         const target = e.target;
