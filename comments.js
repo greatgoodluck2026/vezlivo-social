@@ -46,6 +46,9 @@ const MENTION_ICON_SVG = `<svg viewBox="0 0 24 24" width="22" height="22" fill="
 const inflightCommentSubmits = new Set();
 const recentCommentSubmits = new Map();
 
+// Backend sticker hydration state (keyed by viewer uid or "guest")
+const stickerHydrationState = new Map(); // uid -> { loaded: boolean, inflight: Promise|null }
+
 let activeViewportCleanup = null;
 let lockedScrollContainers = [];
 let vvRafId = 0;
@@ -226,6 +229,45 @@ function getViewerUid() {
   return resolveActorProfile(latestCommentBinding.options?.currentUser).uid;
 }
 
+function apiBase() {
+  try {
+    return String(getBackendUrl?.() || "").replace(/\/+$/, "");
+  } catch (_) {
+    return "";
+  }
+}
+
+function authHeaders({ json = true } = {}) {
+  let token = "";
+  try {
+    token = String(
+      getStoredAuthToken?.() || readStoredSession?.()?.token || ""
+    ).trim();
+  } catch (_) {}
+
+  const headers = {};
+  if (json) headers["Content-Type"] = "application/json";
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+function normalizeStickerRecord(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = String(raw.id || raw.stickerId || raw.sticker_id || "").trim();
+  const url = resolveMediaUrl(
+    raw.url || raw.stickerUrl || raw.sticker_url || raw.imageUrl || raw.image_url || ""
+  );
+  const emoji = String(raw.emoji || raw.stickerEmoji || raw.sticker_emoji || "").trim();
+  const label = String(raw.label || raw.name || "Sticker").trim() || "Sticker";
+  if (!id && !url && !emoji) return null;
+  return {
+    id: id || `vz-sticker-${Date.now()}`,
+    label,
+    emoji,
+    url
+  };
+}
+
 function stickerStorageKey(kind) {
   const uid = getViewerUid() || "guest";
   return `vz_${kind}_stickers_v1:${uid}`;
@@ -236,7 +278,9 @@ function readStoredStickers(kind) {
     const raw = localStorage.getItem(stickerStorageKey(kind));
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((s) => s && typeof s === "object" && !/^data:/i.test(String(s.url || "")));
+    return parsed.filter(
+      (s) => s && typeof s === "object" && !/^data:/i.test(String(s.url || ""))
+    );
   } catch (_) {
     return [];
   }
@@ -280,10 +324,147 @@ function addSavedSticker(sticker) {
   };
   const next = [
     clean,
-    ...readStoredStickers("saved").filter((s) => s?.id !== clean.id)
+    ...readStoredStickers("saved").filter(
+      (s) => s?.id !== clean.id && (!cleanUrl || s?.url !== cleanUrl)
+    )
   ].slice(0, MAX_SAVED_STICKERS);
   writeStoredStickers("saved", next);
   return next;
+}
+
+function mergeSavedStickersFromBackend(remoteStickers = []) {
+  const normalized = (Array.isArray(remoteStickers) ? remoteStickers : [])
+    .map(normalizeStickerRecord)
+    .filter((s) => s && !/^data:/i.test(String(s.url || "")));
+
+  const localSaved = readStoredStickers("saved");
+  const merged = [];
+  const seenIds = new Set();
+  const seenUrls = new Set();
+
+  for (const s of [...normalized, ...localSaved]) {
+    if (seenIds.has(s.id) || (s.url && seenUrls.has(s.url))) continue;
+    seenIds.add(s.id);
+    if (s.url) seenUrls.add(s.url);
+    merged.push(s);
+    if (merged.length >= MAX_SAVED_STICKERS) break;
+  }
+
+  writeStoredStickers("saved", merged);
+  return merged;
+}
+
+async function fetchUserStickersFromBackend() {
+  const base = apiBase();
+  const headers = authHeaders({ json: true });
+  if (!base || !headers.Authorization) return null;
+
+  const res = await fetch(`${base}/stickers`, {
+    method: "GET",
+    headers
+  });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  const list = Array.isArray(data?.stickers)
+    ? data.stickers
+    : Array.isArray(data?.items)
+      ? data.items
+      : Array.isArray(data)
+        ? data
+        : null;
+  return list;
+}
+
+async function hydrateSavedStickers(panel = null, { force = false } = {}) {
+  const uid = getViewerUid() || "guest";
+  const current = stickerHydrationState.get(uid) || { loaded: false, inflight: null };
+  if (!force && current.loaded) return readStoredStickers("saved");
+  if (!force && current.inflight) return current.inflight;
+
+  const promise = (async () => {
+    try {
+      const remote = await fetchUserStickersFromBackend();
+      if (!remote) return readStoredStickers("saved");
+      const merged = mergeSavedStickersFromBackend(remote);
+      stickerHydrationState.set(uid, { loaded: true, inflight: null });
+
+      if (panel) {
+        const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
+        if (drawer?.style.display === "block") {
+          setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "all", {
+            skipHydrate: true
+          });
+        }
+      }
+      return merged;
+    } catch (_) {
+      stickerHydrationState.set(uid, { loaded: false, inflight: null });
+      return readStoredStickers("saved");
+    }
+  })();
+
+  stickerHydrationState.set(uid, { loaded: current.loaded, inflight: promise });
+  return promise;
+}
+
+async function saveStickerToBackend(payload) {
+  const base = apiBase();
+  const headers = authHeaders({ json: true });
+  if (!base || !headers.Authorization) {
+    throw new Error("Sign in to save stickers across devices.");
+  }
+
+  const res = await fetch(`${base}/stickers`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.ok === false) {
+    throw new Error(data?.error || `Failed to save sticker (${res.status})`);
+  }
+  return normalizeStickerRecord(data?.sticker || data?.data || data) || payload;
+}
+
+async function uploadStickerFileToBackend(file, { label = "", source = "upload" } = {}) {
+  const base = apiBase();
+  const headers = authHeaders({ json: false });
+  if (!base || !headers.Authorization) return null;
+
+  const fd = new FormData();
+  fd.append("file", file, file.name || "sticker.png");
+  fd.append("source", source);
+  if (label) fd.append("label", label);
+
+  const res = await fetch(`${base}/stickers`, {
+    method: "POST",
+    headers,
+    body: fd
+  });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  return normalizeStickerRecord(data?.sticker || data?.data || data);
+}
+
+export async function deleteSavedSticker(stickerId) {
+  const cleanId = String(stickerId || "").trim();
+  if (!cleanId) return;
+
+  const base = apiBase();
+  const headers = authHeaders({ json: true });
+  if (base && headers.Authorization) {
+    const res = await fetch(`${base}/stickers/${encodeURIComponent(cleanId)}`, {
+      method: "DELETE",
+      headers
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.ok === false) {
+      throw new Error(data?.error || `Failed to delete sticker (${res.status})`);
+    }
+  }
+
+  const nextSaved = readStoredStickers("saved").filter((s) => s.id !== cleanId);
+  writeStoredStickers("saved", nextSaved);
 }
 
 function renderStickerTileHtml(s) {
@@ -367,7 +548,7 @@ function renderStickerDrawerBody(tab = "all") {
   `;
 }
 
-function setStickerDrawerTab(panel, tab = "all") {
+function setStickerDrawerTab(panel, tab = "all", { skipHydrate = false } = {}) {
   const drawer = /** @type {HTMLElement | null} */ (panel?.querySelector(".vz-sticker-drawer"));
   if (!drawer) return;
   drawer.setAttribute("data-active-tab", tab);
@@ -383,6 +564,10 @@ function setStickerDrawerTab(panel, tab = "all") {
 
   const body = drawer.querySelector(".vz-sticker-drawer-body");
   if (body) body.innerHTML = renderStickerDrawerBody(tab);
+
+  if (!skipHydrate && (tab === "saved" || tab === "all")) {
+    void hydrateSavedStickers(panel);
+  }
 }
 
 function resolveComposerPlaceholder(ownerUid, fallbackUser) {
@@ -520,28 +705,6 @@ function resolveItemId(panel, button) {
   const docked = document.querySelector(".vz-active-reel-docked");
   const fromDocked = String(docked?.getAttribute("data-id") || "").trim();
   return fromDocked;
-}
-
-function apiBase() {
-  try {
-    return String(getBackendUrl?.() || "").replace(/\/+$/, "");
-  } catch (_) {
-    return "";
-  }
-}
-
-function authHeaders({ json = true } = {}) {
-  let token = "";
-  try {
-    token = String(
-      getStoredAuthToken?.() || readStoredSession?.()?.token || ""
-    ).trim();
-  } catch (_) {}
-
-  const headers = {};
-  if (json) headers["Content-Type"] = "application/json";
-  if (token) headers.Authorization = `Bearer ${token}`;
-  return headers;
 }
 
 function setPendingAttachment(key, nextAttachment) {
@@ -867,7 +1030,7 @@ async function reportCommentById({ kind, itemId, commentId, reportedUid, reason 
   return data;
 }
 
-function showComposerNotice(panel, message) {
+function showComposerNotice(panel, message, { tone = "error" } = {}) {
   if (!panel || !message) return;
   const composer = panel.querySelector(".vz-comments-composer");
   if (!composer) return;
@@ -875,9 +1038,13 @@ function showComposerNotice(panel, message) {
   if (!notice) {
     notice = document.createElement("div");
     notice.className = "vz-comment-notice";
-    notice.style.cssText =
-      "font-size:12px;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:6px 10px;margin-bottom:6px;";
     composer.prepend(notice);
+  }
+  if (notice instanceof HTMLElement) {
+    notice.style.cssText =
+      tone === "success"
+        ? "font-size:12px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:6px 10px;margin-bottom:6px;"
+        : "font-size:12px;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:6px 10px;margin-bottom:6px;";
   }
   notice.textContent = message;
 }
@@ -1083,6 +1250,18 @@ function renderCommentMediaHtml(comment) {
   if (!media) return "";
 
   if (media.kind === "sticker") {
+    const saveBtnHtml = media.url
+      ? `<button
+          type="button"
+          class="vz-save-sticker-btn"
+          data-save-sticker-id="${escapeHtml(media.stickerId)}"
+          data-save-sticker-url="${escapeHtml(media.url)}"
+          data-save-sticker-label="${escapeHtml(media.label)}"
+          data-save-sticker-emoji="${escapeHtml(media.emoji)}"
+          style="margin-top:4px;border:1px solid #e5e7eb;background:#ffffff;color:#161823;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;"
+        >Save to stickers</button>`
+      : "";
+
     if (media.url) {
       return `
         <div class="vz-comment-media vz-comment-media--sticker" style="margin-top:4px;">
@@ -1096,6 +1275,7 @@ function renderCommentMediaHtml(comment) {
           <div style="display:none;font-size:11px;color:#73767d;padding:4px 6px;background:#f4f5f7;border-radius:8px;">
             Sticker failed to load
           </div>
+          ${saveBtnHtml}
         </div>
       `;
     }
@@ -1812,6 +1992,7 @@ function openPanel(kind, id, { focusInput = false } = {}) {
 
   requestAnimationFrame(() => applyDockMetricsImmediately(panelEl));
   void loadAndRenderComments(cleanKind, id);
+  void hydrateSavedStickers(panelEl);
 
   if (focusInput) {
     const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
@@ -1965,21 +2146,20 @@ async function submitComment(button) {
         }
       }
     } else {
-      const stickerFile =
-        attachment?.type === "sticker" && attachment.stickerUrl?.startsWith("data:image/")
-          ? await (await fetch(attachment.stickerUrl)).blob().catch(() => null)
-          : null;
-
-      if (stickerFile) {
-        const stFile = new File([stickerFile], `${attachment.name || "sticker"}.png`, {
-          type: stickerFile.type || "image/png"
-        });
-        uploadedR2Url = await uploadMediaToR2(base, stFile, {
-          kind,
-          itemId: id,
-          scope: "sticker",
-          authorUid: actor.uid
-        });
+      let stickerFile = null;
+      if (attachment?.type === "sticker" && attachment.stickerUrl?.startsWith("data:image/")) {
+        try {
+          const blob = await (await fetch(attachment.stickerUrl)).blob();
+          stickerFile = new File([blob], `${attachment.name || "sticker"}.png`, {
+            type: blob.type || "image/png"
+          });
+          uploadedR2Url = await uploadMediaToR2(base, stickerFile, {
+            kind,
+            itemId: id,
+            scope: "sticker",
+            authorUid: actor.uid
+          });
+        } catch (_) {}
       }
 
       response = await fetch(`${base}/comments`, {
@@ -2131,9 +2311,61 @@ async function submitComment(button) {
   }
 }
 
+async function handleSaveCommentStickerClick(btn, panel) {
+  const stickerUrl = resolveMediaUrl(btn.getAttribute("data-save-sticker-url") || "");
+  if (!stickerUrl || /^data:/i.test(stickerUrl)) return;
+
+  const stickerId = String(btn.getAttribute("data-save-sticker-id") || `vz-saved-${Date.now()}`);
+  const label = String(btn.getAttribute("data-save-sticker-label") || "Sticker");
+  const emoji = String(btn.getAttribute("data-save-sticker-emoji") || "");
+
+  btn.setAttribute("disabled", "true");
+  const prevText = btn.textContent || "Save to stickers";
+  btn.textContent = "Saving...";
+
+  try {
+    const saved = await saveStickerToBackend({
+      source: "comment_sticker",
+      stickerId,
+      stickerUrl,
+      url: stickerUrl,
+      label,
+      emoji
+    });
+    addSavedSticker(saved || { id: stickerId, url: stickerUrl, label, emoji });
+    stickerHydrationState.set(getViewerUid() || "guest", { loaded: true, inflight: null });
+
+    btn.textContent = "Saved";
+    if (panel) {
+      showComposerNotice(panel, "Sticker saved to your collection.", { tone: "success" });
+      const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
+      if (drawer?.style.display === "block") {
+        setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "all", {
+          skipHydrate: true
+        });
+      }
+    }
+  } catch (err) {
+    btn.removeAttribute("disabled");
+    btn.textContent = prevText;
+    if (panel) {
+      showComposerNotice(panel, err?.message || "Could not save sticker.");
+    }
+  }
+}
+
 function handleGlobalCommentClick(event) {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
+
+  const saveStickerBtn = /** @type {HTMLButtonElement | null} */ (target.closest(".vz-save-sticker-btn"));
+  if (saveStickerBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    const panel = /** @type {HTMLElement | null} */ (saveStickerBtn.closest(".vz-comments-backdrop"));
+    void handleSaveCommentStickerClick(saveStickerBtn, panel);
+    return;
+  }
 
   const lightboxImg = target.closest(".vz-comment-image[data-lightbox-url]");
   if (lightboxImg) {
@@ -2420,7 +2652,13 @@ function bindCommentLongPress() {
       if (event.button !== undefined && event.button !== 0) return;
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
-      if (target.closest(".vz-comment-reply-btn, .vz-vote-btn, .vz-replies-toggle, .vz-comment-image")) return;
+      if (
+        target.closest(
+          ".vz-comment-reply-btn, .vz-vote-btn, .vz-replies-toggle, .vz-comment-image, .vz-save-sticker-btn"
+        )
+      ) {
+        return;
+      }
 
       const row = /** @type {HTMLElement | null} */ (target.closest(".vz-comment-row"));
       const panel = /** @type {HTMLElement | null} */ (row?.closest(".vz-comments-backdrop"));
@@ -2477,6 +2715,7 @@ function ensureHomeCommentsCleanupBound() {
   window.__vzHomeCommentsCleanupBound = true;
 
   window.addEventListener("vezlivo:account-logged-out", () => {
+    stickerHydrationState.clear();
     for (const key of Array.from(pendingAttachments.keys())) {
       setPendingAttachment(key, null);
     }
@@ -2486,6 +2725,16 @@ function ensureHomeCommentsCleanupBound() {
       if (el instanceof HTMLElement) el.style.display = "none";
     });
     syncBottomNavVisibility();
+  });
+
+  window.addEventListener("vezlivo:session-updated", () => {
+    stickerHydrationState.clear();
+    const openPanelEl = /** @type {HTMLElement | null} */ (
+      document.querySelector(".vz-comments-backdrop.open")
+    );
+    if (openPanelEl) {
+      void hydrateSavedStickers(openPanelEl, { force: true });
+    }
   });
 }
 
@@ -2555,25 +2804,54 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
             if (base) {
               const uploaded = await prepareImageForUpload(file);
-              const r2Url = await uploadMediaToR2(base, uploaded, {
-                kind,
-                itemId: id,
-                scope: "sticker",
-                authorUid: actor.uid
+              const persistedSticker = await uploadStickerFileToBackend(uploaded, {
+                label,
+                source: "upload"
               });
+              const r2Url =
+                persistedSticker?.url ||
+                (await uploadMediaToR2(base, uploaded, {
+                  kind,
+                  itemId: id,
+                  scope: "sticker",
+                  authorUid: actor.uid
+                }));
+
               if (r2Url) {
-                const r2Sticker = { ...customSticker, url: r2Url };
+                const r2Sticker = {
+                  id: persistedSticker?.id || stickerId,
+                  label: persistedSticker?.label || label,
+                  emoji: "",
+                  url: r2Url
+                };
                 addSavedSticker(r2Sticker);
                 recordRecentSticker(r2Sticker);
+                stickerHydrationState.set(getViewerUid() || "guest", {
+                  loaded: true,
+                  inflight: null
+                });
+
                 const cur = pendingAttachments.get(key);
                 if (cur?.stickerId === stickerId) {
-                  setPendingAttachment(key, { ...cur, stickerUrl: r2Url, previewUrl: r2Url });
+                  setPendingAttachment(key, {
+                    ...cur,
+                    stickerId: r2Sticker.id,
+                    stickerUrl: r2Url,
+                    previewUrl: r2Url
+                  });
                   syncAttachmentPreview(panel);
                 }
                 const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
                 if (drawer?.style.display === "block") {
-                  setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "all");
+                  setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "all", {
+                    skipHydrate: true
+                  });
                 }
+              } else {
+                showComposerNotice(
+                  panel,
+                  "Sticker attached for this comment, but saving to your cloud pack failed."
+                );
               }
             }
           };
