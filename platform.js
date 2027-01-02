@@ -1035,3 +1035,101 @@ export async function updateProfileBackend(patch, { uid, token, timeoutMs = 2500
 
   return data;
 }
+
+export async function fetchStickersBackend({ uid, token, timeoutMs = 25000 } = {}) {
+  const stored = isExplicitlyLoggedOut() ? null : readStoredSession();
+  const effectiveUid = String(uid || stored?.uid || "").trim();
+  const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
+  if (!effectiveToken && !effectiveUid) return null;
+
+  const data = await backendRequest("/stickers", {
+    method: "GET",
+    uid: effectiveUid,
+    token: effectiveToken,
+    timeoutMs
+  });
+
+  if (Array.isArray(data?.stickers)) return data.stickers;
+  if (Array.isArray(data?.items)) return data.items;
+  if (Array.isArray(data)) return data;
+  return [];
+}
+
+export async function saveStickerBackend(payload, { uid, token, timeoutMs = 25000 } = {}) {
+  const stored = isExplicitlyLoggedOut() ? null : readStoredSession();
+  const effectiveUid = String(uid || stored?.uid || "").trim();
+  const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
+  if (!effectiveToken && !effectiveUid) {
+    throw new Error("Sign in to save stickers across devices.");
+  }
+
+  const data = await backendRequest("/stickers", {
+    method: "POST",
+    body: payload,
+    uid: effectiveUid,
+    token: effectiveToken,
+    timeoutMs
+  });
+  return data?.sticker || data?.data || data;
+}
+
+export async function uploadStickerFileBackend(
+  file,
+  { label = "", source = "upload", uid, token, timeoutMs = 60000 } = {}
+) {
+  if (!file) throw new Error("No sticker file selected");
+
+  const stored = isExplicitlyLoggedOut() ? null : readStoredSession();
+  const effectiveUid = String(uid || stored?.uid || "").trim();
+  const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
+  if (!effectiveToken && !effectiveUid) return null;
+
+  const headers = {};
+  if (effectiveToken) {
+    headers["Authorization"] = `Bearer ${effectiveToken}`;
+  } else {
+    headers["X-User-Id"] = effectiveUid;
+  }
+
+  const fd = new FormData();
+  fd.append("file", file, file.name || "sticker.png");
+  fd.append("source", source);
+  if (label) fd.append("label", label);
+
+  const timeout = createTimeoutController(timeoutMs);
+  try {
+    const res = await fetch(`${getBackendUrl()}/stickers`, {
+      method: "POST",
+      headers,
+      body: fd,
+      signal: timeout.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.ok === false) {
+      throw new Error(data?.error || `Failed to upload sticker (${res.status})`);
+    }
+    return data?.sticker || data?.data || data;
+  } catch (err) {
+    if (err?.status) throw err;
+    throw normalizeNetworkError(err, "Sticker upload timed out.", "POST /stickers");
+  } finally {
+    timeout.clear();
+  }
+}
+
+export async function deleteStickerBackend(stickerId, { uid, token, timeoutMs = 25000 } = {}) {
+  const cleanId = String(stickerId || "").trim();
+  if (!cleanId) return;
+
+  const stored = isExplicitlyLoggedOut() ? null : readStoredSession();
+  const effectiveUid = String(uid || stored?.uid || "").trim();
+  const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
+  if (!effectiveToken && !effectiveUid) return;
+
+  return backendRequest(`/stickers/${encodeURIComponent(cleanId)}`, {
+    method: "DELETE",
+    uid: effectiveUid,
+    token: effectiveToken,
+    timeoutMs
+  });
+}
