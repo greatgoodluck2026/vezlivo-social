@@ -402,16 +402,9 @@ export function clearStoredSession() {
   } catch (_) {}
 }
 
-export async function backendRequest(
-  path,
-  { method = "GET", body, uid, token, timeoutMs = 25000 } = {}
-) {
-  const baseUrl = getBackendUrl();
-  const normalizedPath = String(path || "").startsWith("/") ? path : `/${path}`;
-  const targetUrl = `${baseUrl}${normalizedPath}`;
+function buildAuthHeaders({ uid, token, includeJsonContentType = false } = {}) {
   const headers = {};
-
-  if (body !== undefined) {
+  if (includeJsonContentType) {
     headers["Content-Type"] = "application/json";
   }
 
@@ -425,6 +418,22 @@ export async function backendRequest(
   } else if (effectiveUid && !loggedOut) {
     headers["X-User-Id"] = effectiveUid;
   }
+
+  return headers;
+}
+
+export async function backendRequest(
+  path,
+  { method = "GET", body, uid, token, timeoutMs = 25000 } = {}
+) {
+  const baseUrl = getBackendUrl();
+  const normalizedPath = String(path || "").startsWith("/") ? path : `/${path}`;
+  const targetUrl = `${baseUrl}${normalizedPath}`;
+  const headers = buildAuthHeaders({
+    uid,
+    token,
+    includeJsonContentType: body !== undefined
+  });
 
   const timeout = createTimeoutController(timeoutMs);
   try {
@@ -482,18 +491,7 @@ export async function fetchAdminMediaBlob(key, { uid, token, timeoutMs = 25000 }
 
   const baseUrl = getBackendUrl();
   const targetUrl = `${baseUrl}/api/admin/media?key=${encodeURIComponent(cleanKey)}`;
-
-  const loggedOut = isExplicitlyLoggedOut();
-  const stored = loggedOut ? null : readStoredSession();
-  const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
-  const effectiveUid = String(uid || (loggedOut ? "" : stored?.uid) || "").trim();
-
-  const headers = {};
-  if (effectiveToken) {
-    headers["Authorization"] = `Bearer ${effectiveToken}`;
-  } else if (effectiveUid && !loggedOut) {
-    headers["X-User-Id"] = effectiveUid;
-  }
+  const headers = buildAuthHeaders({ uid, token });
 
   const timeout = createTimeoutController(timeoutMs);
   try {
@@ -801,14 +799,9 @@ export async function uploadAvatarFile(file, { uid, token, timeoutMs = 60000 } =
   const baseUrl = getBackendUrl();
   const contentType = file.type || "image/jpeg";
   const headers = {
+    ...buildAuthHeaders({ uid: cleanUid, token: effectiveToken }),
     "Content-Type": contentType
   };
-
-  if (effectiveToken) {
-    headers["Authorization"] = `Bearer ${effectiveToken}`;
-  } else {
-    headers["X-User-Id"] = cleanUid;
-  }
 
   const timeout = createTimeoutController(timeoutMs);
   try {
@@ -870,13 +863,7 @@ export async function uploadVideoFile(
   const baseUrl = getBackendUrl();
   const contentType = file.type || "video/mp4";
   const filename = file.name || "clip.mp4";
-
-  const authHeaders = {};
-  if (effectiveToken) {
-    authHeaders["Authorization"] = `Bearer ${effectiveToken}`;
-  } else {
-    authHeaders["X-User-Id"] = cleanUid;
-  }
+  const authHeaders = buildAuthHeaders({ uid: cleanUid, token: effectiveToken });
 
   const xhrPut = (url, extraHeaders = {}) =>
     new Promise((resolve, reject) => {
@@ -1084,12 +1071,7 @@ export async function uploadStickerFileBackend(
   const effectiveToken = String(token || stored?.token || getStoredAuthToken() || "").trim();
   if (!effectiveToken && !effectiveUid) return null;
 
-  const headers = {};
-  if (effectiveToken) {
-    headers["Authorization"] = `Bearer ${effectiveToken}`;
-  } else {
-    headers["X-User-Id"] = effectiveUid;
-  }
+  const headers = buildAuthHeaders({ uid: effectiveUid, token: effectiveToken });
 
   const fd = new FormData();
   fd.append("file", file, file.name || "sticker.png");
@@ -1130,6 +1112,118 @@ export async function deleteStickerBackend(stickerId, { uid, token, timeoutMs = 
     method: "DELETE",
     uid: effectiveUid,
     token: effectiveToken,
+    timeoutMs
+  });
+}
+
+export async function fetchCommentsBackend({ kind, itemId, limit = 50, timeoutMs = 25000 } = {}) {
+  const qs = new URLSearchParams({
+    kind: kind === "post" ? "post" : "video",
+    itemId: String(itemId || ""),
+    limit: String(limit)
+  });
+  return backendRequest(`/comments?${qs.toString()}`, { method: "GET", timeoutMs });
+}
+
+export async function postCommentBackend(payload, { uid, token, timeoutMs = 60000 } = {}) {
+  if (payload instanceof FormData) {
+    const headers = buildAuthHeaders({ uid, token });
+    const timeout = createTimeoutController(timeoutMs);
+    try {
+      const res = await fetch(`${getBackendUrl()}/comments`, {
+        method: "POST",
+        headers,
+        body: payload,
+        signal: timeout.signal
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.ok === false) {
+        const err = new Error(data?.error || `Comment upload failed (${res.status})`);
+        /** @type {any} */ (err).status = res.status;
+        /** @type {any} */ (err).code = data?.code || "";
+        throw err;
+      }
+      return data;
+    } catch (err) {
+      if (err?.status) throw err;
+      throw normalizeNetworkError(err, "Comment upload timed out.", "POST /comments");
+    } finally {
+      timeout.clear();
+    }
+  }
+
+  return backendRequest("/comments", { method: "POST", body: payload, uid, token, timeoutMs });
+}
+
+export async function uploadCommentMediaBackend(
+  file,
+  { kind, itemId, scope = "comment", authorUid = "", uid, token, timeoutMs = 60000 } = {}
+) {
+  const headers = buildAuthHeaders({ uid, token });
+
+  for (const endpoint of ["/comments/upload", "/upload/comment", "/upload"]) {
+    const fd = new FormData();
+    fd.append("kind", kind);
+    fd.append("itemId", itemId);
+    fd.append("item_id", itemId);
+    fd.append("scope", scope);
+    if (authorUid) {
+      fd.append("authorUid", authorUid);
+      fd.append("uid", authorUid);
+    }
+    fd.append("file", file, file.name || `${scope}.jpg`);
+    fd.append("image", file, file.name || `${scope}.jpg`);
+
+    const timeout = createTimeoutController(timeoutMs);
+    try {
+      const res = await fetch(`${getBackendUrl()}${endpoint}`, {
+        method: "POST",
+        headers,
+        body: fd,
+        signal: timeout.signal
+      });
+      if (!res.ok) continue;
+      const data = await res.json().catch(() => null);
+      const url = String(
+        data?.url ||
+          data?.mediaUrl ||
+          data?.media_url ||
+          data?.imageUrl ||
+          data?.image_url ||
+          data?.publicUrl ||
+          data?.keyUrl ||
+          ""
+      ).trim();
+      if (/^(https?:\/\/|\/)/i.test(url)) return url;
+    } catch (_) {
+      // try next fallback endpoint
+    } finally {
+      timeout.clear();
+    }
+  }
+  return "";
+}
+
+export async function notifyCommentLikeBackend(payload, { uid, token, timeoutMs = 15000 } = {}) {
+  return backendRequest("/comments/like", { method: "POST", body: payload, uid, token, timeoutMs });
+}
+
+export async function deleteCommentBackend(commentId, payload, { uid, token, timeoutMs = 25000 } = {}) {
+  return backendRequest(`/comments/${encodeURIComponent(commentId)}`, {
+    method: "DELETE",
+    body: payload,
+    uid,
+    token,
+    timeoutMs
+  });
+}
+
+export async function reportCommentBackend(commentId, payload, { uid, token, timeoutMs = 25000 } = {}) {
+  return backendRequest(`/comments/${encodeURIComponent(commentId)}/report`, {
+    method: "POST",
+    body: payload,
+    uid,
+    token,
     timeoutMs
   });
 }
