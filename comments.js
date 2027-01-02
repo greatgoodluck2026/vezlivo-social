@@ -432,13 +432,17 @@ async function saveStickerToBackend(payload) {
   return normalizeStickerRecord(data?.sticker || data?.data || data) || payload;
 }
 
+function isLocalOnlyStickerId(stickerId) {
+  return /^vz-custom-/i.test(String(stickerId || "").trim());
+}
+
 export async function deleteSavedSticker(stickerId) {
   const cleanId = String(stickerId || "").trim();
   if (!cleanId) return;
 
   const base = apiBase();
   const headers = authHeaders({ json: true });
-  if (base && headers.Authorization) {
+  if (base && headers.Authorization && !isLocalOnlyStickerId(cleanId)) {
     const res = await fetch(`${base}/stickers/${encodeURIComponent(cleanId)}`, {
       method: "DELETE",
       headers
@@ -1470,10 +1474,10 @@ function buildPanelMarkup({ id, kind, ownerUid = "", comments = [], count = 0, i
       data-owner-uid="${escapeHtml(ownerUid)}"
       aria-hidden="true"
     >
-      <div class="${sheetClasses}" role="dialog" aria-label="Comments" style="background:#ffffff;color:#161823;">
+      <div class="${sheetClasses}" role="dialog" aria-label="Comments" style="background:#ffffff;color:#161823;display:flex;flex-direction:column;width:100%;">
         <div class="vz-comments-handle" aria-hidden="true"></div>
 
-        <div class="vz-comments-header" style="background:#ffffff;color:#161823;border-bottom:1px solid #f1f2f4;">
+        <div class="vz-comments-header" style="background:#ffffff;color:#161823;border-bottom:1px solid #f1f2f4;flex-shrink:0;">
           <strong class="comments-sheet-title">Comments ${formatCommentCount(count)}</strong>
           <button
             type="button"
@@ -1484,11 +1488,11 @@ function buildPanelMarkup({ id, kind, ownerUid = "", comments = [], count = 0, i
           >✕</button>
         </div>
 
-        <div class="vz-comments-list comments-list" style="background:#ffffff;">
+        <div class="vz-comments-list comments-list" style="background:#ffffff;flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
           ${renderCommentRowsHtml(comments, { ownerUid })}
         </div>
 
-        <div class="vz-comments-composer" style="background:#ffffff;border-top:1px solid #f1f2f4;padding:8px 12px 10px;">
+        <div class="vz-comments-composer" style="background:#ffffff;border-top:1px solid #f1f2f4;padding:8px 12px calc(10px + env(safe-area-inset-bottom, 0px));flex-shrink:0;">
           <div class="vz-emoji-strip" aria-label="Quick emojis" style="display:flex;justify-content:space-between;align-items:center;padding:4px 2px 8px;">
             ${QUICK_EMOJIS.map(
               (emoji) => `<button type="button" class="vz-emoji-btn" data-emoji="${emoji}" style="border:0;background:transparent;font-size:26px;line-height:1;padding:2px 4px;cursor:pointer;">${emoji}</button>`
@@ -1650,16 +1654,22 @@ function syncSendButtonState(panel) {
 function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   if (!panel?.classList.contains("open") || !(panel instanceof HTMLElement)) return;
   const list = panel.querySelector(".comments-list");
+  const sheet = panel.querySelector(".vz-comments-sheet");
   const viewport = window.visualViewport;
   const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
   const vvHeight = viewport ? Math.round(viewport.height) : window.innerHeight;
   const keyboardOpen = window.innerHeight - vvHeight > 120;
 
-  const dockHeight = Math.max(130, Math.round(vvHeight * 0.28));
+  const isVideo = panel.getAttribute("data-kind") === "video";
+  const dockHeight = keyboardOpen
+    ? 0
+    : isVideo
+      ? Math.max(120, Math.round(vvHeight * 0.24))
+      : Math.max(56, Math.round(vvHeight * 0.08));
   const sheetTop = vvTop + dockHeight;
-  const sheetHeight = Math.max(180, vvHeight - dockHeight);
+  const sheetHeight = Math.max(220, vvHeight - dockHeight);
 
-  const signature = `${vvTop}|${dockHeight}|${sheetTop}|${sheetHeight}`;
+  const signature = `${vvTop}|${dockHeight}|${sheetTop}|${sheetHeight}|${keyboardOpen ? 1 : 0}`;
   if (signature !== lastVvSig) {
     lastVvSig = signature;
     document.documentElement.style.setProperty("--vz-vv-top", `${vvTop}px`);
@@ -1669,17 +1679,32 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   }
 
   panel.classList.toggle("vz-keyboard-open", keyboardOpen);
-  panel.style.display = "flex";
-  panel.style.position = "fixed";
-  panel.style.left = "0";
-  panel.style.right = "0";
-  panel.style.top = `${sheetTop}px`;
-  panel.style.bottom = "auto";
-  panel.style.height = `${sheetHeight}px`;
-  panel.style.zIndex = "99999";
-  panel.style.visibility = "visible";
-  panel.style.opacity = "1";
-  panel.style.pointerEvents = "auto";
+  panel.style.cssText = [
+    "display:flex",
+    "flex-direction:column",
+    "justify-content:flex-end",
+    "position:fixed",
+    "left:0",
+    "right:0",
+    `top:${vvTop}px`,
+    `height:${vvHeight}px`,
+    "z-index:99999",
+    "background:rgba(0,0,0,0.52)",
+    "visibility:visible",
+    "opacity:1",
+    "pointer-events:auto"
+  ].join(";");
+
+  if (sheet instanceof HTMLElement) {
+    sheet.style.marginTop = `${Math.max(0, sheetTop - vvTop)}px`;
+    sheet.style.height = `${sheetHeight}px`;
+    sheet.style.maxHeight = `${sheetHeight}px`;
+    sheet.style.borderRadius = keyboardOpen ? "0" : "18px 18px 0 0";
+    sheet.style.overflow = "hidden";
+    sheet.style.visibility = "visible";
+    sheet.style.opacity = "1";
+    sheet.style.pointerEvents = "auto";
+  }
 
   if (scrollToTop && list instanceof HTMLElement) list.scrollTop = 0;
 }
@@ -1722,6 +1747,15 @@ function attachViewportKeyboardSync(panel) {
       panel.style.top = "";
       panel.style.height = "";
       panel.style.bottom = "";
+      panel.style.background = "";
+    }
+    const sheet = panel?.querySelector(".vz-comments-sheet");
+    if (sheet instanceof HTMLElement) {
+      sheet.style.marginTop = "";
+      sheet.style.height = "";
+      sheet.style.maxHeight = "";
+      sheet.style.borderRadius = "";
+      sheet.style.overflow = "";
     }
   };
 }
@@ -1734,7 +1768,11 @@ function syncBottomNavVisibility(anchorCard = null) {
   document.body.classList.toggle("vz-comments-open", anyOpen);
 
   const nav = document.getElementById("main-nav");
-  if (nav instanceof HTMLElement) nav.style.display = anyOpen ? "none" : "";
+  if (nav instanceof HTMLElement) {
+    nav.style.display = anyOpen ? "none" : "";
+    nav.style.visibility = anyOpen ? "hidden" : "";
+    nav.style.pointerEvents = anyOpen ? "none" : "";
+  }
 
   if (anyOpen) {
     lockFeedScroll();
@@ -1812,7 +1850,7 @@ function openPanel(kind, id, { focusInput = false } = {}) {
   panel.classList.add("open");
   panel.setAttribute("aria-hidden", "false");
   panel.style.cssText =
-    "display:flex;position:fixed;inset:0;z-index:99999;visibility:visible;opacity:1;pointer-events:auto;";
+    "display:flex;flex-direction:column;justify-content:flex-end;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.52);visibility:visible;opacity:1;pointer-events:auto;";
 
   const sheet = panel.querySelector(".vz-comments-sheet");
   if (sheet instanceof HTMLElement) {
@@ -1858,6 +1896,7 @@ function closePanel(kind, id) {
   panel.style.visibility = "";
   panel.style.opacity = "";
   panel.style.pointerEvents = "";
+  panel.style.background = "";
 
   syncBottomNavVisibility(anchorCard);
   if (anchorCard instanceof HTMLElement) {
