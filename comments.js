@@ -1247,7 +1247,7 @@ function renderCommentMediaHtml(comment) {
             alt="${escapeHtml(media.label)}"
             loading="lazy"
             onerror="console.warn('Comment sticker failed:', this.src); this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='block';"
-            style="width:88px;height:88px;object-fit:contain;border-radius:12px;display:block;"
+            style="max-width:84px;max-height:84px;width:auto;height:auto;object-fit:contain;border-radius:12px;display:block;"
           />
           <div style="display:none;font-size:11px;color:#73767d;padding:4px 6px;background:#f4f5f7;border-radius:8px;">
             Sticker failed to load
@@ -1257,7 +1257,7 @@ function renderCommentMediaHtml(comment) {
       `;
     }
     return `
-      <div class="vz-comment-media vz-comment-media--sticker" style="font-size:52px;line-height:1.1;padding:4px 0;">
+      <div class="vz-comment-media vz-comment-media--sticker" style="font-size:48px;line-height:1.1;padding:4px 0;">
         ${escapeHtml(media.emoji)}
       </div>
     `;
@@ -1265,8 +1265,8 @@ function renderCommentMediaHtml(comment) {
 
   if (!media.url) {
     return `
-      <div class="vz-comment-media vz-comment-media--image" style="margin-top:4px;">
-        <div style="font-size:11px;color:#73767d;padding:6px 10px;background:#f4f5f7;border-radius:10px;max-width:240px;">
+      <div class="vz-comment-media vz-comment-media--image">
+        <div style="font-size:11px;color:#73767d;padding:6px 10px;background:#f4f5f7;border-radius:10px;max-width:156px;">
           Image attached (missing URL from server)
         </div>
       </div>
@@ -1274,7 +1274,7 @@ function renderCommentMediaHtml(comment) {
   }
 
   return `
-    <div class="vz-comment-media vz-comment-media--image" style="margin-top:4px;">
+    <div class="vz-comment-media vz-comment-media--image">
       <img
         class="vz-comment-image"
         data-lightbox-url="${escapeHtml(media.url)}"
@@ -1282,9 +1282,8 @@ function renderCommentMediaHtml(comment) {
         alt="${escapeHtml(media.label)}"
         loading="lazy"
         onerror="console.warn('Comment image failed:', this.src); this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='block';"
-        style="width:100%;max-width:240px;max-height:240px;border-radius:12px;object-fit:cover;display:block;border:1px solid rgba(22,24,35,0.1);cursor:zoom-in;"
       />
-      <div style="display:none;font-size:11px;color:#73767d;padding:6px 10px;background:#f4f5f7;border-radius:10px;max-width:240px;">
+      <div style="display:none;font-size:11px;color:#73767d;padding:6px 10px;background:#f4f5f7;border-radius:10px;max-width:156px;">
         Image failed to load
       </div>
     </div>
