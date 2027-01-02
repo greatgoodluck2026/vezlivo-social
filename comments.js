@@ -1664,15 +1664,16 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   const dockHeight = keyboardOpen
     ? 0
     : isVideo
-      ? Math.max(120, Math.round(vvHeight * 0.24))
-      : Math.max(56, Math.round(vvHeight * 0.08));
+      ? Math.max(180, Math.round(vvHeight * 0.42))
+      : Math.max(56, Math.round(vvHeight * 0.12));
   const sheetTop = vvTop + dockHeight;
   const sheetHeight = Math.max(220, vvHeight - dockHeight);
 
-  const signature = `${vvTop}|${dockHeight}|${sheetTop}|${sheetHeight}|${keyboardOpen ? 1 : 0}`;
+  const signature = `${vvTop}|${vvHeight}|${dockHeight}|${sheetTop}|${sheetHeight}|${keyboardOpen ? 1 : 0}`;
   if (signature !== lastVvSig) {
     lastVvSig = signature;
     document.documentElement.style.setProperty("--vz-vv-top", `${vvTop}px`);
+    document.documentElement.style.setProperty("--vz-vv-h", `${vvHeight}px`);
     document.documentElement.style.setProperty("--vz-video-dock-h", `${dockHeight}px`);
     document.documentElement.style.setProperty("--vz-sheet-top", `${sheetTop}px`);
     document.documentElement.style.setProperty("--vz-sheet-h", `${sheetHeight}px`);
@@ -1739,7 +1740,7 @@ function attachViewportKeyboardSync(panel) {
     viewport.removeEventListener("resize", scheduleMetrics);
     viewport.removeEventListener("scroll", scheduleMetrics);
     lastVvSig = "";
-    ["--vz-vv-top", "--vz-video-dock-h", "--vz-sheet-top", "--vz-sheet-h"].forEach((prop) =>
+    ["--vz-vv-top", "--vz-vv-h", "--vz-video-dock-h", "--vz-sheet-top", "--vz-sheet-h"].forEach((prop) =>
       document.documentElement.style.removeProperty(prop)
     );
     if (panel instanceof HTMLElement) {
