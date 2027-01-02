@@ -1664,8 +1664,8 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
   const dockHeight = keyboardOpen
     ? 0
     : isVideo
-      ? Math.max(180, Math.round(vvHeight * 0.42))
-      : Math.max(56, Math.round(vvHeight * 0.12));
+      ? Math.max(150, Math.round(vvHeight * 0.33))
+      : Math.max(56, Math.round(vvHeight * 0.1));
   const sheetTop = vvTop + dockHeight;
   const sheetHeight = Math.max(220, vvHeight - dockHeight);
 
