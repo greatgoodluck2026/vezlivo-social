@@ -604,7 +604,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 #vz-comment-lightbox {
   position: fixed !important;
   inset: 0 !important;
-  z-index: 10020 !important;
+  z-index: 100020 !important;
 }
 
 /* KEYBOARD OPEN */
