@@ -572,7 +572,7 @@ export function createStickerModal({
       nextStage === "image" && mode === "image" ? "flex" : "none";
 
     textControlsEl.style.display =
-      nextStage === "image" && mode === "text" ? "flex" : "none";
+      nextStage === "image" && (mode === "image" || mode === "text") ? "flex" : "none";
 
     footerImage.style.display = isDark ? "none" : "flex";
     footerPreview.style.display = nextStage === "preview" ? "flex" : "none";
