@@ -100,22 +100,22 @@ export function createStickerModal({
       </div>
 
       <!-- Trim Header (WhatsApp Stage 1) -->
-      <div id="vz-cs-top-trim" style="display:none;align-items:center;justify-content:space-between;color:#ffffff;">
-        <button type="button" id="vz-cs-trim-cancel" style="border:0;background:transparent;color:#ffffff;font-size:14px;font-weight:600;cursor:pointer;padding:6px 4px;">Cancel</button>
-        <div style="display:flex;flex-direction:column;align-items:center;">
+      <div id="vz-cs-top-trim" style="display:none;align-items:center;justify-content:space-between;color:#ffffff;position:relative;z-index:3;">
+        <button type="button" id="vz-cs-trim-cancel" style="border:0;background:rgba(9,13,22,0.65);color:#ffffff;font-size:14px;font-weight:600;cursor:pointer;padding:6px 10px;border-radius:999px;">Cancel</button>
+        <div style="display:flex;flex-direction:column;align-items:center;background:rgba(9,13,22,0.65);padding:4px 12px;border-radius:999px;">
           <strong style="font-size:15px;">Trim</strong>
           <span id="vz-cs-trim-range" style="font-size:11px;color:#cbd5e1;font-variant-numeric:tabular-nums;">0:00 - 0:05</span>
         </div>
-        <button type="button" id="vz-cs-trim-done" style="border:0;background:transparent;color:#4ade80;font-size:14px;font-weight:700;cursor:pointer;padding:6px 4px;">Done</button>
+        <button type="button" id="vz-cs-trim-done" style="border:0;background:rgba(9,13,22,0.65);color:#4ade80;font-size:14px;font-weight:700;cursor:pointer;padding:6px 12px;border-radius:999px;">Done</button>
       </div>
 
       <!-- Preview Header (WhatsApp Stage 2) -->
-      <div id="vz-cs-top-preview" style="display:none;align-items:center;justify-content:space-between;color:#ffffff;">
-        <button type="button" id="vz-cs-preview-close" style="border:0;background:rgba(255,255,255,0.14);color:#ffffff;width:34px;height:34px;border-radius:999px;font-size:15px;font-weight:700;cursor:pointer;">✕</button>
+      <div id="vz-cs-top-preview" style="display:none;align-items:center;justify-content:space-between;color:#ffffff;position:relative;z-index:3;">
+        <button type="button" id="vz-cs-preview-close" style="border:0;background:rgba(9,13,22,0.65);color:#ffffff;width:36px;height:36px;border-radius:999px;font-size:15px;font-weight:700;cursor:pointer;">✕</button>
         <div style="display:flex;align-items:center;gap:8px;">
-          <button type="button" id="vz-cs-retrim" style="border:0;background:rgba(255,255,255,0.14);color:#ffffff;height:34px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;">✂ 5s</button>
-          <button type="button" id="vz-cs-bookmark" style="border:0;background:rgba(255,255,255,0.14);color:#ffffff;width:34px;height:34px;border-radius:999px;font-size:15px;cursor:pointer;" title="Save to favourites">☆</button>
-          <button type="button" id="vz-cs-stamp-cycle" style="border:0;background:rgba(255,255,255,0.14);color:#ffffff;height:34px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;">☺ Stamp</button>
+          <button type="button" id="vz-cs-retrim" style="border:0;background:rgba(9,13,22,0.65);color:#ffffff;height:36px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;">✂ 5s</button>
+          <button type="button" id="vz-cs-bookmark" style="border:0;background:rgba(9,13,22,0.65);color:#ffffff;width:36px;height:36px;border-radius:999px;font-size:15px;cursor:pointer;" title="Save to favourites">☆</button>
+          <button type="button" id="vz-cs-stamp-cycle" style="border:0;background:rgba(9,13,22,0.65);color:#ffffff;height:36px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;">☺ Stamp</button>
         </div>
       </div>
 
@@ -126,12 +126,10 @@ export function createStickerModal({
       </div>
 
       <!-- Stage 1: Full-screen Filmstrip Trimmer -->
-      <div id="vz-cs-trim-stage" style="display:none;flex:1;flex-direction:column;justify-content:space-between;gap:16px;">
-        <div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:0;">
-          <video id="vz-cs-trim-video" playsinline muted loop preload="metadata" style="width:100%;max-height:58dvh;border-radius:14px;background:#000;object-fit:contain;"></video>
-        </div>
+      <div id="vz-cs-trim-stage" style="display:none;position:fixed;inset:0;z-index:1;flex-direction:column;justify-content:flex-end;padding:16px 16px 24px;background:#000;">
+        <video id="vz-cs-trim-video" playsinline muted loop preload="metadata" style="position:fixed;inset:0;width:100vw;height:100dvh;background:#000;object-fit:cover;z-index:0;"></video>
 
-        <div id="vz-cs-filmstrip-wrap" style="position:relative;height:56px;border-radius:10px;overflow:hidden;background:#1e293b;user-select:none;touch-action:none;">
+        <div id="vz-cs-filmstrip-wrap" style="position:relative;z-index:3;height:56px;border-radius:10px;overflow:hidden;background:rgba(30,41,59,0.9);user-select:none;touch-action:none;">
           <div id="vz-cs-filmstrip-track" style="display:flex;width:100%;height:100%;"></div>
           <div id="vz-cs-dim-left" style="position:absolute;top:0;bottom:0;left:0;width:0%;background:rgba(0,0,0,0.62);pointer-events:none;"></div>
           <div id="vz-cs-dim-right" style="position:absolute;top:0;bottom:0;right:0;width:0%;background:rgba(0,0,0,0.62);pointer-events:none;"></div>
@@ -142,12 +140,10 @@ export function createStickerModal({
         </div>
       </div>
 
-      <!-- Stage 2: Sticker Preview (Muted Looping Square) -->
-      <div id="vz-cs-preview-stage" style="display:none;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:14px;">
-        <div style="position:relative;width:min(76vw,340px);aspect-ratio:1/1;border-radius:20px;overflow:hidden;background:#0b1120;box-shadow:0 16px 40px rgba(0,0,0,0.45);">
-          <video id="vz-cs-preview-video" playsinline muted loop preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;"></video>
-          <div id="vz-cs-stamp-badge" style="position:absolute;bottom:12px;right:12px;font-size:42px;line-height:1;filter:drop-shadow(0 4px 10px rgba(0,0,0,0.5));pointer-events:none;"></div>
-        </div>
+      <!-- Stage 2: Full-screen Sticker Preview -->
+      <div id="vz-cs-preview-stage" style="display:none;position:fixed;inset:0;z-index:1;pointer-events:none;">
+        <video id="vz-cs-preview-video" playsinline muted loop preload="metadata" style="position:fixed;inset:0;width:100vw;height:100dvh;background:#000;object-fit:cover;display:block;"></video>
+        <div id="vz-cs-stamp-badge" style="position:fixed;bottom:96px;right:20px;font-size:48px;line-height:1;filter:drop-shadow(0 4px 10px rgba(0,0,0,0.55));pointer-events:none;z-index:2;"></div>
       </div>
 
       <!-- Image Crop Stage -->
@@ -172,7 +168,7 @@ export function createStickerModal({
         </label>
       </div>
 
-      <div id="vz-cs-status" style="font-size:12px;color:#f87171;min-height:16px;text-align:center;"></div>
+      <div id="vz-cs-status" style="position:relative;z-index:3;font-size:12px;color:#f87171;min-height:16px;text-align:center;"></div>
 
       <!-- Footer: Image mode -->
       <div id="vz-cs-footer-image" style="display:flex;gap:8px;">
@@ -181,8 +177,8 @@ export function createStickerModal({
       </div>
 
       <!-- Footer: Video Preview mode (WhatsApp Stage 2) -->
-      <div id="vz-cs-footer-preview" style="display:none;align-items:center;gap:10px;">
-        <button type="button" id="vz-cs-add-fav" style="flex:1;padding:12px 14px;border-radius:999px;border:0;background:rgba(255,255,255,0.16);color:#ffffff;font-size:13px;font-weight:700;cursor:pointer;">Add to Favourites</button>
+      <div id="vz-cs-footer-preview" style="display:none;position:relative;z-index:3;align-items:center;gap:10px;">
+        <button type="button" id="vz-cs-add-fav" style="flex:1;padding:12px 14px;border-radius:999px;border:0;background:rgba(9,13,22,0.72);color:#ffffff;font-size:13px;font-weight:700;cursor:pointer;">Add to Favourites</button>
         <button type="button" id="vz-cs-send-sticker" style="width:48px;height:48px;border-radius:999px;border:0;background:#22c55e;color:#ffffff;font-size:18px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;" aria-label="Send sticker">➤</button>
       </div>
     </div>
@@ -226,7 +222,7 @@ export function createStickerModal({
     if (isDark) {
       backdrop.style.alignItems = "stretch";
       cardEl.style.cssText =
-        "width:100%;height:100dvh;max-height:100dvh;background:#090d16;color:#ffffff;border-radius:0;padding:16px 16px 24px;display:flex;flex-direction:column;gap:12px;overflow-y:auto;";
+        "position:relative;z-index:2;width:100%;height:100dvh;max-height:100dvh;background:transparent;color:#ffffff;border-radius:0;padding:16px 16px 24px;display:flex;flex-direction:column;justify-content:space-between;gap:12px;overflow:hidden;";
       statusEl.style.color = "#fca5a5";
     } else {
       backdrop.style.alignItems = "flex-end";
@@ -241,7 +237,7 @@ export function createStickerModal({
     sourceRow.style.display = isDark ? "none" : "flex";
 
     trimStage.style.display = nextStage === "trim" ? "flex" : "none";
-    previewStage.style.display = nextStage === "preview" ? "flex" : "none";
+    previewStage.style.display = nextStage === "preview" ? "block" : "none";
     imageStage.style.display = isDark ? "none" : "flex";
     controlsEl.style.display = nextStage === "image" ? "flex" : "none";
 
@@ -729,7 +725,6 @@ export function createStickerModal({
     const idx = QUICK_STAMPS.indexOf(stampEmoji);
     stampEmoji = QUICK_STAMPS[(idx + 1) % QUICK_STAMPS.length];
     stampBadge.textContent = stampEmoji;
-    // Stamp is baked into the recorded/captured file on save/send; reset session cache if already saved
     if (isSavedInSession) {
       isSavedInSession = false;
       persistedStickerMeta = null;
