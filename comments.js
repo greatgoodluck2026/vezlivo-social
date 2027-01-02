@@ -1374,10 +1374,12 @@ function renderCommentRowsHtml(comments = [], { ownerUid = "" } = {}) {
     }
   }
 
-  return topLevel
+  const orderedTopLevel = sortComments(topLevel, "newest");
+
+  return orderedTopLevel
     .map((comment) => {
       const commentId = getCommentId(comment);
-      const replies = repliesByParent.get(commentId) || [];
+      const replies = sortComments(repliesByParent.get(commentId) || [], "oldest");
       const isExpanded = expandedReplies.has(commentId);
 
       const repliesHtml = replies.length
@@ -1571,7 +1573,7 @@ async function fetchCommentsFromBackend(kind, itemId) {
     if (!response.ok) return null;
     const data = await response.json().catch(() => null);
     if (!data?.ok || !Array.isArray(data.comments)) return null;
-    const deduped = dedupeCommentsById(data.comments);
+    const deduped = sortComments(dedupeCommentsById(data.comments), "newest");
     return { comments: deduped, count: Number(data.count ?? deduped.length) };
   } catch (error) {
     console.error("Vezlivo comments loading error:", error);
@@ -2134,10 +2136,18 @@ async function submitComment(button) {
     syncAttachmentPreview(panel);
 
     const previous = commentCache.get(`${kind}:${id}`)?.comments || [];
-    const nextComments = dedupeCommentsById([
-      ...previous.filter((c) => getCommentId(c) !== resolvedCommentId),
-      savedComment
-    ]);
+    const nextComments = parentId
+      ? dedupeCommentsById([
+          ...previous.filter((c) => getCommentId(c) !== resolvedCommentId),
+          savedComment
+        ])
+      : sortComments(
+          dedupeCommentsById([
+            savedComment,
+            ...previous.filter((c) => getCommentId(c) !== resolvedCommentId)
+          ]),
+          "newest"
+        );
     const nextCount = Number(data.count ?? nextComments.length);
 
     syncPanelAndBadge(kind, id, nextComments, nextCount);
@@ -2152,7 +2162,7 @@ async function submitComment(button) {
         );
         parentRow?.scrollIntoView({ block: "nearest" });
       } else {
-        list.scrollTop = list.scrollHeight;
+        list.scrollTop = 0;
       }
     }
 
