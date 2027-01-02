@@ -3,8 +3,6 @@ import { uploadStickerFileBackend } from "./platform.js";
 import { deleteSavedSticker } from "./comments.js";
 
 export const MAX_STICKER_DURATION_SEC = 5;
-const FILMSTRIP_FRAMES = 8;
-const QUICK_STAMPS = ["", "🔥", "😂", "😍", "💯", "👀"];
 
 export function clampStickerTrimWindow(startSec, durationSec, maxSec = MAX_STICKER_DURATION_SEC) {
   const safeDuration = Math.max(0, Number(durationSec) || 0);
@@ -28,10 +26,12 @@ function formatTrimTime(sec) {
 }
 
 /**
- * Opens the Create Sticker modal matching the two-stage flow:
- *  - Stage 1 (Video): Full-screen filmstrip Trim (max 5s window) -> Done
- *  - Stage 2 (Preview): Muted looping sticker preview + stamp + Save & Send
- *  - Image mode: Square crop -> Use in Comment / Save & Use
+ * Opens the Create Sticker sheet for a comment panel.
+ * Supports:
+ *  - From Image (file input -> square crop)
+ *  - From Video (full-screen 5s trim & loop + frame capture)
+ *  - Use in Comment (attaches pending sticker without polluting Saved)
+ *  - Save & Use (saves via platform.js to backend, saves to Saved stickers, attaches to comment)
  */
 export function createStickerModal({
   panel,
@@ -56,17 +56,13 @@ export function createStickerModal({
   let imageObjectUrl = "";
   let videoObjectUrl = "";
   let label = "Sticker";
-  let cropSize = 1;
-  let offsetX = 0;
-  let offsetY = 0;
+  let cropSize = 1; // 0.35 .. 1.0 of min(width, height)
+  let offsetX = 0;  // -100 .. 100
+  let offsetY = 0;  // -100 .. 100
   let mode = "none"; // "none" | "image" | "video"
-  let stage = "picker"; // "picker" | "trim" | "preview" | "image"
   let videoDuration = 0;
   let trimStartSec = 0;
   let trimEndSec = MAX_STICKER_DURATION_SEC;
-  let stampEmoji = "";
-  let isSavedInSession = false;
-  let filmstripToken = 0;
 
   const revokeUrl = (url) => {
     if (typeof url === "string" && url.startsWith("blob:")) {
@@ -77,7 +73,6 @@ export function createStickerModal({
   };
 
   const cleanup = () => {
-    filmstripToken += 1;
     revokeUrl(imageObjectUrl);
     revokeUrl(videoObjectUrl);
     imageObjectUrl = "";
@@ -88,72 +83,40 @@ export function createStickerModal({
   const backdrop = document.createElement("div");
   backdrop.id = "vz-create-sticker-sheet";
   backdrop.style.cssText =
-    "position:fixed;inset:0;z-index:100002;background:rgba(15,23,42,0.72);display:flex;align-items:flex-end;";
+    "position:fixed;inset:0;z-index:100002;background:rgba(15,23,42,0.68);display:flex;align-items:flex-end;";
 
   backdrop.innerHTML = `
-    <div id="vz-cs-card" style="width:100%;background:#ffffff;color:#161823;border-radius:18px 18px 0 0;padding:14px 16px 22px;display:flex;flex-direction:column;gap:12px;max-height:90dvh;overflow-y:auto;">
-      <!-- Picker / Image Header -->
-      <div id="vz-cs-top-light" style="display:flex;align-items:center;justify-content:space-between;">
-        <strong style="font-size:15px;">Create Sticker</strong>
+    <div id="vz-cs-card" style="width:100%;background:#ffffff;color:#161823;border-radius:18px 18px 0 0;padding:14px 16px 22px;display:flex;flex-direction:column;gap:12px;max-height:90dvh;overflow-y:auto;transition:all 140ms ease;">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <strong id="vz-cs-title" style="font-size:15px;">Create Sticker</strong>
         <button type="button" id="vz-cs-close" style="border:0;background:#f1f2f4;color:#161823;width:30px;height:30px;border-radius:999px;font-weight:700;cursor:pointer;">✕</button>
       </div>
 
-      <!-- Trim Header (WhatsApp Stage 1) -->
-      <div id="vz-cs-top-trim" style="display:none;align-items:center;justify-content:space-between;color:#ffffff;">
-        <button type="button" id="vz-cs-trim-cancel" style="border:0;background:transparent;color:#ffffff;font-size:14px;font-weight:600;cursor:pointer;padding:6px 4px;">Cancel</button>
-        <div style="display:flex;flex-direction:column;align-items:center;">
-          <strong style="font-size:15px;">Trim</strong>
-          <span id="vz-cs-trim-range" style="font-size:11px;color:#cbd5e1;font-variant-numeric:tabular-nums;">0:00 - 0:05</span>
-        </div>
-        <button type="button" id="vz-cs-trim-done" style="border:0;background:transparent;color:#4ade80;font-size:14px;font-weight:700;cursor:pointer;padding:6px 4px;">Done</button>
-      </div>
-
-      <!-- Preview Header (WhatsApp Stage 2) -->
-      <div id="vz-cs-top-preview" style="display:none;align-items:center;justify-content:space-between;color:#ffffff;">
-        <button type="button" id="vz-cs-preview-close" style="border:0;background:rgba(255,255,255,0.14);color:#ffffff;width:34px;height:34px;border-radius:999px;font-size:15px;font-weight:700;cursor:pointer;">✕</button>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <button type="button" id="vz-cs-retrim" style="border:0;background:rgba(255,255,255,0.14);color:#ffffff;height:34px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;">✂ 5s</button>
-          <button type="button" id="vz-cs-bookmark" style="border:0;background:rgba(255,255,255,0.14);color:#ffffff;width:34px;height:34px;border-radius:999px;font-size:15px;cursor:pointer;" title="Save to favourites">☆</button>
-          <button type="button" id="vz-cs-stamp-cycle" style="border:0;background:rgba(255,255,255,0.14);color:#ffffff;height:34px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;">☺ Stamp</button>
-        </div>
-      </div>
-
-      <!-- Source Buttons -->
-      <div id="vz-cs-source-row" style="display:flex;gap:8px;">
+      <div style="display:flex;gap:8px;">
         <button type="button" id="vz-cs-photo" style="flex:1;padding:10px 12px;border-radius:12px;border:1px solid #d1d5db;background:#f9fafb;color:#161823;font-size:13px;font-weight:600;cursor:pointer;">From Image</button>
-        <button type="button" id="vz-cs-video" style="flex:1;padding:10px 12px;border-radius:12px;border:1px solid #d1d5db;background:#f9fafb;color:#161823;font-size:13px;font-weight:600;cursor:pointer;">From Video</button>
+        <button type="button" id="vz-cs-video" style="flex:1;padding:10px 12px;border-radius:12px;border:1px solid #d1d5db;background:#f9fafb;color:#161823;font-size:13px;font-weight:600;cursor:pointer;">Trim Video (5s)</button>
       </div>
 
-      <!-- Stage 1: Full-screen Filmstrip Trimmer -->
-      <div id="vz-cs-trim-stage" style="display:none;flex:1;flex-direction:column;justify-content:space-between;gap:16px;">
-        <div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:0;">
-          <video id="vz-cs-trim-video" playsinline muted loop preload="metadata" style="width:100%;max-height:58dvh;border-radius:14px;background:#000;object-fit:contain;"></video>
+      <div id="vz-cs-video-stage" style="display:none;flex-direction:column;gap:10px;padding:12px;border-radius:14px;background:#0f172a;color:#ffffff;">
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;">
+          <span style="font-weight:700;">Sticker Trim Window (max ${MAX_STICKER_DURATION_SEC}s)</span>
+          <span id="vz-cs-trim-range" style="font-variant-numeric:tabular-nums;color:#fde047;font-weight:700;">0:00 - 0:05</span>
         </div>
-
-        <div id="vz-cs-filmstrip-wrap" style="position:relative;height:56px;border-radius:10px;overflow:hidden;background:#1e293b;user-select:none;touch-action:none;">
-          <div id="vz-cs-filmstrip-track" style="display:flex;width:100%;height:100%;"></div>
-          <div id="vz-cs-dim-left" style="position:absolute;top:0;bottom:0;left:0;width:0%;background:rgba(0,0,0,0.62);pointer-events:none;"></div>
-          <div id="vz-cs-dim-right" style="position:absolute;top:0;bottom:0;right:0;width:0%;background:rgba(0,0,0,0.62);pointer-events:none;"></div>
-          <div id="vz-cs-trim-box" style="position:absolute;top:0;bottom:0;left:0%;width:100%;border:3px solid #facc15;border-radius:8px;box-sizing:border-box;cursor:grab;display:flex;align-items:center;justify-content:space-between;">
-            <span style="width:10px;height:26px;border-radius:4px;background:#facc15;margin-left:2px;"></span>
-            <span style="width:10px;height:26px;border-radius:4px;background:#facc15;margin-right:2px;"></span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Stage 2: Sticker Preview (Muted Looping Square) -->
-      <div id="vz-cs-preview-stage" style="display:none;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:14px;">
-        <div style="position:relative;width:min(76vw,340px);aspect-ratio:1/1;border-radius:20px;overflow:hidden;background:#0b1120;box-shadow:0 16px 40px rgba(0,0,0,0.45);">
-          <video id="vz-cs-preview-video" playsinline muted loop preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;"></video>
-          <div id="vz-cs-stamp-badge" style="position:absolute;bottom:12px;right:12px;font-size:42px;line-height:1;filter:drop-shadow(0 4px 10px rgba(0,0,0,0.5));pointer-events:none;"></div>
+        <video id="vz-cs-video-el" playsinline muted loop preload="metadata" style="width:100%;max-height:46dvh;border-radius:12px;background:#000;object-fit:contain;"></video>
+        <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:#e2e8f0;">
+          <span>Start time</span>
+          <input id="vz-cs-trim-start" type="range" min="0" max="0" step="0.1" value="0" style="width:100%;" />
+        </label>
+        <div style="display:flex;gap:8px;">
+          <button type="button" id="vz-cs-preview-loop" style="flex:1;padding:8px 10px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.12);color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;">Replay Clip</button>
+          <button type="button" id="vz-cs-snap-frame" style="flex:1;padding:8px 10px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.12);color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;">Crop Still Frame</button>
         </div>
       </div>
 
-      <!-- Image Crop Stage -->
       <div id="vz-cs-image-stage" style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px;border-radius:14px;background:#f4f5f7;">
         <canvas id="vz-cs-canvas" width="240" height="240" style="width:220px;height:220px;border-radius:14px;background:#ffffff;border:1px solid #e5e7eb;"></canvas>
         <img id="vz-cs-source" alt="" style="display:none;" />
-        <div id="vz-cs-empty" style="font-size:12px;color:#73767d;">Choose a photo or video to create a sticker.</div>
+        <div id="vz-cs-empty" style="font-size:12px;color:#73767d;">Choose a photo or pick a video to trim up to 5 seconds.</div>
       </div>
 
       <div id="vz-cs-controls" style="display:none;flex-direction:column;gap:8px;">
@@ -171,45 +134,24 @@ export function createStickerModal({
         </label>
       </div>
 
-      <div id="vz-cs-status" style="font-size:12px;color:#f87171;min-height:16px;text-align:center;"></div>
+      <input id="vz-cs-label" type="text" maxlength="20" placeholder="Sticker label (optional)" style="padding:9px 12px;border-radius:10px;border:1px solid #d1d5db;font-size:13px;" />
 
-      <!-- Footer: Image mode -->
-      <div id="vz-cs-footer-image" style="display:flex;gap:8px;">
+      <div id="vz-cs-status" style="font-size:12px;color:#991b1b;min-height:16px;"></div>
+
+      <div style="display:flex;gap:8px;">
         <button type="button" id="vz-cs-use" disabled style="flex:1;padding:11px 12px;border-radius:12px;border:0;background:#fef08a;color:#161823;font-size:13px;font-weight:700;cursor:pointer;">Use in Comment</button>
         <button type="button" id="vz-cs-save" disabled style="flex:1;padding:11px 12px;border-radius:12px;border:0;background:#161823;color:#ffffff;font-size:13px;font-weight:700;cursor:pointer;">Save &amp; Use</button>
-      </div>
-
-      <!-- Footer: Video Preview mode (WhatsApp Stage 2) -->
-      <div id="vz-cs-footer-preview" style="display:none;align-items:center;gap:10px;">
-        <button type="button" id="vz-cs-add-fav" style="flex:1;padding:12px 14px;border-radius:999px;border:0;background:rgba(255,255,255,0.16);color:#ffffff;font-size:13px;font-weight:700;cursor:pointer;">Add to Favourites</button>
-        <button type="button" id="vz-cs-send-sticker" style="width:48px;height:48px;border-radius:999px;border:0;background:#22c55e;color:#ffffff;font-size:18px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;" aria-label="Send sticker">➤</button>
       </div>
     </div>
   `;
 
   const cardEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-card"));
-  const topLight = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-top-light"));
-  const topTrim = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-top-trim"));
-  const topPreview = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-top-preview"));
-  const sourceRow = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-source-row"));
-  const trimStage = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-trim-stage"));
-  const previewStage = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-preview-stage"));
+  const titleEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-title"));
+  const videoStage = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-video-stage"));
   const imageStage = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-image-stage"));
-  const footerImage = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-footer-image"));
-  const footerPreview = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-footer-preview"));
-
-  const trimVideoEl = /** @type {HTMLVideoElement} */ (backdrop.querySelector("#vz-cs-trim-video"));
-  const previewVideoEl = /** @type {HTMLVideoElement} */ (backdrop.querySelector("#vz-cs-preview-video"));
-  const filmstripWrap = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-filmstrip-wrap"));
-  const filmstripTrack = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-filmstrip-track"));
-  const dimLeft = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-dim-left"));
-  const dimRight = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-dim-right"));
-  const trimBox = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-trim-box"));
+  const trimVideoEl = /** @type {HTMLVideoElement} */ (backdrop.querySelector("#vz-cs-video-el"));
+  const trimStartInput = /** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-cs-trim-start"));
   const trimRangeLabel = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-trim-range"));
-  const stampBadge = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-stamp-badge"));
-  const bookmarkBtn = /** @type {HTMLButtonElement} */ (backdrop.querySelector("#vz-cs-bookmark"));
-  const addFavBtn = /** @type {HTMLButtonElement} */ (backdrop.querySelector("#vz-cs-add-fav"));
-
   const canvas = /** @type {HTMLCanvasElement} */ (backdrop.querySelector("#vz-cs-canvas"));
   const sourceImg = /** @type {HTMLImageElement} */ (backdrop.querySelector("#vz-cs-source"));
   const emptyEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-empty"));
@@ -217,95 +159,29 @@ export function createStickerModal({
   const statusEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-cs-status"));
   const useBtn = /** @type {HTMLButtonElement} */ (backdrop.querySelector("#vz-cs-use"));
   const saveBtn = /** @type {HTMLButtonElement} */ (backdrop.querySelector("#vz-cs-save"));
+  const labelInput = /** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-cs-label"));
 
-  const applyStageLayout = (nextStage) => {
-    stage = nextStage;
-    const isDark = nextStage === "trim" || nextStage === "preview";
-
-    if (isDark) {
+  const applyFullScreenLayout = (fullScreen) => {
+    if (fullScreen) {
       backdrop.style.alignItems = "stretch";
-      cardEl.style.cssText =
-        "width:100%;height:100dvh;max-height:100dvh;background:#090d16;color:#ffffff;border-radius:0;padding:16px 16px 24px;display:flex;flex-direction:column;gap:12px;overflow-y:auto;";
-      statusEl.style.color = "#fca5a5";
+      cardEl.style.borderRadius = "0";
+      cardEl.style.maxHeight = "100dvh";
+      cardEl.style.height = "100dvh";
+      titleEl.textContent = "Trim Video Sticker";
     } else {
       backdrop.style.alignItems = "flex-end";
-      cardEl.style.cssText =
-        "width:100%;height:auto;max-height:90dvh;background:#ffffff;color:#161823;border-radius:18px 18px 0 0;padding:14px 16px 22px;display:flex;flex-direction:column;gap:12px;overflow-y:auto;";
-      statusEl.style.color = "#991b1b";
+      cardEl.style.borderRadius = "18px 18px 0 0";
+      cardEl.style.maxHeight = "90dvh";
+      cardEl.style.height = "auto";
+      titleEl.textContent = "Create Sticker";
     }
-
-    topLight.style.display = isDark ? "none" : "flex";
-    topTrim.style.display = nextStage === "trim" ? "flex" : "none";
-    topPreview.style.display = nextStage === "preview" ? "flex" : "none";
-    sourceRow.style.display = isDark ? "none" : "flex";
-
-    trimStage.style.display = nextStage === "trim" ? "flex" : "none";
-    previewStage.style.display = nextStage === "preview" ? "flex" : "none";
-    imageStage.style.display = isDark ? "none" : "flex";
-    controlsEl.style.display = nextStage === "image" ? "flex" : "none";
-
-    footerImage.style.display = isDark ? "none" : "flex";
-    footerPreview.style.display = nextStage === "preview" ? "flex" : "none";
   };
 
   const syncTrimWindowUi = () => {
-    const clamped = clampStickerTrimWindow(trimStartSec, videoDuration, MAX_STICKER_DURATION_SEC);
+    const clamped = clampStickerTrimWindow(trimStartInput.value, videoDuration, MAX_STICKER_DURATION_SEC);
     trimStartSec = clamped.startSec;
     trimEndSec = clamped.endSec;
     trimRangeLabel.textContent = `${formatTrimTime(trimStartSec)} - ${formatTrimTime(trimEndSec)}`;
-
-    const safeDur = Math.max(videoDuration, MAX_STICKER_DURATION_SEC);
-    const leftPct = Math.max(0, Math.min(100, (trimStartSec / safeDur) * 100));
-    const widthPct = Math.max(12, Math.min(100 - leftPct, ((trimEndSec - trimStartSec) / safeDur) * 100));
-    const rightPct = Math.max(0, 100 - (leftPct + widthPct));
-
-    trimBox.style.left = `${leftPct}%`;
-    trimBox.style.width = `${widthPct}%`;
-    dimLeft.style.width = `${leftPct}%`;
-    dimRight.style.width = `${rightPct}%`;
-  };
-
-  const buildFilmstrip = async (src) => {
-    const token = ++filmstripToken;
-    filmstripTrack.innerHTML = "";
-    if (!src || !videoDuration) return;
-
-    const probe = document.createElement("video");
-    probe.muted = true;
-    probe.playsInline = true;
-    probe.preload = "auto";
-    probe.src = src;
-
-    await new Promise((resolve) => {
-      probe.onloadedmetadata = resolve;
-      probe.onerror = resolve;
-      setTimeout(resolve, 2500);
-    });
-    if (token !== filmstripToken || !probe.videoWidth) return;
-
-    const thumbCanvas = document.createElement("canvas");
-    thumbCanvas.width = 72;
-    thumbCanvas.height = 56;
-    const tctx = thumbCanvas.getContext("2d");
-    if (!tctx) return;
-
-    for (let i = 0; i < FILMSTRIP_FRAMES; i++) {
-      if (token !== filmstripToken) return;
-      const t = (videoDuration * i) / Math.max(1, FILMSTRIP_FRAMES - 1);
-      probe.currentTime = Math.min(Math.max(0, t), Math.max(0, videoDuration - 0.05));
-      await new Promise((resolve) => {
-        probe.onseeked = resolve;
-        setTimeout(resolve, 350);
-      });
-      if (token !== filmstripToken) return;
-
-      tctx.drawImage(probe, 0, 0, thumbCanvas.width, thumbCanvas.height);
-      const tile = document.createElement("img");
-      tile.src = thumbCanvas.toDataURL("image/jpeg", 0.65);
-      tile.alt = "";
-      tile.style.cssText = "flex:1;min-width:0;height:100%;object-fit:cover;display:block;";
-      filmstripTrack.appendChild(tile);
-    }
   };
 
   const drawPreview = () => {
@@ -325,9 +201,10 @@ export function createStickerModal({
 
   const loadImageSource = (src, nextLabel = "Sticker") => {
     mode = "image";
+    applyFullScreenLayout(false);
+    videoStage.style.display = "none";
+    imageStage.style.display = "flex";
     trimVideoEl.pause();
-    previewVideoEl.pause();
-    applyStageLayout("image");
 
     if (src.startsWith("blob:") && src !== imageObjectUrl) {
       revokeUrl(imageObjectUrl);
@@ -338,6 +215,10 @@ export function createStickerModal({
     offsetX = 0;
     offsetY = 0;
     label = nextLabel || "Sticker";
+    labelInput.value = label;
+    /** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-cs-zoom")).value = "100";
+    /** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-cs-px")).value = "0";
+    /** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-cs-py")).value = "0";
 
     sourceImg.onload = () => {
       emptyEl.style.display = "none";
@@ -355,13 +236,10 @@ export function createStickerModal({
 
   const loadVideoSource = (src, nextLabel = "Video Sticker") => {
     mode = "video";
-    stampEmoji = "";
-    stampBadge.textContent = "";
-    isSavedInSession = false;
-    bookmarkBtn.textContent = "☆";
-    addFavBtn.textContent = "Add to Favourites";
-    previewVideoEl.pause();
-    applyStageLayout("trim");
+    applyFullScreenLayout(true);
+    imageStage.style.display = "none";
+    controlsEl.style.display = "none";
+    videoStage.style.display = "flex";
 
     if (src.startsWith("blob:") && src !== videoObjectUrl) {
       revokeUrl(videoObjectUrl);
@@ -369,24 +247,31 @@ export function createStickerModal({
     }
 
     label = nextLabel || "Video Sticker";
+    labelInput.value = label;
     trimStartSec = 0;
     trimEndSec = MAX_STICKER_DURATION_SEC;
+    trimStartInput.value = "0";
     trimRangeLabel.textContent = "0:00 - 0:05";
     statusEl.textContent = "Loading video...";
+    useBtn.disabled = true;
+    saveBtn.disabled = true;
 
     trimVideoEl.onloadedmetadata = () => {
       videoDuration = Number.isFinite(trimVideoEl.duration) ? trimVideoEl.duration : 0;
+      const maxStart = Math.max(0, videoDuration - MAX_STICKER_DURATION_SEC);
+      trimStartInput.max = String(maxStart.toFixed(2));
       syncTrimWindowUi();
       try {
         trimVideoEl.currentTime = trimStartSec;
       } catch (_) {}
       void trimVideoEl.play?.().catch(() => {});
+      useBtn.disabled = false;
+      saveBtn.disabled = false;
       statusEl.textContent = "";
-      void buildFilmstrip(src);
     };
 
     trimVideoEl.ontimeupdate = () => {
-      if (stage !== "trim") return;
+      if (mode !== "video") return;
       if (trimVideoEl.currentTime >= trimEndSec || trimVideoEl.currentTime < trimStartSec) {
         try {
           trimVideoEl.currentTime = trimStartSec;
@@ -402,28 +287,18 @@ export function createStickerModal({
     trimVideoEl.load();
   };
 
-  const enterPreviewStage = () => {
-    syncTrimWindowUi();
-    trimVideoEl.pause();
-    applyStageLayout("preview");
-
-    if (previewVideoEl.src !== videoObjectUrl) {
-      previewVideoEl.src = videoObjectUrl;
-      previewVideoEl.load();
+  const captureVideoFrameToImage = () => {
+    if (!trimVideoEl.videoWidth || !trimVideoEl.videoHeight) {
+      statusEl.textContent = "Video frame not ready yet.";
+      return;
     }
-    try {
-      previewVideoEl.currentTime = trimStartSec;
-    } catch (_) {}
-    void previewVideoEl.play?.().catch(() => {});
-
-    previewVideoEl.ontimeupdate = () => {
-      if (stage !== "preview") return;
-      if (previewVideoEl.currentTime >= trimEndSec || previewVideoEl.currentTime < trimStartSec) {
-        try {
-          previewVideoEl.currentTime = trimStartSec;
-        } catch (_) {}
-      }
-    };
+    const snap = document.createElement("canvas");
+    snap.width = trimVideoEl.videoWidth;
+    snap.height = trimVideoEl.videoHeight;
+    const ctx = snap.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(trimVideoEl, 0, 0, snap.width, snap.height);
+    loadImageSource(snap.toDataURL("image/png"), label || "Frame");
   };
 
   const exportImageStickerFile = async () => {
@@ -450,9 +325,9 @@ export function createStickerModal({
   const recordTrimmedVideoStickerFile = async () => {
     if (
       typeof MediaRecorder === "undefined" ||
-      !previewVideoEl.videoWidth ||
-      !previewVideoEl.videoHeight ||
-      typeof previewVideoEl.captureStream !== "function"
+      !trimVideoEl.videoWidth ||
+      !trimVideoEl.videoHeight ||
+      typeof trimVideoEl.captureStream !== "function"
     ) {
       return null;
     }
@@ -461,33 +336,28 @@ export function createStickerModal({
     const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported?.(m)) || "";
     if (!mimeType) return null;
 
-    const outCanvas = document.createElement("canvas");
-    outCanvas.width = 360;
-    outCanvas.height = 360;
-    const ctx = outCanvas.getContext("2d");
+    const canvasStream = document.createElement("canvas");
+    canvasStream.width = 360;
+    canvasStream.height = 360;
+    const ctx = canvasStream.getContext("2d");
     if (!ctx) return null;
 
-    const stream = outCanvas.captureStream(15);
+    const stream = canvasStream.captureStream(15);
     const recorder = new MediaRecorder(stream, { mimeType });
     const chunks = [];
+
     recorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) chunks.push(e.data);
     };
 
-    const clipMs = Math.max(500, Math.min(MAX_STICKER_DURATION_SEC * 1000, (trimEndSec - trimStartSec) * 1000));
-    previewVideoEl.pause();
-    previewVideoEl.currentTime = trimStartSec;
+    const clipDurationMs = Math.max(500, Math.min(MAX_STICKER_DURATION_SEC * 1000, (trimEndSec - trimStartSec) * 1000));
+    trimVideoEl.pause();
+    trimVideoEl.currentTime = trimStartSec;
 
     let rafId = 0;
     const drawLoop = () => {
       ctx.clearRect(0, 0, 360, 360);
-      ctx.drawImage(previewVideoEl, 0, 0, 360, 360);
-      if (stampEmoji) {
-        ctx.font = "64px sans-serif";
-        ctx.textAlign = "right";
-        ctx.textBaseline = "bottom";
-        ctx.fillText(stampEmoji, 340, 340);
-      }
+      ctx.drawImage(trimVideoEl, 0, 0, 360, 360);
       rafId = requestAnimationFrame(drawLoop);
     };
 
@@ -496,78 +366,27 @@ export function createStickerModal({
     });
 
     recorder.start();
-    await previewVideoEl.play?.().catch(() => {});
+    await trimVideoEl.play?.().catch(() => {});
     drawLoop();
 
-    await new Promise((resolve) => setTimeout(resolve, clipMs));
+    await new Promise((resolve) => setTimeout(resolve, clipDurationMs));
     cancelAnimationFrame(rafId);
-    previewVideoEl.pause();
+    trimVideoEl.pause();
     recorder.stop();
     await stopped;
 
     const blob = new Blob(chunks, { type: mimeType });
     if (!blob.size) return null;
+
     const ext = mimeType.includes("mp4") ? "mp4" : "webm";
     const safeName = (label || "video-sticker").toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || "video-sticker";
     return new File([blob], `${safeName}.${ext}`, { type: mimeType });
-  };
-
-  const captureFallbackFrameFile = async () => {
-    const out = document.createElement("canvas");
-    out.width = 512;
-    out.height = 512;
-    const ctx = out.getContext("2d");
-    if (!ctx || !previewVideoEl.videoWidth) return null;
-    ctx.drawImage(previewVideoEl, 0, 0, 512, 512);
-    if (stampEmoji) {
-      ctx.font = "84px sans-serif";
-      ctx.textAlign = "right";
-      ctx.textBaseline = "bottom";
-      ctx.fillText(stampEmoji, 488, 488);
-    }
-    const blob = await new Promise((resolve) => out.toBlob(resolve, "image/png", 0.92));
-    if (!blob) return null;
-    return new File([blob], `${label || "sticker"}.png`, { type: "image/png" });
-  };
-
-  const saveStickerToPack = async (file, isVideoSticker) => {
-    const prepared = isVideoSticker
-      ? file
-      : prepareImageForUpload
-        ? await prepareImageForUpload(file)
-        : file;
-
-    const persisted = await uploadStickerFileBackend(prepared, {
-      label,
-      source: isVideoSticker ? "video_trim_5s" : "sticker_modal"
-    });
-
-    const mediaUrl = persisted?.url || persisted?.stickerUrl || persisted?.sticker_url || "";
-    if (!mediaUrl) throw new Error("Save failed — sticker was not saved.");
-
-    const finalId = persisted?.id || persisted?.stickerId || `vz-custom-${Date.now()}`;
-    const savedSticker = {
-      id: finalId,
-      label: persisted?.label || label,
-      emoji: stampEmoji || "",
-      url: mediaUrl,
-      mediaType: isVideoSticker ? "video" : "image",
-      trimStartSec: isVideoSticker ? trimStartSec : undefined,
-      trimEndSec: isVideoSticker ? trimEndSec : undefined
-    };
-    addSavedSticker?.(savedSticker);
-    recordRecentSticker?.(savedSticker);
-    isSavedInSession = true;
-    bookmarkBtn.textContent = "★";
-    addFavBtn.textContent = "Saved in Favourites";
-    return { finalId, mediaUrl };
   };
 
   const finalize = async ({ saveToPack }) => {
     if (mode === "none") return;
     useBtn.disabled = true;
     saveBtn.disabled = true;
-    addFavBtn.disabled = true;
     statusEl.textContent = saveToPack ? "Saving sticker..." : "Attaching sticker...";
 
     try {
@@ -576,11 +395,14 @@ export function createStickerModal({
       let isVideoSticker = false;
 
       if (mode === "video") {
+        syncTrimWindowUi();
         file = await recordTrimmedVideoStickerFile();
         if (file) {
           isVideoSticker = true;
         } else {
-          file = await captureFallbackFrameFile();
+          // Fallback to cropped frame if browser/WebView lacks MediaRecorder
+          captureVideoFrameToImage();
+          file = await exportImageStickerFile();
         }
       } else {
         file = await exportImageStickerFile();
@@ -592,10 +414,34 @@ export function createStickerModal({
       let finalUrl = "";
       let finalId = `vz-custom-${Date.now()}`;
 
-      if (saveToPack && !isSavedInSession) {
-        const persisted = await saveStickerToPack(file, isVideoSticker);
-        finalUrl = persisted.mediaUrl;
-        finalId = persisted.finalId;
+      if (saveToPack) {
+        const prepared = isVideoSticker
+          ? file
+          : prepareImageForUpload
+            ? await prepareImageForUpload(file)
+            : file;
+
+        const persisted = await uploadStickerFileBackend(prepared, {
+          label,
+          source: isVideoSticker ? "video_trim_5s" : "sticker_modal"
+        });
+
+        const mediaUrl = persisted?.url || persisted?.stickerUrl || persisted?.sticker_url || "";
+        if (!mediaUrl) throw new Error("Save failed — sticker was not saved.");
+
+        finalUrl = mediaUrl;
+        finalId = persisted?.id || persisted?.stickerId || finalId;
+        const savedSticker = {
+          id: finalId,
+          label: persisted?.label || label,
+          emoji: "",
+          url: mediaUrl,
+          mediaType: isVideoSticker ? "video" : "image",
+          trimStartSec: isVideoSticker ? trimStartSec : undefined,
+          trimEndSec: isVideoSticker ? trimEndSec : undefined
+        };
+        addSavedSticker?.(savedSticker);
+        recordRecentSticker?.(savedSticker);
         revokeUrl(localPreviewUrl);
       }
 
@@ -603,7 +449,7 @@ export function createStickerModal({
         type: "sticker",
         mediaType: isVideoSticker ? "video" : "image",
         stickerId: finalId,
-        emoji: stampEmoji || "",
+        emoji: "",
         stickerUrl: finalUrl || localPreviewUrl,
         previewUrl: finalUrl || localPreviewUrl,
         trimStartSec: isVideoSticker ? trimStartSec : undefined,
@@ -621,58 +467,12 @@ export function createStickerModal({
     } catch (err) {
       useBtn.disabled = false;
       saveBtn.disabled = false;
-      addFavBtn.disabled = false;
       statusEl.textContent = err instanceof Error ? err.message : "Could not create sticker.";
       showComposerNotice?.(panel, statusEl.textContent);
     }
   };
 
-  // Drag 5s window across filmstrip
-  let dragging = false;
-  let dragStartX = 0;
-  let dragStartSec = 0;
-
-  filmstripWrap.addEventListener("pointerdown", (e) => {
-    const rect = filmstripWrap.getBoundingClientRect();
-    if (!rect.width || !videoDuration) return;
-    dragging = true;
-    dragStartX = e.clientX;
-    dragStartSec = trimStartSec;
-    filmstripWrap.setPointerCapture?.(e.pointerId);
-
-    const clickRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const clamped = clampStickerTrimWindow(clickRatio * videoDuration, videoDuration, MAX_STICKER_DURATION_SEC);
-    trimStartSec = clamped.startSec;
-    trimEndSec = clamped.endSec;
-    syncTrimWindowUi();
-    try {
-      trimVideoEl.currentTime = trimStartSec;
-    } catch (_) {}
-  });
-
-  filmstripWrap.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
-    const rect = filmstripWrap.getBoundingClientRect();
-    if (!rect.width || !videoDuration) return;
-    const deltaSec = ((e.clientX - dragStartX) / rect.width) * videoDuration;
-    const clamped = clampStickerTrimWindow(dragStartSec + deltaSec, videoDuration, MAX_STICKER_DURATION_SEC);
-    trimStartSec = clamped.startSec;
-    trimEndSec = clamped.endSec;
-    syncTrimWindowUi();
-    try {
-      trimVideoEl.currentTime = trimStartSec;
-    } catch (_) {}
-  });
-
-  const endDrag = () => {
-    dragging = false;
-  };
-  filmstripWrap.addEventListener("pointerup", endDrag);
-  filmstripWrap.addEventListener("pointercancel", endDrag);
-
   backdrop.querySelector("#vz-cs-close")?.addEventListener("click", cleanup);
-  backdrop.querySelector("#vz-cs-trim-cancel")?.addEventListener("click", cleanup);
-  backdrop.querySelector("#vz-cs-preview-close")?.addEventListener("click", cleanup);
   backdrop.addEventListener("click", (e) => {
     if (e.target === backdrop) cleanup();
   });
@@ -693,10 +493,14 @@ export function createStickerModal({
     /** @type {HTMLInputElement | null} */ (panel.querySelector(".vz-custom-sticker-input"))?.click();
   });
 
-  backdrop.querySelector("#vz-cs-trim-done")?.addEventListener("click", enterPreviewStage);
-  backdrop.querySelector("#vz-cs-retrim")?.addEventListener("click", () => {
-    previewVideoEl.pause();
-    applyStageLayout("trim");
+  trimStartInput.addEventListener("input", () => {
+    syncTrimWindowUi();
+    try {
+      trimVideoEl.currentTime = trimStartSec;
+    } catch (_) {}
+  });
+
+  backdrop.querySelector("#vz-cs-preview-loop")?.addEventListener("click", () => {
     syncTrimWindowUi();
     try {
       trimVideoEl.currentTime = trimStartSec;
@@ -704,32 +508,7 @@ export function createStickerModal({
     void trimVideoEl.play?.().catch(() => {});
   });
 
-  const cycleStamp = () => {
-    const idx = QUICK_STAMPS.indexOf(stampEmoji);
-    stampEmoji = QUICK_STAMPS[(idx + 1) % QUICK_STAMPS.length];
-    stampBadge.textContent = stampEmoji;
-  };
-  backdrop.querySelector("#vz-cs-stamp-cycle")?.addEventListener("click", cycleStamp);
-
-  const handleSaveOnly = async () => {
-    if (mode !== "video" || isSavedInSession) return;
-    addFavBtn.disabled = true;
-    statusEl.textContent = "Saving to favourites...";
-    try {
-      const file = (await recordTrimmedVideoStickerFile()) || (await captureFallbackFrameFile());
-      if (!file) throw new Error("Could not export sticker.");
-      await saveStickerToPack(file, file.type.startsWith("video/"));
-      statusEl.textContent = "Saved to favourites.";
-    } catch (err) {
-      statusEl.textContent = err instanceof Error ? err.message : "Could not save sticker.";
-    } finally {
-      addFavBtn.disabled = false;
-    }
-  };
-
-  bookmarkBtn.addEventListener("click", () => void handleSaveOnly());
-  addFavBtn.addEventListener("click", () => void handleSaveOnly());
-  backdrop.querySelector("#vz-cs-send-sticker")?.addEventListener("click", () => void finalize({ saveToPack: isSavedInSession }));
+  backdrop.querySelector("#vz-cs-snap-frame")?.addEventListener("click", captureVideoFrameToImage);
 
   const onControlsChange = () => {
     cropSize = Math.max(
@@ -744,13 +523,16 @@ export function createStickerModal({
       -100,
       Math.min(100, Number(/** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-cs-py")).value || 0))
     );
-    label = "Sticker";
+    label = (labelInput.value || "Sticker").trim() || "Sticker";
     drawPreview();
   };
 
   backdrop.querySelector("#vz-cs-zoom")?.addEventListener("input", onControlsChange);
   backdrop.querySelector("#vz-cs-px")?.addEventListener("input", onControlsChange);
   backdrop.querySelector("#vz-cs-py")?.addEventListener("input", onControlsChange);
+  labelInput.addEventListener("input", () => {
+    label = (labelInput.value || "Sticker").trim() || "Sticker";
+  });
 
   useBtn.addEventListener("click", () => void finalize({ saveToPack: false }));
   saveBtn.addEventListener("click", () => void finalize({ saveToPack: true }));
