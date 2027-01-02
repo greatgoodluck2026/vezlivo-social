@@ -61,7 +61,7 @@ body.vz-comments-open .vz-active-reel-docked {
   right: 0 !important;
   width: 100vw !important;
   max-width: 100vw !important;
-  height: var(--vz-video-dock-h, 28vh) !important;
+  height: var(--vz-video-dock-h, 33dvh) !important;
   min-height: 0 !important;
   max-height: none !important;
   margin: 0 !important;
@@ -173,8 +173,8 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   flex-direction: column !important;
   width: 100% !important;
   max-width: 100% !important;
-  height: var(--vz-sheet-h, 72dvh) !important;
-  max-height: var(--vz-sheet-h, 72dvh) !important;
+  height: var(--vz-sheet-h, 67dvh) !important;
+  max-height: var(--vz-sheet-h, 67dvh) !important;
   min-height: 220px !important;
   overflow: hidden !important;
   background: #ffffff !important;
@@ -186,7 +186,13 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   touch-action: pan-y;
 }
 
-.vz-comments-sheet::before {
+.vz-comments-backdrop[data-kind="post"] .vz-comments-sheet {
+  height: var(--vz-sheet-h, 90dvh) !important;
+  max-height: var(--vz-sheet-h, 90dvh) !important;
+}
+
+.vz-comments-sheet::before,
+.vz-comments-handle {
   content: "";
   display: block;
   flex: 0 0 auto;
@@ -195,6 +201,11 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   margin: 7px auto 3px;
   border-radius: 999px;
   background: #cfd4dc;
+}
+
+/* Prevent duplicate drag pill if both ::before and .vz-comments-handle exist */
+.vz-comments-sheet:has(> .vz-comments-handle)::before {
+  display: none;
 }
 
 /* LIGHT HEADER */
@@ -340,6 +351,36 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   overflow-wrap: anywhere;
 }
 
+.vz-comment-media {
+  margin-top: 4px;
+}
+
+.vz-comment-image {
+  display: block;
+  width: 100%;
+  max-width: 240px;
+  max-height: 240px;
+  border-radius: 12px;
+  border: 1px solid rgba(22, 24, 35, 0.1);
+  object-fit: cover;
+  cursor: zoom-in;
+}
+
+.vz-save-sticker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--vz-border);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--vz-text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .vz-comment-actions {
   display: flex;
   align-items: center;
@@ -411,6 +452,41 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   padding: 6px 12px max(10px, env(safe-area-inset-bottom, 0px)) !important;
   border-top: 1px solid #eef0f3 !important;
   background: #ffffff !important;
+}
+
+.vz-comment-notice {
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #991b1b;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.vz-attachment-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: #f4f5f7;
+}
+
+.vz-attachment-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: #e5e7eb;
+  color: #161823;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .vz-reply-banner {
@@ -552,6 +628,12 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   color: #161823 !important;
 }
 
+.vz-comments-sheet .comment-send-btn:disabled,
+.vz-comments-send:disabled {
+  opacity: 0.65;
+  cursor: default !important;
+}
+
 /* TOOLBAR ROW UNDER INPUT — DRAWN MONOCHROME ICONS, NO MIC */
 
 .vz-composer-toolbar {
@@ -587,6 +669,10 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   cursor: pointer;
 }
 
+.vz-sticker-toggle-btn.is-active {
+  color: var(--vz-pink) !important;
+}
+
 .vz-composer-toolbar svg {
   display: block;
   width: 22px;
@@ -598,8 +684,16 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 /* STICKER DRAWER */
 
 .vz-sticker-drawer {
+  margin-top: 8px;
+  max-height: 230px;
+  overflow-y: auto;
   background: #ffffff !important;
   border-top: 1px solid #eef0f3 !important;
+}
+
+.vz-sticker-tab-btn.is-active {
+  background: var(--vz-panel-light) !important;
+  color: var(--vz-text) !important;
 }
 
 /* OVERLAYS / SHEETS ABOVE COMMENTS */
