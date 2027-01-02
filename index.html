@@ -2,13 +2,26 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="description" content="Vezlivo — Create, share, and connect across your devices." />
   <title>Vezlivo</title>
 
   <!-- Paste verification meta or script tags (e.g., from Bitdefender) below -->
 
-  <link rel="stylesheet" href="./styles.css?v=11" />
+  <link rel="stylesheet" href="./styles.css?v=14" />
+  <link rel="stylesheet" href="./comments.css?v=5" />
+  <link rel="stylesheet" href="./publicprofile.css?v=1" />
+  <script>
+    window.addEventListener("error", (e) => {
+      const msg = e?.error?.message || e?.message || String(e || "Unknown error");
+      const loc = `${e?.filename || ""}:${e?.lineno || ""}`;
+      console.error("Vezlivo window error:", msg, loc, e?.error || e);
+    });
+    window.addEventListener("unhandledrejection", (e) => {
+      const reason = e?.reason?.message || e?.reason || "Unhandled rejection";
+      console.error("Vezlivo unhandled rejection:", reason, e?.reason || e);
+    });
+  </script>
 </head>
 <body class="vz-purple-theme">
   <!-- 2-Second Fullscreen Logo Splash -->
@@ -62,117 +75,6 @@
     </nav>
   </div>
 
-  <script>
-    (function () {
-      const logs = [];
-      let panel = null;
-
-      function ensurePanel() {
-        if (panel) return panel;
-        panel = document.createElement("div");
-        panel.id = "vz-boot-diag";
-        panel.style.cssText =
-          "position:fixed;left:10px;right:10px;bottom:10px;z-index:2147483647;" +
-          "background:#12081a;color:#ffe4ec;border:1.5px solid #a855f7;border-radius:14px;" +
-          "padding:10px 12px;display:flex;flex-direction:column;gap:8px;max-height:55vh;" +
-          "font-family:monospace;font-size:12px;box-shadow:0 12px 32px rgba(0,0,0,0.55);";
-
-        panel.innerHTML =
-          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
-          '<strong style="color:#fff;">Boot Diagnostic</strong>' +
-          '<div style="display:flex;gap:6px;">' +
-          '<button id="vz-diag-copy" type="button" style="padding:4px 10px;border-radius:8px;border:1px solid #a855f7;background:#271238;color:#fff;cursor:pointer;">Copy</button>' +
-          '<button id="vz-diag-clear-splash" type="button" style="padding:4px 10px;border-radius:8px;border:1px solid #fff;background:#fff;color:#12081a;font-weight:700;cursor:pointer;">Hide Splash</button>' +
-          '</div></div>' +
-          '<pre id="vz-diag-log" style="margin:0;overflow:auto;white-space:pre-wrap;word-break:break-word;flex:1;"></pre>';
-
-        (document.body || document.documentElement).appendChild(panel);
-
-        panel.querySelector("#vz-diag-copy").addEventListener("click", async () => {
-          const text = logs.join("\n\n");
-          try { await navigator.clipboard.writeText(text); } catch (_) {}
-        });
-
-        panel.querySelector("#vz-diag-clear-splash").addEventListener("click", () => {
-          const splash = document.getElementById("splash-screen");
-          if (splash) splash.remove();
-          panel.style.display = "none";
-        });
-
-        return panel;
-      }
-
-      function report(tag, detail) {
-        const line = `[${new Date().toISOString().slice(11, 23)}] ${tag}: ${detail}`;
-        logs.push(line);
-        const p = ensurePanel();
-        const pre = p.querySelector("#vz-diag-log");
-        if (pre) {
-          pre.textContent = logs.join("\n\n");
-          pre.scrollTop = pre.scrollHeight;
-        }
-      }
-
-      window.__vzBootReport = report;
-      window.__vzShowBootErr = (label, err) =>
-        report(label, (err && (err.stack || err.message)) || String(err));
-
-      window.addEventListener("error", (e) => {
-        const target = e.target;
-        if (target && target !== window && (target.tagName === "SCRIPT" || target.tagName === "LINK" || target.tagName === "IMG")) {
-          const url = target.src || target.href || "(unknown)";
-          report("ASSET_FAIL", `${target.tagName.toLowerCase()} -> ${url}`);
-          return;
-        }
-        const src = e.filename ? `${e.filename}:${e.lineno || 0}:${e.colno || 0}` : "inline/module";
-        report("ERROR", `${e.message || e.type} (${src})`);
-      }, true);
-
-      window.addEventListener("unhandledrejection", (e) => {
-        const reason = e.reason && (e.reason.stack || e.reason.message)
-          ? (e.reason.stack || e.reason.message)
-          : String(e.reason);
-        report("PROMISE", reason);
-      });
-
-      setTimeout(() => {
-        const splash = document.getElementById("splash-screen");
-        const appView = document.getElementById("app-view");
-        const hasContent = Boolean(appView && appView.children.length > 0);
-        if (splash && splash.isConnected && getComputedStyle(splash).display !== "none") {
-          report(
-            "SPLASH_STUCK",
-            `4500ms elapsed | appViewChildren=${appView ? appView.children.length : -1} | hasContent=${hasContent} | classes=${splash.className}`
-          );
-        }
-      }, 4500);
-    })();
-  </script>
-
-  <!-- Primary app entry (cache-busted) -->
-  <script type="module" src="./app.js?v=11"></script>
-
-  <!-- Module probe (excludes ./app.js so it doesn't double-execute) -->
-  <script type="module">
-    const mods = [
-      "./splash.js",
-      "./platform.js",
-      "./playback.js",
-      "./auth-ui.js",
-      "./activity.js",
-      "./profile.js",
-      "./discover.js",
-      "./create.js",
-      "./home.js"
-    ];
-    for (const m of mods) {
-      try {
-        await import(`${m}?v=11&t=${Date.now()}`);
-        window.__vzBootReport?.("MOD_OK", m);
-      } catch (err) {
-        window.__vzBootReport?.("MOD_FAIL", `${m} -> ${(err && (err.stack || err.message)) || err}`);
-      }
-    }
-  </script>
+  <script type="module" src="./app.js?v=20"></script>
 </body>
 </html>
