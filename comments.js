@@ -11,6 +11,8 @@ const commentReactions = new Map(); // commentId -> "up" | "down"
 const activeReplyTarget = new Map(); // `${kind}:${id}` -> { id, authorName, authorUid }
 const pendingAttachments = new Map(); // `${kind}:${id}` -> { type: "image" | "sticker", file?: File, previewUrl: string, stickerId?: string, stickerUrl?: string, emoji?: string, name?: string }
 
+const COMMENT_REACTIONS_STORAGE_PREFIX = "vz_comment_reactions_v1";
+
 const QUICK_EMOJIS = ["🥰", "😂", "😄", "😳", "😏", "😅"];
 
 const COMMENT_STICKERS = [
@@ -234,6 +236,90 @@ function resolveActorProfile(fallbackUser) {
 
 function getViewerUid() {
   return resolveActorProfile(latestCommentBinding.options?.currentUser).uid;
+}
+
+function commentReactionsStorageKey() {
+  const uid = getViewerUid() || "guest";
+  return `${COMMENT_REACTIONS_STORAGE_PREFIX}:${uid}`;
+}
+
+function readStoredCommentReactions() {
+  try {
+    const raw = localStorage.getItem(commentReactionsStorageKey());
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function writeStoredCommentReactions(mapObj) {
+  try {
+    localStorage.setItem(commentReactionsStorageKey(), JSON.stringify(mapObj));
+  } catch (_) {}
+}
+
+function getStoredReactionForComment(commentId) {
+  if (!commentId) return "";
+  if (commentReactions.has(commentId)) return commentReactions.get(commentId) || "";
+  const saved = readStoredCommentReactions()[commentId];
+  const clean = saved === "up" || saved === "down" ? saved : "";
+  if (clean) commentReactions.set(commentId, clean);
+  return clean;
+}
+
+function setStoredReactionForComment(commentId, vote) {
+  if (!commentId) return;
+  const clean = vote === "up" || vote === "down" ? vote : "";
+  if (clean) commentReactions.set(commentId, clean);
+  else commentReactions.delete(commentId);
+
+  const all = readStoredCommentReactions();
+  if (clean) all[commentId] = clean;
+  else delete all[commentId];
+  writeStoredCommentReactions(all);
+}
+
+function getCommentLikeCount(comment) {
+  const raw =
+    comment?.likesCount ??
+    comment?.likes_count ??
+    comment?.likeCount ??
+    comment?.like_count ??
+    0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+function hydrateCommentsFromBackendData(comments = []) {
+  const stored = readStoredCommentReactions();
+  return comments.map((c) => {
+    const id = getCommentId(c);
+    const serverReaction = String(
+      c?.viewerReaction ??
+        c?.viewer_reaction ??
+        c?.userReaction ??
+        c?.user_reaction ??
+        (c?.likedByMe || c?.liked_by_me || c?.liked ? "up" : "")
+    ).toLowerCase();
+
+    if (id) {
+      if (serverReaction === "up" || serverReaction === "down") {
+        setStoredReactionForComment(id, serverReaction);
+      } else if (serverReaction === "none" || serverReaction === "") {
+        if (Object.prototype.hasOwnProperty.call(stored, id) && c?.reactionAuthoritative) {
+          setStoredReactionForComment(id, "");
+        }
+      }
+    }
+
+    const likesCount = getCommentLikeCount(c);
+    return {
+      ...c,
+      likesCount,
+      likeCount: likesCount
+    };
+  });
 }
 
 function apiBase() {
@@ -918,27 +1004,6 @@ function emitCommentsCountSync(kind, id, count, deletedCommentId = "") {
   } catch (_) {}
 }
 
-async function notifyCommentLike({ kind, itemId, commentId, commentAuthorUid, liked }) {
-  const base = apiBase();
-  if (!base || !itemId || !commentId) return;
-
-  try {
-    await fetch(`${base}/comments/like`, {
-      method: "POST",
-      headers: authHeaders({ json: true }),
-      body: JSON.stringify({
-        kind,
-        itemId,
-        commentId,
-        commentAuthorUid: commentAuthorUid || "",
-        liked: Boolean(liked)
-      })
-    });
-  } catch (error) {
-    console.error("Vezlivo comment like notification error:", error);
-  }
-}
-
 function removeCommentTree(comments = [], targetId) {
   const target = String(targetId || "").trim();
   if (!target) return { next: comments, removed: 0 };
@@ -984,6 +1049,8 @@ async function deleteCommentById({ kind, itemId, commentId }) {
     if (!res.ok || data.ok === false) {
       throw new Error(data.error || "Could not delete comment");
     }
+
+    setStoredReactionForComment(commentId, "");
 
     const { next, removed } = removeCommentTree(prevComments, commentId);
     const nextCount =
@@ -1298,7 +1365,8 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
   const timeLabel = formatRelativeTime(comment.createdAt);
   const avatarUrl = resolveCommentAvatarUrl(comment);
   const initials = resolveInitials(author);
-  const reaction = commentReactions.get(commentId) || "";
+  const reaction = getStoredReactionForComment(commentId);
+  const likeCount = getCommentLikeCount(comment);
   const mediaHtml = renderCommentMediaHtml(comment);
 
   const avatarHtml = avatarUrl
@@ -1336,7 +1404,7 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
               data-comment-id="${escapeHtml(commentId)}"
               data-author-uid="${escapeHtml(authorUid)}"
               aria-label="Like comment"
-            >${THUMB_UP_SVG}</button>
+            >${THUMB_UP_SVG}${likeCount > 0 ? `<span class="vz-vote-count" style="margin-left:3px;font-size:12px;font-weight:700;">${formatCommentCount(likeCount)}</span>` : ""}</button>
             <button
               type="button"
               class="vz-vote-btn${reaction === "down" ? " is-active" : ""}"
@@ -1568,12 +1636,16 @@ async function fetchCommentsFromBackend(kind, itemId) {
 
   try {
     const qs = new URLSearchParams({ kind, itemId: String(itemId), limit: "50" });
-    const response = await fetch(`${base}/comments?${qs.toString()}`);
+    const response = await fetch(`${base}/comments?${qs.toString()}`, {
+      headers: authHeaders({ json: false })
+    });
     if (!response.ok) return null;
     const data = await response.json().catch(() => null);
     if (!data?.ok || !Array.isArray(data.comments)) return null;
-    const deduped = sortComments(dedupeCommentsById(data.comments), "newest");
-    return { comments: deduped, count: Number(data.count ?? deduped.length) };
+    const deduped = dedupeCommentsById(data.comments);
+    const hydrated = hydrateCommentsFromBackendData(deduped);
+    const sorted = sortComments(hydrated, "newest");
+    return { comments: sorted, count: Number(data.count ?? sorted.length) };
   } catch (error) {
     console.error("Vezlivo comments loading error:", error);
     return null;
@@ -2113,6 +2185,8 @@ async function submitComment(button) {
       ...fallbackMedia,
       id: resolvedCommentId,
       parentId: resolvedParentId,
+      likesCount: getCommentLikeCount(data.comment),
+      likeCount: getCommentLikeCount(data.comment),
       authorName: data.comment.authorName || data.comment.author || actor.name,
       author: data.comment.author || data.comment.authorName || actor.name,
       authorAvatar:
@@ -2462,33 +2536,88 @@ function handleGlobalCommentClick(event) {
     const commentId = String(voteBtn.getAttribute("data-comment-id") || "");
     const vote = String(voteBtn.getAttribute("data-vote") || "");
     if (!commentId || !vote) return;
-    const nextReaction = commentReactions.get(commentId) === vote ? "" : vote;
-    if (nextReaction) commentReactions.set(commentId, nextReaction);
-    else commentReactions.delete(commentId);
 
-    const row = voteBtn.closest(".vz-comment-row");
-    row?.querySelectorAll(".vz-vote-btn").forEach((btn) => {
-      btn.classList.toggle(
-        "is-active",
-        commentReactions.get(commentId) === btn.getAttribute("data-vote")
-      );
-    });
+    const prevReaction = getStoredReactionForComment(commentId);
+    const nextReaction = prevReaction === vote ? "" : vote;
+    setStoredReactionForComment(commentId, nextReaction);
 
-    if (vote === "up") {
-      const panel = voteBtn.closest(".vz-comments-backdrop");
-      const kind = panel?.getAttribute("data-kind") === "post" ? "post" : "video";
-      const itemId = resolveItemId(panel, null);
-      const commentAuthorUid = String(
-        voteBtn.getAttribute("data-author-uid") || row?.getAttribute("data-author-uid") || ""
-      ).trim();
-      void notifyCommentLike({
-        kind,
-        itemId,
-        commentId,
-        commentAuthorUid,
-        liked: nextReaction === "up"
+    const panel = voteBtn.closest(".vz-comments-backdrop");
+    const kind = panel?.getAttribute("data-kind") === "post" ? "post" : "video";
+    const itemId = resolveItemId(panel, null);
+    const cacheKey = `${kind}:${itemId}`;
+    const cached = commentCache.get(cacheKey);
+    const ownerUid = panel?.getAttribute("data-owner-uid") || "";
+
+    let delta = 0;
+    if (prevReaction !== "up" && nextReaction === "up") delta = 1;
+    else if (prevReaction === "up" && nextReaction !== "up") delta = -1;
+
+    if (cached?.comments?.length) {
+      const nextComments = cached.comments.map((c) => {
+        if (getCommentId(c) !== commentId) return c;
+        const nextLikes = Math.max(0, getCommentLikeCount(c) + delta);
+        return { ...c, likesCount: nextLikes, likeCount: nextLikes };
+      });
+      commentCache.set(cacheKey, {
+        comments: nextComments,
+        count: cached.count ?? nextComments.length
+      });
+      const list = panel?.querySelector(".comments-list");
+      if (list) list.innerHTML = renderCommentRowsHtml(nextComments, { ownerUid });
+    } else {
+      const row = voteBtn.closest(".vz-comment-row");
+      row?.querySelectorAll(".vz-vote-btn").forEach((btn) => {
+        btn.classList.toggle(
+          "is-active",
+          getStoredReactionForComment(commentId) === btn.getAttribute("data-vote")
+        );
       });
     }
+
+    const row = voteBtn.closest(".vz-comment-row");
+    const commentAuthorUid = String(
+      voteBtn.getAttribute("data-author-uid") || row?.getAttribute("data-author-uid") || ""
+    ).trim();
+
+    void (async () => {
+      const base = apiBase();
+      if (!base || !itemId || !commentId) return;
+      try {
+        const res = await fetch(`${base}/comments/like`, {
+          method: "POST",
+          headers: authHeaders({ json: true }),
+          body: JSON.stringify({
+            kind,
+            itemId,
+            commentId,
+            commentAuthorUid,
+            vote: nextReaction || "none",
+            liked: nextReaction === "up"
+          })
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data) return;
+
+        const serverLikes =
+          data.likesCount ?? data.likes_count ?? data.likeCount ?? data.like_count;
+        const latestCached = commentCache.get(cacheKey);
+        if (typeof serverLikes === "number" && latestCached?.comments?.length) {
+          const synced = latestCached.comments.map((c) =>
+            getCommentId(c) === commentId
+              ? { ...c, likesCount: Math.max(0, serverLikes), likeCount: Math.max(0, serverLikes) }
+              : c
+          );
+          commentCache.set(cacheKey, {
+            comments: synced,
+            count: latestCached.count ?? synced.length
+          });
+          const list = panel?.querySelector(".comments-list");
+          if (list) list.innerHTML = renderCommentRowsHtml(synced, { ownerUid });
+        }
+      } catch (error) {
+        console.error("Vezlivo comment like error:", error);
+      }
+    })();
     return;
   }
 
@@ -2614,6 +2743,7 @@ function ensureHomeCommentsCleanupBound() {
 
   window.addEventListener("vezlivo:account-logged-out", () => {
     stickerHydrationState.clear();
+    commentReactions.clear();
     activeReplyTarget.clear();
     for (const key of Array.from(pendingAttachments.keys())) setPendingAttachment(key, null);
     document.querySelectorAll(".vz-comments-backdrop.open").forEach((el) => {
@@ -2626,9 +2756,13 @@ function ensureHomeCommentsCleanupBound() {
 
   window.addEventListener("vezlivo:session-updated", () => {
     stickerHydrationState.clear();
+    commentReactions.clear();
     const openPanelEl = document.querySelector(".vz-comments-backdrop.open");
     if (openPanelEl instanceof HTMLElement) {
       void hydrateSavedStickers(openPanelEl, { force: true });
+      const kind = openPanelEl.getAttribute("data-kind") === "post" ? "post" : "video";
+      const id = resolveItemId(openPanelEl, null);
+      if (id) void loadAndRenderComments(kind, id);
     }
   });
 }
