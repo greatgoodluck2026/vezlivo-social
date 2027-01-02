@@ -66,6 +66,7 @@ export function createStickerModal({
   let trimEndSec = MAX_STICKER_DURATION_SEC;
   let stampEmoji = "";
   let isSavedInSession = false;
+  let persistedStickerMeta = null;
   let filmstripToken = 0;
 
   const revokeUrl = (url) => {
@@ -254,9 +255,10 @@ export function createStickerModal({
     trimEndSec = clamped.endSec;
     trimRangeLabel.textContent = `${formatTrimTime(trimStartSec)} - ${formatTrimTime(trimEndSec)}`;
 
-    const safeDur = Math.max(videoDuration, MAX_STICKER_DURATION_SEC);
+    const safeDur = videoDuration > 0 ? videoDuration : MAX_STICKER_DURATION_SEC;
     const leftPct = Math.max(0, Math.min(100, (trimStartSec / safeDur) * 100));
-    const widthPct = Math.max(12, Math.min(100 - leftPct, ((trimEndSec - trimStartSec) / safeDur) * 100));
+    const rawWidthPct = ((trimEndSec - trimStartSec) / safeDur) * 100;
+    const widthPct = Math.max(10, Math.min(100 - leftPct, rawWidthPct));
     const rightPct = Math.max(0, 100 - (leftPct + widthPct));
 
     trimBox.style.left = `${leftPct}%`;
@@ -268,7 +270,7 @@ export function createStickerModal({
   const buildFilmstrip = async (src) => {
     const token = ++filmstripToken;
     filmstripTrack.innerHTML = "";
-    if (!src || !videoDuration) return;
+    if (!src) return;
 
     const probe = document.createElement("video");
     probe.muted = true;
@@ -283,6 +285,13 @@ export function createStickerModal({
     });
     if (token !== filmstripToken || !probe.videoWidth) return;
 
+    const probeDuration = Number.isFinite(probe.duration) && probe.duration > 0 ? probe.duration : videoDuration;
+    if (!probeDuration) return;
+    if (!videoDuration) {
+      videoDuration = probeDuration;
+      syncTrimWindowUi();
+    }
+
     const thumbCanvas = document.createElement("canvas");
     thumbCanvas.width = 72;
     thumbCanvas.height = 56;
@@ -291,8 +300,8 @@ export function createStickerModal({
 
     for (let i = 0; i < FILMSTRIP_FRAMES; i++) {
       if (token !== filmstripToken) return;
-      const t = (videoDuration * i) / Math.max(1, FILMSTRIP_FRAMES - 1);
-      probe.currentTime = Math.min(Math.max(0, t), Math.max(0, videoDuration - 0.05));
+      const t = (probeDuration * i) / Math.max(1, FILMSTRIP_FRAMES - 1);
+      probe.currentTime = Math.min(Math.max(0, t), Math.max(0, probeDuration - 0.05));
       await new Promise((resolve) => {
         probe.onseeked = resolve;
         setTimeout(resolve, 350);
@@ -325,6 +334,8 @@ export function createStickerModal({
 
   const loadImageSource = (src, nextLabel = "Sticker") => {
     mode = "image";
+    persistedStickerMeta = null;
+    isSavedInSession = false;
     trimVideoEl.pause();
     previewVideoEl.pause();
     applyStageLayout("image");
@@ -358,6 +369,7 @@ export function createStickerModal({
     stampEmoji = "";
     stampBadge.textContent = "";
     isSavedInSession = false;
+    persistedStickerMeta = null;
     bookmarkBtn.textContent = "☆";
     addFavBtn.textContent = "Add to Favourites";
     previewVideoEl.pause();
@@ -369,6 +381,7 @@ export function createStickerModal({
     }
 
     label = nextLabel || "Video Sticker";
+    videoDuration = 0;
     trimStartSec = 0;
     trimEndSec = MAX_STICKER_DURATION_SEC;
     trimRangeLabel.textContent = "0:00 - 0:05";
@@ -558,9 +571,10 @@ export function createStickerModal({
     addSavedSticker?.(savedSticker);
     recordRecentSticker?.(savedSticker);
     isSavedInSession = true;
+    persistedStickerMeta = savedSticker;
     bookmarkBtn.textContent = "★";
     addFavBtn.textContent = "Saved in Favourites";
-    return { finalId, mediaUrl };
+    return savedSticker;
   };
 
   const finalize = async ({ saveToPack }) => {
@@ -572,31 +586,40 @@ export function createStickerModal({
 
     try {
       const key = `${kind}:${itemId}`;
-      let file = null;
-      let isVideoSticker = false;
-
-      if (mode === "video") {
-        file = await recordTrimmedVideoStickerFile();
-        if (file) {
-          isVideoSticker = true;
-        } else {
-          file = await captureFallbackFrameFile();
-        }
-      } else {
-        file = await exportImageStickerFile();
-      }
-
-      if (!file) throw new Error("Failed to export sticker.");
-
-      const localPreviewUrl = URL.createObjectURL(file);
       let finalUrl = "";
       let finalId = `vz-custom-${Date.now()}`;
+      let isVideoSticker = mode === "video";
 
-      if (saveToPack && !isSavedInSession) {
-        const persisted = await saveStickerToPack(file, isVideoSticker);
-        finalUrl = persisted.mediaUrl;
-        finalId = persisted.finalId;
-        revokeUrl(localPreviewUrl);
+      if (isSavedInSession && persistedStickerMeta) {
+        finalUrl = persistedStickerMeta.url;
+        finalId = persistedStickerMeta.id;
+        isVideoSticker = persistedStickerMeta.mediaType === "video";
+      } else {
+        let file = null;
+        if (mode === "video") {
+          file = await recordTrimmedVideoStickerFile();
+          if (file) {
+            isVideoSticker = true;
+          } else {
+            file = await captureFallbackFrameFile();
+            isVideoSticker = false;
+          }
+        } else {
+          file = await exportImageStickerFile();
+          isVideoSticker = false;
+        }
+
+        if (!file) throw new Error("Failed to export sticker.");
+
+        const localPreviewUrl = URL.createObjectURL(file);
+        finalUrl = localPreviewUrl;
+
+        if (saveToPack) {
+          const persisted = await saveStickerToPack(file, isVideoSticker);
+          finalUrl = persisted.url;
+          finalId = persisted.id;
+          revokeUrl(localPreviewUrl);
+        }
       }
 
       setPendingAttachment?.(key, {
@@ -604,8 +627,8 @@ export function createStickerModal({
         mediaType: isVideoSticker ? "video" : "image",
         stickerId: finalId,
         emoji: stampEmoji || "",
-        stickerUrl: finalUrl || localPreviewUrl,
-        previewUrl: finalUrl || localPreviewUrl,
+        stickerUrl: finalUrl,
+        previewUrl: finalUrl,
         trimStartSec: isVideoSticker ? trimStartSec : undefined,
         trimEndSec: isVideoSticker ? trimEndSec : undefined,
         name: label
@@ -645,9 +668,6 @@ export function createStickerModal({
     trimStartSec = clamped.startSec;
     trimEndSec = clamped.endSec;
     syncTrimWindowUi();
-    try {
-      trimVideoEl.currentTime = trimStartSec;
-    } catch (_) {}
   });
 
   filmstripWrap.addEventListener("pointermove", (e) => {
@@ -659,13 +679,14 @@ export function createStickerModal({
     trimStartSec = clamped.startSec;
     trimEndSec = clamped.endSec;
     syncTrimWindowUi();
-    try {
-      trimVideoEl.currentTime = trimStartSec;
-    } catch (_) {}
   });
 
   const endDrag = () => {
+    if (!dragging) return;
     dragging = false;
+    try {
+      trimVideoEl.currentTime = trimStartSec;
+    } catch (_) {}
   };
   filmstripWrap.addEventListener("pointerup", endDrag);
   filmstripWrap.addEventListener("pointercancel", endDrag);
@@ -708,6 +729,13 @@ export function createStickerModal({
     const idx = QUICK_STAMPS.indexOf(stampEmoji);
     stampEmoji = QUICK_STAMPS[(idx + 1) % QUICK_STAMPS.length];
     stampBadge.textContent = stampEmoji;
+    // Stamp is baked into the recorded/captured file on save/send; reset session cache if already saved
+    if (isSavedInSession) {
+      isSavedInSession = false;
+      persistedStickerMeta = null;
+      bookmarkBtn.textContent = "☆";
+      addFavBtn.textContent = "Add to Favourites";
+    }
   };
   backdrop.querySelector("#vz-cs-stamp-cycle")?.addEventListener("click", cycleStamp);
 
