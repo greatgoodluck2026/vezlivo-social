@@ -7,7 +7,7 @@ import {
 
 const commentCache = new Map();
 const expandedReplies = new Set();
-const commentReactions = new Map(); // commentId -> "up" | "down"
+const commentReactions = new Map(); // commentId -> "up"
 const activeReplyTarget = new Map(); // `${kind}:${id}` -> { id, authorName, authorUid }
 const pendingAttachments = new Map(); // `${kind}:${id}` -> { type: "image" | "sticker", file?: File, previewUrl: string, stickerId?: string, stickerUrl?: string, emoji?: string, name?: string }
 
@@ -261,16 +261,18 @@ function writeStoredCommentReactions(mapObj) {
 
 function getStoredReactionForComment(commentId) {
   if (!commentId) return "";
-  if (commentReactions.has(commentId)) return commentReactions.get(commentId) || "";
+  if (commentReactions.has(commentId)) {
+    return commentReactions.get(commentId) === "up" ? "up" : "";
+  }
   const saved = readStoredCommentReactions()[commentId];
-  const clean = saved === "up" || saved === "down" ? saved : "";
+  const clean = saved === "up" ? "up" : "";
   if (clean) commentReactions.set(commentId, clean);
   return clean;
 }
 
 function setStoredReactionForComment(commentId, vote) {
   if (!commentId) return;
-  const clean = vote === "up" || vote === "down" ? vote : "";
+  const clean = vote === "up" ? "up" : "";
   if (clean) commentReactions.set(commentId, clean);
   else commentReactions.delete(commentId);
 
@@ -304,10 +306,10 @@ function hydrateCommentsFromBackendData(comments = []) {
     ).toLowerCase();
 
     if (id) {
-      if (serverReaction === "up" || serverReaction === "down") {
-        setStoredReactionForComment(id, serverReaction);
-      } else if (serverReaction === "none" || serverReaction === "") {
-        if (Object.prototype.hasOwnProperty.call(stored, id) && c?.reactionAuthoritative) {
+      if (serverReaction === "up") {
+        setStoredReactionForComment(id, "up");
+      } else if (serverReaction === "none" || serverReaction === "down" || serverReaction === "") {
+        if (Object.prototype.hasOwnProperty.call(stored, id) && (c?.reactionAuthoritative || serverReaction === "down")) {
           setStoredReactionForComment(id, "");
         }
       }
@@ -1366,6 +1368,7 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
   const avatarUrl = resolveCommentAvatarUrl(comment);
   const initials = resolveInitials(author);
   const reaction = getStoredReactionForComment(commentId);
+  const isLiked = reaction === "up";
   const likeCount = getCommentLikeCount(comment);
   const mediaHtml = renderCommentMediaHtml(comment);
 
@@ -1399,19 +1402,21 @@ function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {
           <div class="vz-comment-votes">
             <button
               type="button"
-              class="vz-vote-btn${reaction === "up" ? " is-active" : ""}"
+              class="vz-vote-btn${isLiked ? " is-active" : ""}"
               data-vote="up"
               data-comment-id="${escapeHtml(commentId)}"
               data-author-uid="${escapeHtml(authorUid)}"
+              aria-pressed="${isLiked ? "true" : "false"}"
               aria-label="Like comment"
             >${THUMB_UP_SVG}${likeCount > 0 ? `<span class="vz-vote-count" style="margin-left:3px;font-size:12px;font-weight:700;">${formatCommentCount(likeCount)}</span>` : ""}</button>
             <button
               type="button"
-              class="vz-vote-btn${reaction === "down" ? " is-active" : ""}"
+              class="vz-vote-btn"
               data-vote="down"
               data-comment-id="${escapeHtml(commentId)}"
               data-author-uid="${escapeHtml(authorUid)}"
-              aria-label="Dislike comment"
+              aria-label="Unlike comment"
+              title="Unlike comment"
             >${THUMB_DOWN_SVG}</button>
           </div>
         </div>
@@ -2535,11 +2540,12 @@ function handleGlobalCommentClick(event) {
     event.stopPropagation();
     const commentId = String(voteBtn.getAttribute("data-comment-id") || "");
     const vote = String(voteBtn.getAttribute("data-vote") || "");
-    if (!commentId || !vote) return;
+    if (!commentId || (vote !== "up" && vote !== "down")) return;
 
-    const prevReaction = getStoredReactionForComment(commentId);
-    const nextReaction = prevReaction === vote ? "" : vote;
-    setStoredReactionForComment(commentId, nextReaction);
+    const wasLiked = getStoredReactionForComment(commentId) === "up";
+    // Left thumb ("up") toggles like on/off; right thumb ("down") always unlikes (clears like).
+    const nextLiked = vote === "up" ? !wasLiked : false;
+    setStoredReactionForComment(commentId, nextLiked ? "up" : "");
 
     const panel = voteBtn.closest(".vz-comments-backdrop");
     const kind = panel?.getAttribute("data-kind") === "post" ? "post" : "video";
@@ -2548,9 +2554,7 @@ function handleGlobalCommentClick(event) {
     const cached = commentCache.get(cacheKey);
     const ownerUid = panel?.getAttribute("data-owner-uid") || "";
 
-    let delta = 0;
-    if (prevReaction !== "up" && nextReaction === "up") delta = 1;
-    else if (prevReaction === "up" && nextReaction !== "up") delta = -1;
+    const delta = nextLiked === wasLiked ? 0 : nextLiked ? 1 : -1;
 
     if (cached?.comments?.length) {
       const nextComments = cached.comments.map((c) => {
@@ -2566,12 +2570,15 @@ function handleGlobalCommentClick(event) {
       if (list) list.innerHTML = renderCommentRowsHtml(nextComments, { ownerUid });
     } else {
       const row = voteBtn.closest(".vz-comment-row");
-      row?.querySelectorAll(".vz-vote-btn").forEach((btn) => {
-        btn.classList.toggle(
-          "is-active",
-          getStoredReactionForComment(commentId) === btn.getAttribute("data-vote")
-        );
-      });
+      const upBtn = row?.querySelector('.vz-vote-btn[data-vote="up"]');
+      if (upBtn instanceof HTMLElement) {
+        upBtn.classList.toggle("is-active", nextLiked);
+        upBtn.setAttribute("aria-pressed", nextLiked ? "true" : "false");
+      }
+      const downBtn = row?.querySelector('.vz-vote-btn[data-vote="down"]');
+      if (downBtn instanceof HTMLElement) {
+        downBtn.classList.remove("is-active");
+      }
     }
 
     const row = voteBtn.closest(".vz-comment-row");
@@ -2591,8 +2598,8 @@ function handleGlobalCommentClick(event) {
             itemId,
             commentId,
             commentAuthorUid,
-            vote: nextReaction || "none",
-            liked: nextReaction === "up"
+            vote: nextLiked ? "up" : "none",
+            liked: nextLiked
           })
         });
         const data = await res.json().catch(() => null);
