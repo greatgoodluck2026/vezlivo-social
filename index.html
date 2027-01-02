@@ -76,16 +76,16 @@
   </div>
 
   <!-- Comment & Sticker Diagnostics -->
-  <div id="vz-comment-diag" hidden
-       style="position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;
-              background:#111827;color:#f9fafb;font:12px/1.4 monospace;
-              padding:8px 10px;border-radius:10px;border:1px solid #374151;
+  <div id="vz-comment-diag"
+       style="position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;
+              background:#111827;color:#f9fafb;font:12px/1.35 monospace;
+              padding:6px 8px;border-radius:8px;border:1px solid #facc15;
               box-shadow:0 10px 25px rgba(0,0,0,0.35);">
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
-      <span id="vz-comment-diag-text" style="word-break:break-word;">comments diag ready</span>
+      <span id="vz-comment-diag-text" style="word-break:break-word;">diag: html loaded</span>
       <button type="button" id="vz-comment-diag-hide"
               style="background:#374151;color:#fff;border:0;border-radius:6px;padding:2px 8px;flex-shrink:0;cursor:pointer;">
-        Hide
+        X
       </button>
     </div>
   </div>
@@ -103,6 +103,7 @@
         text.textContent = msg;
       };
 
+      show("diag: html loaded");
       hide?.addEventListener("click", () => { box.hidden = true; });
 
       window.addEventListener("error", (e) => {
