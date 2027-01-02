@@ -2,148 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="Vezlivo — Create, share, and connect across your devices." />
   <title>Vezlivo</title>
 
   <!-- Paste verification meta or script tags (e.g., from Bitdefender) below -->
 
-  <link rel="stylesheet" href="./styles.css?v=14" />
-  <link rel="stylesheet" href="./comments.css?v=5" />
-  <link rel="stylesheet" href="./publicprofile.css?v=1" />
-  <script>
-    (function () {
-      const MAX_DIAG_LINES = 8;
-      const lines = [];
-      let overlay = null;
-      let bodyEl = null;
-      let copyBtn = null;
-      let dismissBtn = null;
-
-      function ensureOverlay() {
-        if (overlay) return overlay;
-        const host = document.body || document.documentElement;
-        if (!host) return null;
-
-        overlay = document.createElement("div");
-        overlay.id = "vz-boot-diag";
-        overlay.style.cssText = [
-          "position:fixed",
-          "left:10px",
-          "right:10px",
-          "bottom:10px",
-          "z-index:2147483647",
-          "background:rgba(15,23,42,0.96)",
-          "color:#f8fafc",
-          "border:1px solid rgba(248,113,113,0.7)",
-          "border-radius:12px",
-          "padding:10px 12px",
-          "font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace",
-          "box-shadow:0 12px 32px rgba(0,0,0,0.45)",
-          "max-height:45dvh",
-          "overflow:auto"
-        ].join(";");
-
-        const header = document.createElement("div");
-        header.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;";
-
-        const title = document.createElement("strong");
-        title.textContent = "Boot Diagnostic";
-        title.style.cssText = "color:#fca5a5;font-size:12px;";
-
-        const actions = document.createElement("div");
-        actions.style.cssText = "display:flex;gap:6px;";
-
-        copyBtn = document.createElement("button");
-        copyBtn.type = "button";
-        copyBtn.textContent = "Copy";
-        copyBtn.style.cssText = "border:0;border-radius:6px;padding:3px 8px;background:#334155;color:#fff;font-size:11px;cursor:pointer;";
-        copyBtn.addEventListener("click", () => {
-          const text = lines.join("\n");
-          navigator.clipboard?.writeText?.(text).catch(() => {});
-          copyBtn.textContent = "Copied";
-          setTimeout(() => { if (copyBtn) copyBtn.textContent = "Copy"; }, 1200);
-        });
-
-        dismissBtn = document.createElement("button");
-        dismissBtn.type = "button";
-        dismissBtn.textContent = "Hide";
-        dismissBtn.style.cssText = "border:0;border-radius:6px;padding:3px 8px;background:#475569;color:#fff;font-size:11px;cursor:pointer;";
-        dismissBtn.addEventListener("click", () => {
-          if (overlay) overlay.style.display = "none";
-        });
-
-        actions.append(copyBtn, dismissBtn);
-        header.append(title, actions);
-
-        bodyEl = document.createElement("pre");
-        bodyEl.style.cssText = "margin:0;white-space:pre-wrap;word-break:break-word;color:#e2e8f0;";
-
-        overlay.append(header, bodyEl);
-        host.appendChild(overlay);
-        return overlay;
-      }
-
-      function recordDiag(tag, msg, loc) {
-        const entry = `[${tag}] ${msg}${loc ? ` (${loc})` : ""}`;
-        lines.push(entry);
-        if (lines.length > MAX_DIAG_LINES) lines.shift();
-        const el = ensureOverlay();
-        if (el && bodyEl) {
-          el.style.display = "block";
-          bodyEl.textContent = lines.join("\n");
-        }
-      }
-
-      window.__vzBootDiag = { record: recordDiag, lines };
-
-      window.addEventListener("error", (e) => {
-        const isAssetError = e?.target && e.target !== window && (e.target.tagName === "SCRIPT" || e.target.tagName === "LINK" || e.target.tagName === "IMG");
-        if (isAssetError) {
-          const assetUrl = e.target.src || e.target.href || "(unknown asset)";
-          const msg = `Failed to load ${e.target.tagName.toLowerCase()}: ${assetUrl}`;
-          console.error("Vezlivo asset error:", msg);
-          recordDiag("ASSET", msg, "");
-          return;
-        }
-        const msg = e?.error?.message || e?.message || String(e || "Unknown error");
-        const loc = `${e?.filename || ""}:${e?.lineno || ""}`;
-        console.error("Vezlivo window error:", msg, loc, e?.error || e);
-        recordDiag("ERROR", msg, loc);
-      }, true);
-
-      window.addEventListener("unhandledrejection", (e) => {
-        const reason = e?.reason?.message || e?.reason || "Unhandled rejection";
-        console.error("Vezlivo unhandled rejection:", reason, e?.reason || e);
-        recordDiag("PROMISE", String(reason), "");
-      });
-
-      // If still stuck on splash after 6s, surface a clear hint + force-dismiss option
-      setTimeout(() => {
-        const splash = document.getElementById("splash-screen");
-        const appView = document.getElementById("app-view");
-        const splashVisible = splash && getComputedStyle(splash).display !== "none" && getComputedStyle(splash).opacity !== "0";
-        const appEmpty = !appView || appView.children.length === 0;
-        if (splashVisible || appEmpty) {
-          if (!lines.length) {
-            recordDiag("STUCK", "Splash still visible after 6s with no captured error (check Network/module import/auth hang).", "");
-          }
-          const el = ensureOverlay();
-          if (el && !el.querySelector("#vz-force-splash-hide")) {
-            const btn = document.createElement("button");
-            btn.id = "vz-force-splash-hide";
-            btn.type = "button";
-            btn.textContent = "Dismiss Splash";
-            btn.style.cssText = "margin-top:8px;border:0;border-radius:8px;padding:6px 10px;background:#facc15;color:#161823;font-weight:700;cursor:pointer;";
-            btn.addEventListener("click", () => {
-              if (splash) splash.style.display = "none";
-            });
-            el.appendChild(btn);
-          }
-        }
-      }, 6000);
-    })();
-  </script>
+  <link rel="stylesheet" href="./styles.css?v=11" />
 </head>
 <body class="vz-purple-theme">
   <!-- 2-Second Fullscreen Logo Splash -->
@@ -197,6 +62,117 @@
     </nav>
   </div>
 
-  <script type="module" src="./app.js?v=20"></script>
+  <script>
+    (function () {
+      const logs = [];
+      let panel = null;
+
+      function ensurePanel() {
+        if (panel) return panel;
+        panel = document.createElement("div");
+        panel.id = "vz-boot-diag";
+        panel.style.cssText =
+          "position:fixed;left:10px;right:10px;bottom:10px;z-index:2147483647;" +
+          "background:#12081a;color:#ffe4ec;border:1.5px solid #a855f7;border-radius:14px;" +
+          "padding:10px 12px;display:flex;flex-direction:column;gap:8px;max-height:55vh;" +
+          "font-family:monospace;font-size:12px;box-shadow:0 12px 32px rgba(0,0,0,0.55);";
+
+        panel.innerHTML =
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+          '<strong style="color:#fff;">Boot Diagnostic</strong>' +
+          '<div style="display:flex;gap:6px;">' +
+          '<button id="vz-diag-copy" type="button" style="padding:4px 10px;border-radius:8px;border:1px solid #a855f7;background:#271238;color:#fff;cursor:pointer;">Copy</button>' +
+          '<button id="vz-diag-clear-splash" type="button" style="padding:4px 10px;border-radius:8px;border:1px solid #fff;background:#fff;color:#12081a;font-weight:700;cursor:pointer;">Hide Splash</button>' +
+          '</div></div>' +
+          '<pre id="vz-diag-log" style="margin:0;overflow:auto;white-space:pre-wrap;word-break:break-word;flex:1;"></pre>';
+
+        (document.body || document.documentElement).appendChild(panel);
+
+        panel.querySelector("#vz-diag-copy").addEventListener("click", async () => {
+          const text = logs.join("\n\n");
+          try { await navigator.clipboard.writeText(text); } catch (_) {}
+        });
+
+        panel.querySelector("#vz-diag-clear-splash").addEventListener("click", () => {
+          const splash = document.getElementById("splash-screen");
+          if (splash) splash.remove();
+          panel.style.display = "none";
+        });
+
+        return panel;
+      }
+
+      function report(tag, detail) {
+        const line = `[${new Date().toISOString().slice(11, 23)}] ${tag}: ${detail}`;
+        logs.push(line);
+        const p = ensurePanel();
+        const pre = p.querySelector("#vz-diag-log");
+        if (pre) {
+          pre.textContent = logs.join("\n\n");
+          pre.scrollTop = pre.scrollHeight;
+        }
+      }
+
+      window.__vzBootReport = report;
+      window.__vzShowBootErr = (label, err) =>
+        report(label, (err && (err.stack || err.message)) || String(err));
+
+      window.addEventListener("error", (e) => {
+        const target = e.target;
+        if (target && target !== window && (target.tagName === "SCRIPT" || target.tagName === "LINK" || target.tagName === "IMG")) {
+          const url = target.src || target.href || "(unknown)";
+          report("ASSET_FAIL", `${target.tagName.toLowerCase()} -> ${url}`);
+          return;
+        }
+        const src = e.filename ? `${e.filename}:${e.lineno || 0}:${e.colno || 0}` : "inline/module";
+        report("ERROR", `${e.message || e.type} (${src})`);
+      }, true);
+
+      window.addEventListener("unhandledrejection", (e) => {
+        const reason = e.reason && (e.reason.stack || e.reason.message)
+          ? (e.reason.stack || e.reason.message)
+          : String(e.reason);
+        report("PROMISE", reason);
+      });
+
+      setTimeout(() => {
+        const splash = document.getElementById("splash-screen");
+        const appView = document.getElementById("app-view");
+        const hasContent = Boolean(appView && appView.children.length > 0);
+        if (splash && splash.isConnected && getComputedStyle(splash).display !== "none") {
+          report(
+            "SPLASH_STUCK",
+            `4500ms elapsed | appViewChildren=${appView ? appView.children.length : -1} | hasContent=${hasContent} | classes=${splash.className}`
+          );
+        }
+      }, 4500);
+    })();
+  </script>
+
+  <!-- Primary app entry (cache-busted) -->
+  <script type="module" src="./app.js?v=11"></script>
+
+  <!-- Module probe (excludes ./app.js so it doesn't double-execute) -->
+  <script type="module">
+    const mods = [
+      "./splash.js",
+      "./platform.js",
+      "./playback.js",
+      "./auth-ui.js",
+      "./activity.js",
+      "./profile.js",
+      "./discover.js",
+      "./create.js",
+      "./home.js"
+    ];
+    for (const m of mods) {
+      try {
+        await import(`${m}?v=11&t=${Date.now()}`);
+        window.__vzBootReport?.("MOD_OK", m);
+      } catch (err) {
+        window.__vzBootReport?.("MOD_FAIL", `${m} -> ${(err && (err.stack || err.message)) || err}`);
+      }
+    }
+  </script>
 </body>
 </html>
