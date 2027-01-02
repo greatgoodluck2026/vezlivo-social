@@ -357,13 +357,18 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 
 .vz-comment-image {
   display: block;
-  width: 100%;
-  max-width: 240px;
-  max-height: 240px;
+  width: auto;
+  height: auto;
+  max-width: 156px;
+  max-height: 156px;
   border-radius: 12px;
   border: 1px solid rgba(22, 24, 35, 0.1);
   object-fit: cover;
   cursor: zoom-in;
+}
+
+.vz-comment-media--image > div {
+  max-width: 156px;
 }
 
 .vz-save-sticker-btn {
