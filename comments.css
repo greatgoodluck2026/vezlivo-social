@@ -42,12 +42,13 @@ body.vz-comments-open .reel-right-rail {
   pointer-events: none !important;
 }
 
+/* Full-screen dark scrim behind the docked reel and sheet */
 body.vz-comments-open::after {
   content: "";
   position: fixed;
   inset: 0;
   z-index: 9990;
-  background: rgba(0, 0, 0, 0.88);
+  background: rgba(0, 0, 0, 0.72);
   pointer-events: none;
 }
 
@@ -60,7 +61,7 @@ body.vz-comments-open .vz-active-reel-docked {
   right: 0 !important;
   width: 100vw !important;
   max-width: 100vw !important;
-  height: var(--vz-video-dock-h, 38vh) !important;
+  height: var(--vz-video-dock-h, 28vh) !important;
   min-height: 0 !important;
   max-height: none !important;
   margin: 0 !important;
@@ -127,7 +128,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   pointer-events: none !important;
 }
 
-/* COMMENTS PANEL */
+/* COMMENTS PANEL — FULL VIEWPORT FLEX CONTAINER */
 
 .vz-comments-backdrop,
 .vz-comments-backdrop *,
@@ -138,18 +139,20 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 
 .vz-comments-backdrop {
   position: fixed !important;
-  top: var(--vz-sheet-top, 38vh) !important;
+  top: var(--vz-vv-top, 0px) !important;
   left: 0 !important;
   right: 0 !important;
-  bottom: auto !important;
+  bottom: 0 !important;
   width: 100vw !important;
   max-width: 100vw !important;
-  height: var(--vz-sheet-h, 62vh) !important;
+  height: var(--vz-vv-h, 100dvh) !important;
   max-height: none !important;
-  z-index: 9992 !important;
+  z-index: 99999 !important;
   display: none;
-  align-items: stretch;
-  background: transparent !important;
+  flex-direction: column !important;
+  justify-content: flex-end !important;
+  align-items: stretch !important;
+  background: rgba(0, 0, 0, 0.52) !important;
   pointer-events: none;
   isolation: isolate;
   transition: none !important;
@@ -157,6 +160,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 
 .vz-comments-backdrop.open {
   display: flex !important;
+  pointer-events: auto !important;
 }
 
 /* LIGHT MAIN SHEET */
@@ -169,8 +173,9 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   flex-direction: column !important;
   width: 100% !important;
   max-width: 100% !important;
-  height: 100% !important;
-  min-height: 0 !important;
+  height: var(--vz-sheet-h, 72dvh) !important;
+  max-height: var(--vz-sheet-h, 72dvh) !important;
+  min-height: 220px !important;
   overflow: hidden !important;
   background: #ffffff !important;
   color: var(--vz-text) !important;
@@ -397,7 +402,7 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
   margin-bottom: 4px;
 }
 
-/* BOTTOM COMPOSER — LEFT AVATAR, STACKED RIGHT */
+/* BOTTOM COMPOSER — ALWAYS PINNED & VISIBLE */
 
 .vz-comments-composer {
   position: relative;
@@ -608,6 +613,10 @@ body.vz-comments-open .vz-active-reel-docked .reel-caption-wrap {
 }
 
 /* KEYBOARD OPEN */
+
+.vz-comments-backdrop.vz-keyboard-open .vz-comments-sheet {
+  border-radius: 0 !important;
+}
 
 .vz-comments-backdrop.vz-keyboard-open .vz-comments-composer {
   position: relative !important;
