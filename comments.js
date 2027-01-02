@@ -129,6 +129,19 @@ function resolveMediaUrl(raw, { allowBlob = false, allowData = true } = {}) {
   return "";
 }
 
+function extractMediaKeyFromUrl(rawUrl) {
+  const str = String(rawUrl || "").trim();
+  if (!str) return "";
+  try {
+    const parsed = new URL(str, typeof window !== "undefined" ? window.location.origin : "https://example.invalid");
+    const match = parsed.pathname.match(/\/media\/(.+)$/);
+    if (!match?.[1]) return "";
+    return decodeURIComponent(match[1]).replace(/^\/+/, "");
+  } catch (_) {
+    return "";
+  }
+}
+
 function resolveCommentMedia(comment) {
   if (!comment || typeof comment !== "object") return null;
 
@@ -252,7 +265,7 @@ function normalizeStickerRecord(raw) {
   if (!raw || typeof raw !== "object") return null;
   const id = String(raw.id || raw.stickerId || raw.sticker_id || "").trim();
   const url = resolveMediaUrl(
-    raw.url || raw.stickerUrl || raw.sticker_url || raw.imageUrl || raw.image_url || "",
+    raw.url || raw.stickerUrl || raw.sticker_url || raw.imageUrl || raw.image_url || raw.media_url || raw.mediaUrl || "",
     { allowData: false }
   );
   const emoji = String(raw.emoji || raw.stickerEmoji || raw.sticker_emoji || "").trim();
@@ -401,10 +414,15 @@ async function saveStickerToBackend(payload) {
   if (!base || !headers.Authorization) {
     throw new Error("Sign in to save stickers across devices.");
   }
+  const mediaUrl = String(payload?.url || payload?.stickerUrl || "").trim();
+  const mediaKey = String(payload?.mediaKey || extractMediaKeyFromUrl(mediaUrl) || "").trim();
   const res = await fetch(`${base}/stickers`, {
     method: "POST",
     headers,
-    body: JSON.stringify(payload)
+    body: JSON.stringify({
+      ...payload,
+      ...(mediaKey ? { mediaKey, media_key: mediaKey } : {})
+    })
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data?.ok === false) {
@@ -671,7 +689,7 @@ function openCreateStickerSheet(panel) {
   const backdrop = document.createElement("div");
   backdrop.id = "vz-create-sticker-sheet";
   backdrop.style.cssText =
-    "position:fixed;inset:0;z-index:100002;background:rgba(15,23,42,0.55);display:flex;align-items:flex-end;";
+    "position:fixed;inset:0;z-index:100020;background:rgba(15,23,42,0.55);display:flex;align-items:flex-end;";
 
   backdrop.innerHTML = `
     <div style="width:100%;background:#ffffff;color:#161823;border-radius:18px 18px 0 0;padding:14px 16px 22px;display:flex;flex-direction:column;gap:12px;max-height:88dvh;overflow-y:auto;">
@@ -1279,7 +1297,7 @@ function openCommentImageLightbox(url, alt = "Comment image") {
   const overlay = document.createElement("div");
   overlay.id = "vz-comment-lightbox";
   overlay.style.cssText =
-    "position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;";
+    "position:fixed;inset:0;z-index:100021;background:rgba(0,0,0,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;";
   overlay.innerHTML = `
     <button type="button" id="vz-comment-lightbox-close" style="align-self:flex-end;margin-bottom:10px;border:0;background:#ffffff;color:#161823;border-radius:999px;padding:8px 14px;font-weight:700;cursor:pointer;">Close</button>
     <img src="${escapeHtml(safeUrl)}" alt="${escapeHtml(alt)}" style="max-width:100%;max-height:82dvh;object-fit:contain;border-radius:12px;" />
@@ -1464,7 +1482,7 @@ function openCommentActionSheet(panel, rowEl) {
   const backdrop = document.createElement("div");
   backdrop.id = "vz-comment-action-sheet";
   backdrop.style.cssText =
-    "position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,0.45);display:flex;align-items:flex-end;";
+    "position:fixed;inset:0;z-index:100020;background:rgba(15,23,42,0.45);display:flex;align-items:flex-end;";
 
   const sheet = document.createElement("div");
   sheet.style.cssText =
@@ -2398,10 +2416,14 @@ async function submitComment(button) {
         }
       }
     } else {
-      if (attachment?.type === "sticker" && attachment.stickerUrl?.startsWith("data:image/")) {
+      if (
+        attachment?.type === "sticker" &&
+        /^(data:image\/|blob:)/i.test(attachment.stickerUrl || "")
+      ) {
         try {
           const blob = await (await fetch(attachment.stickerUrl)).blob();
-          const stickerFile = new File([blob], `${attachment.name || "sticker"}.png`, {
+          const ext = (blob.type || "image/png").split("/")[1] || "png";
+          const stickerFile = new File([blob], `${attachment.name || "sticker"}.${ext}`, {
             type: blob.type || "image/png"
           });
           uploadedR2Url = await uploadMediaToR2(base, stickerFile, {
@@ -2429,7 +2451,8 @@ async function submitComment(button) {
           stickerEmoji: attachment?.type === "sticker" ? attachment.emoji : null,
           stickerUrl:
             attachment?.type === "sticker"
-              ? uploadedR2Url || (attachment.stickerUrl?.startsWith("http") ? attachment.stickerUrl : null)
+              ? uploadedR2Url ||
+                (/^https?:\/\//i.test(attachment.stickerUrl || "") ? attachment.stickerUrl : null)
               : null,
           authorName: actor.name,
           authorAvatar: actor.avatar || "",
@@ -2577,6 +2600,7 @@ async function handleSaveCommentStickerClick(btn, panel) {
   const stickerId = String(btn.getAttribute("data-save-sticker-id") || `vz-saved-${Date.now()}`);
   const label = String(btn.getAttribute("data-save-sticker-label") || "Sticker");
   const emoji = String(btn.getAttribute("data-save-sticker-emoji") || "");
+  const mediaKey = extractMediaKeyFromUrl(stickerUrl);
 
   btn.setAttribute("disabled", "true");
   const prevText = btn.textContent || "Save to stickers";
@@ -2588,6 +2612,7 @@ async function handleSaveCommentStickerClick(btn, panel) {
       stickerId,
       stickerUrl,
       url: stickerUrl,
+      ...(mediaKey ? { mediaKey, media_key: mediaKey } : {}),
       label,
       emoji
     });
