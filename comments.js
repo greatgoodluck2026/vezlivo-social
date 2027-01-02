@@ -57,7 +57,7 @@ const recentCommentSubmits = new Map();
 const stickerHydrationState = new Map(); // uid -> { loaded: boolean, inflight: Promise|null }
 
 // Create Sticker sheet state
-let createStickerDraft = null; // { panel, kind, itemId, sourceUrl, objectUrl, videoObjectUrl, cropSize, offsetX, offsetY, label, videoUrl }
+let createStickerDraft = null;
 
 let activeViewportCleanup = null;
 let lockedScrollContainers = [];
@@ -81,7 +81,7 @@ function escapeHtml(val) {
 
 function escapeAttrSelector(val) {
   const str = String(val ?? "");
-  if (typeof CSS !== "undefined" && CSS.escape) {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
     return CSS.escape(str);
   }
   return str.replace(/["\\]/g, "\\$&");
@@ -105,13 +105,13 @@ function dedupeCommentsById(comments = []) {
   return out;
 }
 
-function resolveMediaUrl(raw, { allowBlob = false } = {}) {
+function resolveMediaUrl(raw, { allowBlob = false, allowData = true } = {}) {
   const url = String(raw || "").trim();
   if (!url) return "";
-  if (allowBlob) {
-    return /^(https?:\/\/|\/|blob:|data:image\/)/i.test(url) ? url : "";
-  }
-  return /^(https?:\/\/|\/|data:image\/)/i.test(url) ? url : "";
+  if (/^(https?:\/\/|\/)/i.test(url)) return url;
+  if (allowBlob && /^blob:/i.test(url)) return url;
+  if (allowData && /^data:image\//i.test(url)) return url;
+  return "";
 }
 
 function resolveCommentMedia(comment) {
@@ -142,30 +142,18 @@ function resolveCommentMedia(comment) {
   );
 
   if (mediaUrl && (mediaType === "image" || !mediaType)) {
-    return {
-      kind: "image",
-      url: mediaUrl,
-      label: "Comment image"
-    };
+    return { kind: "image", url: mediaUrl, label: "Comment image" };
   }
 
   if (mediaType === "image") {
-    return {
-      kind: "image",
-      url: "",
-      label: "Comment image"
-    };
+    return { kind: "image", url: "", label: "Comment image" };
   }
 
   return null;
 }
 
 function resolveActorName(fallbackUser) {
-  const session =
-    readStoredSession?.() ||
-    /** @type {any} */ (window).vezlivoSession ||
-    null;
-
+  const session = readStoredSession?.() || window.vezlivoSession || null;
   const candidates = [
     fallbackUser?.name,
     fallbackUser?.displayName,
@@ -174,12 +162,10 @@ function resolveActorName(fallbackUser) {
     fallbackUser?.handle,
     session?.handle
   ];
-
   for (const value of candidates) {
     const clean = String(value || "").trim();
     if (clean) return clean;
   }
-
   return "Member";
 }
 
@@ -197,7 +183,6 @@ function resolveCommentAvatarUrl(comment) {
     comment?.profilePic ||
     comment?.profile_pic ||
     "";
-
   return resolveMediaUrl(raw);
 }
 
@@ -208,11 +193,7 @@ function withAvatarCacheBust(url, versionTag) {
 }
 
 function resolveActorProfile(fallbackUser) {
-  const session =
-    readStoredSession?.() ||
-    /** @type {any} */ (window).vezlivoSession ||
-    null;
-
+  const session = readStoredSession?.() || window.vezlivoSession || null;
   const uid = String(
     fallbackUser?.uid ||
       fallbackUser?.id ||
@@ -221,20 +202,11 @@ function resolveActorProfile(fallbackUser) {
       session?.id ||
       ""
   ).trim();
-
   const name = resolveActorName(fallbackUser);
-
   const avatar = resolveCommentAvatarUrl({
-    authorAvatar:
-      fallbackUser?.avatar ||
-      fallbackUser?.photoURL ||
-      fallbackUser?.avatarUrl,
-    avatarUrl:
-      session?.avatar ||
-      session?.photoURL ||
-      session?.avatarUrl
+    authorAvatar: fallbackUser?.avatar || fallbackUser?.photoURL || fallbackUser?.avatarUrl,
+    avatarUrl: session?.avatar || session?.photoURL || session?.avatarUrl
   });
-
   return { uid, name, avatar };
 }
 
@@ -253,11 +225,8 @@ function apiBase() {
 function authHeaders({ json = true } = {}) {
   let token = "";
   try {
-    token = String(
-      getStoredAuthToken?.() || readStoredSession?.()?.token || ""
-    ).trim();
+    token = String(getStoredAuthToken?.() || readStoredSession?.()?.token || "").trim();
   } catch (_) {}
-
   const headers = {};
   if (json) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -268,17 +237,13 @@ function normalizeStickerRecord(raw) {
   if (!raw || typeof raw !== "object") return null;
   const id = String(raw.id || raw.stickerId || raw.sticker_id || "").trim();
   const url = resolveMediaUrl(
-    raw.url || raw.stickerUrl || raw.sticker_url || raw.imageUrl || raw.image_url || ""
+    raw.url || raw.stickerUrl || raw.sticker_url || raw.imageUrl || raw.image_url || "",
+    { allowData: false }
   );
   const emoji = String(raw.emoji || raw.stickerEmoji || raw.sticker_emoji || "").trim();
   const label = String(raw.label || raw.name || "Sticker").trim() || "Sticker";
   if (!id && !url && !emoji) return null;
-  return {
-    id: id || `vz-sticker-${Date.now()}`,
-    label,
-    emoji,
-    url
-  };
+  return { id: id || `vz-sticker-${Date.now()}`, label, emoji, url };
 }
 
 function stickerStorageKey(kind) {
@@ -310,8 +275,7 @@ function writeStoredStickers(kind, list) {
 
 function recordRecentSticker(sticker) {
   if (!sticker?.id) return;
-  const cleanUrl = resolveMediaUrl(sticker.url || "");
-  if (/^data:/i.test(cleanUrl)) return;
+  const cleanUrl = resolveMediaUrl(sticker.url || "", { allowData: false });
   const clean = {
     id: String(sticker.id),
     label: String(sticker.label || "Sticker"),
@@ -327,8 +291,8 @@ function recordRecentSticker(sticker) {
 
 function addSavedSticker(sticker) {
   if (!sticker?.id) return [];
-  const cleanUrl = resolveMediaUrl(sticker.url || "");
-  if (/^data:/i.test(cleanUrl)) return readStoredStickers("saved");
+  const cleanUrl = resolveMediaUrl(sticker.url || "", { allowData: false });
+  if (!cleanUrl && !sticker.emoji) return readStoredStickers("saved");
   const clean = {
     id: String(sticker.id),
     label: String(sticker.label || "Custom"),
@@ -372,20 +336,16 @@ async function fetchUserStickersFromBackend() {
   const headers = authHeaders({ json: true });
   if (!base || !headers.Authorization) return null;
 
-  const res = await fetch(`${base}/stickers`, {
-    method: "GET",
-    headers
-  });
+  const res = await fetch(`${base}/stickers`, { method: "GET", headers });
   if (!res.ok) return null;
   const data = await res.json().catch(() => null);
-  const list = Array.isArray(data?.stickers)
+  return Array.isArray(data?.stickers)
     ? data.stickers
     : Array.isArray(data?.items)
       ? data.items
       : Array.isArray(data)
         ? data
         : null;
-  return list;
 }
 
 async function hydrateSavedStickers(panel = null, { force = false } = {}) {
@@ -402,8 +362,8 @@ async function hydrateSavedStickers(panel = null, { force = false } = {}) {
       stickerHydrationState.set(uid, { loaded: true, inflight: null });
 
       if (panel) {
-        const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
-        if (drawer?.style.display === "block") {
+        const drawer = panel.querySelector(".vz-sticker-drawer");
+        if (drawer instanceof HTMLElement && drawer.style.display === "block") {
           setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "all", {
             skipHydrate: true
           });
@@ -426,7 +386,6 @@ async function saveStickerToBackend(payload) {
   if (!base || !headers.Authorization) {
     throw new Error("Sign in to save stickers across devices.");
   }
-
   const res = await fetch(`${base}/stickers`, {
     method: "POST",
     headers,
@@ -449,11 +408,7 @@ async function uploadStickerFileToBackend(file, { label = "", source = "upload" 
   fd.append("source", source);
   if (label) fd.append("label", label);
 
-  const res = await fetch(`${base}/stickers`, {
-    method: "POST",
-    headers,
-    body: fd
-  });
+  const res = await fetch(`${base}/stickers`, { method: "POST", headers, body: fd });
   if (!res.ok) return null;
   const data = await res.json().catch(() => null);
   return normalizeStickerRecord(data?.sticker || data?.data || data);
@@ -476,11 +431,14 @@ export async function deleteSavedSticker(stickerId) {
     }
   }
 
-  const nextSaved = readStoredStickers("saved").filter((s) => s.id !== cleanId);
-  writeStoredStickers("saved", nextSaved);
-
-  const nextRecent = readStoredStickers("recent").filter((s) => s.id !== cleanId);
-  writeStoredStickers("recent", nextRecent);
+  writeStoredStickers(
+    "saved",
+    readStoredStickers("saved").filter((s) => s.id !== cleanId)
+  );
+  writeStoredStickers(
+    "recent",
+    readStoredStickers("recent").filter((s) => s.id !== cleanId)
+  );
 }
 
 function renderStickerTileHtml(s, { showDelete = false } = {}) {
@@ -580,8 +538,8 @@ function renderStickerDrawerBody(tab = "all") {
 }
 
 function setStickerDrawerTab(panel, tab = "all", { skipHydrate = false } = {}) {
-  const drawer = /** @type {HTMLElement | null} */ (panel?.querySelector(".vz-sticker-drawer"));
-  if (!drawer) return;
+  const drawer = panel?.querySelector(".vz-sticker-drawer");
+  if (!(drawer instanceof HTMLElement)) return;
   drawer.setAttribute("data-active-tab", tab);
 
   drawer.querySelectorAll(".vz-sticker-tab-btn").forEach((btn) => {
@@ -603,17 +561,16 @@ function setStickerDrawerTab(panel, tab = "all", { skipHydrate = false } = {}) {
 
 function findActiveVideoSourceUrl(panel, itemId) {
   const reelCard = findReelCardById(itemId);
-  const videoEl = /** @type {HTMLVideoElement | null} */ (
+  const videoEl =
     reelCard?.querySelector("video") ||
-      document.querySelector(".vz-active-reel-docked video") ||
-      document.querySelector("video")
-  );
+    document.querySelector(".vz-active-reel-docked video") ||
+    document.querySelector("video");
   const src =
     videoEl?.currentSrc ||
     videoEl?.src ||
     panel?.getAttribute("data-video-url") ||
     "";
-  return { url: src, videoEl };
+  return { url: src, videoEl: videoEl instanceof HTMLVideoElement ? videoEl : null };
 }
 
 function revokeDraftUrl(url) {
@@ -635,9 +592,10 @@ function closeCreateStickerSheet() {
 
 function renderCropPreview(sheet) {
   if (!createStickerDraft) return;
-  const canvas = /** @type {HTMLCanvasElement | null} */ (sheet.querySelector("#vz-sticker-crop-canvas"));
-  const img = /** @type {HTMLImageElement | null} */ (sheet.querySelector("#vz-sticker-source-img"));
-  if (!canvas || !img || !img.complete || !img.naturalWidth) return;
+  const canvas = sheet.querySelector("#vz-sticker-crop-canvas");
+  const img = sheet.querySelector("#vz-sticker-source-img");
+  if (!(canvas instanceof HTMLCanvasElement) || !(img instanceof HTMLImageElement)) return;
+  if (!img.complete || !img.naturalWidth) return;
 
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -662,8 +620,8 @@ function renderCropPreview(sheet) {
 
 async function exportCroppedStickerFile() {
   const sheet = document.getElementById("vz-create-sticker-sheet");
-  const canvas = /** @type {HTMLCanvasElement | null} */ (sheet?.querySelector("#vz-sticker-crop-canvas"));
-  if (!canvas || !createStickerDraft) return null;
+  const canvas = sheet?.querySelector("#vz-sticker-crop-canvas");
+  if (!(canvas instanceof HTMLCanvasElement) || !createStickerDraft) return null;
 
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png", 0.92));
   if (!blob) return null;
@@ -755,17 +713,17 @@ function openCreateStickerSheet(panel) {
     </div>
   `;
 
-  const statusEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-sticker-create-status"));
-  const imgEl = /** @type {HTMLImageElement} */ (backdrop.querySelector("#vz-sticker-source-img"));
-  const emptyEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-sticker-crop-empty"));
-  const controlsEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-sticker-crop-controls"));
-  const videoScrubEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-sticker-video-scrub"));
-  const videoEl = /** @type {HTMLVideoElement} */ (backdrop.querySelector("#vz-sticker-source-video"));
-  const videoSeekEl = /** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-sticker-video-seek"));
-  const videoTimeEl = /** @type {HTMLElement} */ (backdrop.querySelector("#vz-sticker-video-time"));
-  const useVideoFrameBtn = /** @type {HTMLButtonElement} */ (backdrop.querySelector("#vz-sticker-use-video-frame"));
-  const useBtn = /** @type {HTMLButtonElement} */ (backdrop.querySelector("#vz-sticker-use-only"));
-  const saveBtn = /** @type {HTMLButtonElement} */ (backdrop.querySelector("#vz-sticker-save-use"));
+  const statusEl = backdrop.querySelector("#vz-sticker-create-status");
+  const imgEl = backdrop.querySelector("#vz-sticker-source-img");
+  const emptyEl = backdrop.querySelector("#vz-sticker-crop-empty");
+  const controlsEl = backdrop.querySelector("#vz-sticker-crop-controls");
+  const videoScrubEl = backdrop.querySelector("#vz-sticker-video-scrub");
+  const videoEl = backdrop.querySelector("#vz-sticker-source-video");
+  const videoSeekEl = backdrop.querySelector("#vz-sticker-video-seek");
+  const videoTimeEl = backdrop.querySelector("#vz-sticker-video-time");
+  const useVideoFrameBtn = backdrop.querySelector("#vz-sticker-use-video-frame");
+  const useBtn = backdrop.querySelector("#vz-sticker-use-only");
+  const saveBtn = backdrop.querySelector("#vz-sticker-save-use");
 
   const formatDuration = (sec) => {
     const s = Number.isFinite(sec) && sec > 0 ? Math.floor(sec) : 0;
@@ -774,37 +732,38 @@ function openCreateStickerSheet(panel) {
   };
 
   const loadSourceIntoCropper = (src, label = "Sticker") => {
-    if (!createStickerDraft) return;
+    if (!createStickerDraft || !(imgEl instanceof HTMLImageElement)) return;
     createStickerDraft.cropSize = 1;
     createStickerDraft.offsetX = 0;
     createStickerDraft.offsetY = 0;
     createStickerDraft.label = label;
-    const labelInput = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#vz-sticker-label-input"));
-    if (labelInput) labelInput.value = label;
-    const zoomInput = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#vz-sticker-zoom"));
-    if (zoomInput) zoomInput.value = "100";
-    const pxInput = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#vz-sticker-pan-x"));
-    if (pxInput) pxInput.value = "0";
-    const pyInput = /** @type {HTMLInputElement | null} */ (backdrop.querySelector("#vz-sticker-pan-y"));
-    if (pyInput) pyInput.value = "0";
+
+    const setVal = (sel, val) => {
+      const el = backdrop.querySelector(sel);
+      if (el instanceof HTMLInputElement) el.value = String(val);
+    };
+    setVal("#vz-sticker-label-input", label);
+    setVal("#vz-sticker-zoom", 100);
+    setVal("#vz-sticker-pan-x", 0);
+    setVal("#vz-sticker-pan-y", 0);
 
     imgEl.onload = () => {
-      emptyEl.style.display = "none";
-      controlsEl.style.display = "flex";
-      useBtn.disabled = false;
-      saveBtn.disabled = false;
-      statusEl.textContent = "";
+      if (emptyEl instanceof HTMLElement) emptyEl.style.display = "none";
+      if (controlsEl instanceof HTMLElement) controlsEl.style.display = "flex";
+      if (useBtn instanceof HTMLButtonElement) useBtn.disabled = false;
+      if (saveBtn instanceof HTMLButtonElement) saveBtn.disabled = false;
+      if (statusEl) statusEl.textContent = "";
       renderCropPreview(backdrop);
     };
     imgEl.onerror = () => {
-      statusEl.textContent = "Could not load image for cropping.";
+      if (statusEl) statusEl.textContent = "Could not load image for cropping.";
     };
     imgEl.src = src;
   };
 
   const captureVideoElementFrame = (srcVideo, label = "Frame") => {
-    if (!srcVideo || !srcVideo.videoWidth || !srcVideo.videoHeight) {
-      statusEl.textContent = "Video frame not ready yet.";
+    if (!(srcVideo instanceof HTMLVideoElement) || !srcVideo.videoWidth || !srcVideo.videoHeight) {
+      if (statusEl) statusEl.textContent = "Video frame not ready yet.";
       return;
     }
     try {
@@ -814,34 +773,36 @@ function openCreateStickerSheet(panel) {
       const ctx = cap.getContext("2d");
       if (!ctx) return;
       ctx.drawImage(srcVideo, 0, 0, cap.width, cap.height);
-      const dataUrl = cap.toDataURL("image/png");
-      loadSourceIntoCropper(dataUrl, label);
+      loadSourceIntoCropper(cap.toDataURL("image/png"), label);
     } catch (_) {
-      statusEl.textContent = "Cannot capture frame from this video due to CORS.";
+      if (statusEl) statusEl.textContent = "Cannot capture frame from this video due to CORS.";
     }
   };
 
-  videoEl.addEventListener("loadedmetadata", () => {
-    const dur = Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : 0;
-    videoSeekEl.max = String(dur || 100);
-    videoSeekEl.value = "0";
-    videoTimeEl.textContent = `0:00 / ${formatDuration(dur)}`;
-  });
+  if (videoEl instanceof HTMLVideoElement && videoSeekEl instanceof HTMLInputElement) {
+    videoEl.addEventListener("loadedmetadata", () => {
+      const dur = Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : 0;
+      videoSeekEl.max = String(dur || 100);
+      videoSeekEl.value = "0";
+      if (videoTimeEl) videoTimeEl.textContent = `0:00 / ${formatDuration(dur)}`;
+    });
 
-  videoEl.addEventListener("seeked", () => {
-    const dur = Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : 0;
-    videoTimeEl.textContent = `${formatDuration(videoEl.currentTime)} / ${formatDuration(dur)}`;
-    captureVideoElementFrame(videoEl, createStickerDraft?.label || "Frame");
-  });
+    videoEl.addEventListener("seeked", () => {
+      const dur = Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : 0;
+      if (videoTimeEl) {
+        videoTimeEl.textContent = `${formatDuration(videoEl.currentTime)} / ${formatDuration(dur)}`;
+      }
+      captureVideoElementFrame(videoEl, createStickerDraft?.label || "Frame");
+    });
 
-  videoSeekEl.addEventListener("input", () => {
-    const target = Number(videoSeekEl.value || 0);
-    try {
-      videoEl.currentTime = target;
-    } catch (_) {}
-  });
+    videoSeekEl.addEventListener("input", () => {
+      try {
+        videoEl.currentTime = Number(videoSeekEl.value || 0);
+      } catch (_) {}
+    });
+  }
 
-  useVideoFrameBtn.addEventListener("click", () => {
+  useVideoFrameBtn?.addEventListener("click", () => {
     captureVideoElementFrame(videoEl, createStickerDraft?.label || "Frame");
   });
 
@@ -851,8 +812,8 @@ function openCreateStickerSheet(panel) {
   });
 
   backdrop.querySelector("#vz-sticker-pick-media")?.addEventListener("click", () => {
-    const stickerInput = /** @type {HTMLInputElement | null} */ (panel.querySelector(".vz-custom-sticker-input"));
-    stickerInput?.click();
+    const stickerInput = panel.querySelector(".vz-custom-sticker-input");
+    if (stickerInput instanceof HTMLInputElement) stickerInput.click();
   });
 
   backdrop.querySelector("#vz-sticker-capture-frame")?.addEventListener("click", () => {
@@ -862,27 +823,28 @@ function openCreateStickerSheet(panel) {
 
   const syncSliders = () => {
     if (!createStickerDraft) return;
-    const zoom = Number((/** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-sticker-zoom")))?.value || 100);
-    const px = Number((/** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-sticker-pan-x")))?.value || 0);
-    const py = Number((/** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-sticker-pan-y")))?.value || 0);
-    const lbl = String((/** @type {HTMLInputElement} */ (backdrop.querySelector("#vz-sticker-label-input")))?.value || "Sticker").trim();
-    createStickerDraft.cropSize = Math.max(0.35, Math.min(1, zoom / 100));
-    createStickerDraft.offsetX = Math.max(-100, Math.min(100, px));
-    createStickerDraft.offsetY = Math.max(-100, Math.min(100, py));
-    createStickerDraft.label = lbl || "Sticker";
+    const readNum = (sel, fallback) => {
+      const el = backdrop.querySelector(sel);
+      return el instanceof HTMLInputElement ? Number(el.value || fallback) : fallback;
+    };
+    const labelEl = backdrop.querySelector("#vz-sticker-label-input");
+    createStickerDraft.cropSize = Math.max(0.35, Math.min(1, readNum("#vz-sticker-zoom", 100) / 100));
+    createStickerDraft.offsetX = Math.max(-100, Math.min(100, readNum("#vz-sticker-pan-x", 0)));
+    createStickerDraft.offsetY = Math.max(-100, Math.min(100, readNum("#vz-sticker-pan-y", 0)));
+    createStickerDraft.label =
+      (labelEl instanceof HTMLInputElement ? labelEl.value : "").trim() || "Sticker";
     renderCropPreview(backdrop);
   };
 
-  backdrop.querySelector("#vz-sticker-zoom")?.addEventListener("input", syncSliders);
-  backdrop.querySelector("#vz-sticker-pan-x")?.addEventListener("input", syncSliders);
-  backdrop.querySelector("#vz-sticker-pan-y")?.addEventListener("input", syncSliders);
-  backdrop.querySelector("#vz-sticker-label-input")?.addEventListener("input", syncSliders);
+  ["#vz-sticker-zoom", "#vz-sticker-pan-x", "#vz-sticker-pan-y", "#vz-sticker-label-input"].forEach(
+    (sel) => backdrop.querySelector(sel)?.addEventListener("input", syncSliders)
+  );
 
   const finalizeSticker = async ({ saveToPack }) => {
     if (!createStickerDraft) return;
-    useBtn.disabled = true;
-    saveBtn.disabled = true;
-    statusEl.textContent = saveToPack ? "Saving sticker..." : "Attaching...";
+    if (useBtn instanceof HTMLButtonElement) useBtn.disabled = true;
+    if (saveBtn instanceof HTMLButtonElement) saveBtn.disabled = true;
+    if (statusEl) statusEl.textContent = saveToPack ? "Saving sticker..." : "Attaching...";
 
     try {
       const file = await exportCroppedStickerFile();
@@ -915,11 +877,16 @@ function openCreateStickerSheet(panel) {
         if (r2Url) {
           finalUrl = r2Url;
           finalId = persisted?.id || finalId;
-          const savedSticker = { id: finalId, label: persisted?.label || label, emoji: "", url: r2Url };
+          const savedSticker = {
+            id: finalId,
+            label: persisted?.label || label,
+            emoji: "",
+            url: r2Url
+          };
           addSavedSticker(savedSticker);
           recordRecentSticker(savedSticker);
           stickerHydrationState.set(getViewerUid() || "guest", { loaded: true, inflight: null });
-        } else {
+        } else if (statusEl) {
           statusEl.textContent = "Cloud save failed — attaching for this comment only.";
         }
       }
@@ -933,8 +900,8 @@ function openCreateStickerSheet(panel) {
         name: label
       });
 
-      const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
-      if (drawer?.style.display === "block") {
+      const drawer = panel.querySelector(".vz-sticker-drawer");
+      if (drawer instanceof HTMLElement && drawer.style.display === "block") {
         setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "all", {
           skipHydrate: true
         });
@@ -943,35 +910,38 @@ function openCreateStickerSheet(panel) {
       closeCreateStickerSheet();
       focusComposerAndOpenKeyboard(panel);
     } catch (err) {
-      useBtn.disabled = false;
-      saveBtn.disabled = false;
-      statusEl.textContent = err instanceof Error && err.message ? err.message : "Failed to create sticker.";
+      if (useBtn instanceof HTMLButtonElement) useBtn.disabled = false;
+      if (saveBtn instanceof HTMLButtonElement) saveBtn.disabled = false;
+      if (statusEl) {
+        statusEl.textContent =
+          err instanceof Error && err.message ? err.message : "Failed to create sticker.";
+      }
     }
   };
 
-  useBtn.addEventListener("click", () => void finalizeSticker({ saveToPack: false }));
-  saveBtn.addEventListener("click", () => void finalizeSticker({ saveToPack: true }));
+  useBtn?.addEventListener("click", () => void finalizeSticker({ saveToPack: false }));
+  saveBtn?.addEventListener("click", () => void finalizeSticker({ saveToPack: true }));
 
   document.body.appendChild(backdrop);
 
-  /** @type {any} */ (backdrop)._loadCropFile = (file) => {
+  backdrop._loadCropFile = (file) => {
     if (!createStickerDraft) return;
     const baseName = (file.name || "Sticker").replace(/\.[^.]+$/, "").slice(0, 14) || "Sticker";
     createStickerDraft.label = baseName;
 
-    if (file.type && file.type.startsWith("video/")) {
+    if (file.type && file.type.startsWith("video/") && videoEl instanceof HTMLVideoElement) {
       revokeDraftUrl(createStickerDraft.videoObjectUrl);
       const vidUrl = URL.createObjectURL(file);
       createStickerDraft.videoObjectUrl = vidUrl;
-      videoScrubEl.style.display = "flex";
-      emptyEl.style.display = "none";
-      statusEl.textContent = "Loading video frame...";
+      if (videoScrubEl instanceof HTMLElement) videoScrubEl.style.display = "flex";
+      if (emptyEl instanceof HTMLElement) emptyEl.style.display = "none";
+      if (statusEl) statusEl.textContent = "Loading video frame...";
       videoEl.src = vidUrl;
       videoEl.load();
       return;
     }
 
-    videoScrubEl.style.display = "none";
+    if (videoScrubEl instanceof HTMLElement) videoScrubEl.style.display = "none";
     revokeDraftUrl(createStickerDraft.objectUrl);
     const objUrl = URL.createObjectURL(file);
     createStickerDraft.objectUrl = objUrl;
@@ -1016,23 +986,16 @@ function commentMatchesUser(comment, uid, previousName = "") {
 }
 
 function applyProfileUpdateToComments(detail = {}) {
-  const session =
-    readStoredSession?.() ||
-    /** @type {any} */ (window).vezlivoSession ||
-    null;
-
+  const session = readStoredSession?.() || window.vezlivoSession || null;
   const profileObj = detail?.profile || detail?.user || null;
   const uid = String(
     detail.uid || detail.userId || profileObj?.uid || profileObj?.id || session?.uid || ""
   ).trim();
-
   const nextName = String(
     detail.name || detail.displayName || profileObj?.name || session?.name || ""
   ).trim();
-
   const previousName = String(detail.previousName || "").trim();
   const versionTag = detail.updatedAt || detail.v || profileObj?.avatarUpdatedAt || Date.now();
-
   const rawAvatar =
     detail.avatar ||
     detail.avatarUrl ||
@@ -1041,7 +1004,6 @@ function applyProfileUpdateToComments(detail = {}) {
     profileObj?.avatarUrl ||
     session?.avatar ||
     "";
-
   const resolvedAvatar = resolveCommentAvatarUrl({ avatarUrl: rawAvatar });
   const nextAvatar = resolvedAvatar ? withAvatarCacheBust(resolvedAvatar, versionTag) : "";
 
@@ -1177,8 +1139,8 @@ function focusComposerAndOpenKeyboard(panel) {
   syncSendButtonState(panel);
   applyDockMetricsImmediately(panel);
 
-  const input = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
-  if (!input) return;
+  const input = panel.querySelector(".comment-input");
+  if (!(input instanceof HTMLInputElement)) return;
 
   const focusNow = () => {
     try {
@@ -1226,7 +1188,7 @@ async function prepareImageForUpload(file) {
     );
     if (!compressedBlob || compressedBlob.size >= file.size) return file;
 
-    const nextName = (file.name || "comment-image").replace(/\.[^.]+$/, "") + ".jpg";
+    const nextName = `${(file.name || "comment-image").replace(/\.[^.]+$/, "")}.jpg`;
     return new File([compressedBlob], nextName, { type: "image/jpeg" });
   } catch (_) {
     return file;
@@ -1270,7 +1232,8 @@ async function uploadMediaToR2(base, file, { kind, itemId, scope = "comment", au
           data?.image_url ||
           data?.publicUrl ||
           data?.keyUrl ||
-          ""
+          "",
+        { allowData: false }
       );
       if (url) return url;
     } catch (_) {}
@@ -1281,12 +1244,10 @@ async function uploadMediaToR2(base, file, { kind, itemId, scope = "comment", au
 
 function toggleStickerDrawer(panel, forceOpen = null) {
   if (!panel) return;
-  const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
-  if (!drawer) return;
+  const drawer = panel.querySelector(".vz-sticker-drawer");
+  if (!(drawer instanceof HTMLElement)) return;
   const nextOpen =
-    typeof forceOpen === "boolean"
-      ? forceOpen
-      : drawer.style.display !== "block";
+    typeof forceOpen === "boolean" ? forceOpen : drawer.style.display !== "block";
   if (nextOpen) {
     const activeTab = drawer.getAttribute("data-active-tab") || "all";
     setStickerDrawerTab(panel, activeTab);
@@ -1309,10 +1270,12 @@ function openCommentImageLightbox(url, alt = "Comment image") {
     <img src="${escapeHtml(safeUrl)}" alt="${escapeHtml(alt)}" style="max-width:100%;max-height:82dvh;object-fit:contain;border-radius:12px;" />
   `;
 
-  const close = () => overlay.remove();
   overlay.addEventListener("click", (e) => {
-    if (e.target === overlay || (e.target instanceof Element && e.target.closest("#vz-comment-lightbox-close"))) {
-      close();
+    if (
+      e.target === overlay ||
+      (e.target instanceof Element && e.target.closest("#vz-comment-lightbox-close"))
+    ) {
+      overlay.remove();
     }
   });
   document.body.appendChild(overlay);
@@ -1321,24 +1284,22 @@ function openCommentImageLightbox(url, alt = "Comment image") {
 function emitCommentsCountSync(kind, id, count, deletedCommentId = "") {
   const cleanKind = kind === "post" ? "post" : "video";
   const cleanId = String(id || "").trim();
-  if (!cleanId) return;
+  if (!cleanId || typeof window === "undefined") return;
   const nextCount = Math.max(0, Number(count || 0));
 
-  if (typeof window !== "undefined") {
-    try {
-      window.dispatchEvent(
-        new CustomEvent("vezlivo:engagement-updated", {
-          detail: {
-            kind: cleanKind,
-            id: cleanId,
-            commentsCount: nextCount,
-            ...(deletedCommentId ? { deletedCommentId: String(deletedCommentId) } : {}),
-            source: "comments"
-          }
-        })
-      );
-    } catch (_) {}
-  }
+  try {
+    window.dispatchEvent(
+      new CustomEvent("vezlivo:engagement-updated", {
+        detail: {
+          kind: cleanKind,
+          id: cleanId,
+          commentsCount: nextCount,
+          ...(deletedCommentId ? { deletedCommentId: String(deletedCommentId) } : {}),
+          source: "comments"
+        }
+      })
+    );
+  } catch (_) {}
 }
 
 async function notifyCommentLike({ kind, itemId, commentId, commentAuthorUid, liked }) {
@@ -1396,8 +1357,7 @@ async function deleteCommentById({ kind, itemId, commentId }) {
     const key = `${kind}:${itemId}`;
     const cached = commentCache.get(key);
     const prevComments = cached?.comments || [];
-    const prevCount =
-      typeof cached?.count === "number" ? cached.count : prevComments.length;
+    const prevCount = typeof cached?.count === "number" ? cached.count : prevComments.length;
 
     const res = await fetch(`${base}/comments/${encodeURIComponent(commentId)}`, {
       method: "DELETE",
@@ -1532,8 +1492,8 @@ function openCommentActionSheet(panel, rowEl) {
     const target = e.target instanceof Element ? e.target : null;
     if (!target) return;
 
-    const reasonBtn = /** @type {HTMLElement | null} */ (target.closest("[data-reason]"));
-    if (reasonBtn) {
+    const reasonBtn = target.closest("[data-reason]");
+    if (reasonBtn instanceof HTMLElement) {
       const reason = String(reasonBtn.getAttribute("data-reason") || "other");
       sheet.querySelectorAll("[data-reason]").forEach((el) => el.setAttribute("disabled", "true"));
       try {
@@ -1551,60 +1511,46 @@ function openCommentActionSheet(panel, rowEl) {
             : res?.message || "Comment reported for moderation review.",
           { tone: "success" }
         );
-        closeSheet();
       } catch (err) {
-        sheet.querySelectorAll("[data-reason]").forEach((el) => el.removeAttribute("disabled"));
         showComposerNotice(panel, err?.message || "Failed to report comment.");
+      } finally {
         closeSheet();
       }
       return;
     }
 
-    const btn = /** @type {HTMLElement | null} */ (target.closest("[data-act]"));
-    if (!btn) return;
+    const btn = target.closest("[data-act]");
+    if (!(btn instanceof HTMLElement)) return;
     const act = btn.getAttribute("data-act");
 
-    if (act === "cancel") {
-      closeSheet();
-      return;
-    }
-
+    if (act === "cancel") return closeSheet();
     if (act === "reply") {
-      activeReplyTarget.set(`${kind}:${itemId}`, {
-        id: commentId,
-        authorName,
-        authorUid
-      });
+      activeReplyTarget.set(`${kind}:${itemId}`, { id: commentId, authorName, authorUid });
       syncReplyBanner(panel);
-      /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"))?.focus();
-      closeSheet();
-      return;
+      const input = panel.querySelector(".comment-input");
+      if (input instanceof HTMLInputElement) input.focus();
+      return closeSheet();
     }
-
     if (act === "copy") {
       try {
         await navigator.clipboard?.writeText(commentText);
       } catch (_) {}
-      closeSheet();
-      return;
+      return closeSheet();
     }
-
     if (act === "delete") {
       btn.setAttribute("disabled", "true");
       try {
         await deleteCommentById({ kind, itemId, commentId });
-        closeSheet();
       } catch (err) {
-        btn.removeAttribute("disabled");
         showComposerNotice(panel, err?.message || "Failed to delete comment.");
+      } finally {
         closeSheet();
       }
       return;
     }
-
     if (act === "report") {
-      const box = /** @type {HTMLElement | null} */ (sheet.querySelector("[data-report-box]"));
-      if (box) {
+      const box = sheet.querySelector("[data-report-box]");
+      if (box instanceof HTMLElement) {
         box.style.display = box.style.display === "flex" ? "none" : "flex";
       }
     }
@@ -1854,17 +1800,16 @@ function syncReplyBanner(panel) {
   const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
   const id = resolveItemId(panel, null);
   const ownerUid = String(panel.getAttribute("data-owner-uid") || "").trim();
-  const key = `${kind}:${id}`;
-  const target = activeReplyTarget.get(key);
+  const target = activeReplyTarget.get(`${kind}:${id}`);
   const composer = panel.querySelector(".vz-comments-composer");
-  const input = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
+  const input = panel.querySelector(".comment-input");
 
   if (!composer) return;
   let banner = composer.querySelector(".vz-reply-banner");
 
   if (!target) {
     banner?.remove();
-    if (input) {
+    if (input instanceof HTMLInputElement) {
       input.placeholder = resolveComposerPlaceholder(
         ownerUid,
         latestCommentBinding.options?.currentUser
@@ -1884,19 +1829,12 @@ function syncReplyBanner(panel) {
     <button type="button" class="vz-reply-cancel" aria-label="Cancel reply">✕</button>
   `;
 
-  if (input) {
+  if (input instanceof HTMLInputElement) {
     input.placeholder = `Reply to ${target.authorName}...`;
   }
 }
 
-function buildPanelMarkup({
-  id,
-  kind,
-  ownerUid = "",
-  comments = [],
-  count = 0,
-  isReel = false
-}) {
+function buildPanelMarkup({ id, kind, ownerUid = "", comments = [], count = 0, isReel = false }) {
   const actor = resolveActorProfile(latestCommentBinding.options?.currentUser);
   const placeholder = resolveComposerPlaceholder(
     ownerUid,
@@ -1907,9 +1845,7 @@ function buildPanelMarkup({
     ? `<img src="${escapeHtml(actor.avatar)}" alt="${escapeHtml(actor.name)}" style="width:100%;height:100%;object-fit:cover;border-radius:999px;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span style="display:none;width:100%;height:100%;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#161823;">${escapeHtml(initials)}</span>`
     : `<span style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#161823;">${escapeHtml(initials)}</span>`;
 
-  const sheetClasses = isReel
-    ? "vz-comments-sheet vz-comments-sheet--reel"
-    : "vz-comments-sheet";
+  const sheetClasses = isReel ? "vz-comments-sheet vz-comments-sheet--reel" : "vz-comments-sheet";
   const resolvedId = `home-comments-${kind}-${id}`;
 
   return `
@@ -1925,19 +1861,14 @@ function buildPanelMarkup({
         <div class="vz-comments-handle" aria-hidden="true"></div>
 
         <div class="vz-comments-header" style="background:#ffffff;color:#161823;border-bottom:1px solid #f1f2f4;">
-          <strong class="comments-sheet-title">
-            Comments ${formatCommentCount(count)}
-          </strong>
-
+          <strong class="comments-sheet-title">Comments ${formatCommentCount(count)}</strong>
           <button
             type="button"
             class="comment-close-btn"
             data-id="${escapeHtml(id)}"
             data-kind="${escapeHtml(kind)}"
             aria-label="Close comments"
-          >
-            ✕
-          </button>
+          >✕</button>
         </div>
 
         <div class="vz-comments-list comments-list" style="background:#ffffff;">
@@ -1952,11 +1883,7 @@ function buildPanelMarkup({
           </div>
 
           <div class="vz-composer-main" style="display:flex;align-items:flex-start;gap:10px;">
-            <div
-              class="vz-composer-avatar"
-              aria-hidden="true"
-              style="width:38px;height:38px;border-radius:999px;overflow:hidden;background:#f1f2f4;flex-shrink:0;margin-top:2px;"
-            >${avatarHtml}</div>
+            <div class="vz-composer-avatar" aria-hidden="true" style="width:38px;height:38px;border-radius:999px;overflow:hidden;background:#f1f2f4;flex-shrink:0;margin-top:2px;">${avatarHtml}</div>
 
             <div class="vz-composer-stack" style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;">
               <div class="vz-comments-bar comment-form-row" style="display:flex;align-items:center;gap:8px;background:#f1f2f4;border-radius:999px;padding:4px 6px 4px 14px;">
@@ -1973,7 +1900,6 @@ function buildPanelMarkup({
                   aria-label="Write a comment"
                   style="flex:1;min-width:0;border:0;background:transparent;color:#161823;font-size:14px;outline:none;padding:6px 0;"
                 />
-
                 <button
                   type="button"
                   class="vz-comments-send comment-send-btn"
@@ -1985,77 +1911,24 @@ function buildPanelMarkup({
               </div>
 
               <div class="vz-composer-toolbar" style="display:flex;align-items:center;gap:18px;padding:0 4px;">
-                <button
-                  type="button"
-                  class="vz-comment-media-btn"
-                  aria-label="Upload image"
-                  title="Upload image"
-                  style="border:0;background:transparent;color:#161823;padding:2px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;"
-                >${MEDIA_ICON_SVG}</button>
-
-                <button
-                  type="button"
-                  class="vz-sticker-toggle-btn"
-                  aria-label="Stickers"
-                  title="Stickers"
-                  style="border:0;background:transparent;color:#161823;padding:2px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;"
-                >${STICKER_ICON_SVG}</button>
-
-                <button
-                  type="button"
-                  class="vz-mention-btn"
-                  aria-label="Mention"
-                  title="Mention"
-                  style="border:0;background:transparent;color:#161823;padding:2px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;"
-                >${MENTION_ICON_SVG}</button>
+                <button type="button" class="vz-comment-media-btn" aria-label="Upload image" title="Upload image" style="border:0;background:transparent;color:#161823;padding:2px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;">${MEDIA_ICON_SVG}</button>
+                <button type="button" class="vz-sticker-toggle-btn" aria-label="Stickers" title="Stickers" style="border:0;background:transparent;color:#161823;padding:2px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;">${STICKER_ICON_SVG}</button>
+                <button type="button" class="vz-mention-btn" aria-label="Mention" title="Mention" style="border:0;background:transparent;color:#161823;padding:2px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;">${MENTION_ICON_SVG}</button>
               </div>
             </div>
           </div>
 
-          <div
-            class="vz-sticker-drawer"
-            data-active-tab="all"
-            aria-label="Stickers"
-            style="display:none;padding:8px 2px 4px;margin-top:8px;border-top:1px solid #f1f2f4;background:#ffffff;max-height:230px;overflow-y:auto;"
-          >
+          <div class="vz-sticker-drawer" data-active-tab="all" aria-label="Stickers" style="display:none;padding:8px 2px 4px;margin-top:8px;border-top:1px solid #f1f2f4;background:#ffffff;max-height:230px;overflow-y:auto;">
             <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;">
-              <button
-                type="button"
-                class="vz-sticker-tab-btn is-active"
-                data-sticker-tab="all"
-                style="padding:5px 10px;border-radius:8px;border:0;background:#f1f2f4;color:#161823;font-size:12px;font-weight:600;cursor:pointer;"
-              >All</button>
-              <button
-                type="button"
-                class="vz-sticker-tab-btn"
-                data-sticker-tab="recents"
-                style="padding:5px 10px;border-radius:8px;border:0;background:transparent;color:#73767d;font-size:12px;font-weight:600;cursor:pointer;"
-              >Recents</button>
-              <button
-                type="button"
-                class="vz-sticker-tab-btn"
-                data-sticker-tab="saved"
-                style="padding:5px 10px;border-radius:8px;border:0;background:transparent;color:#73767d;font-size:12px;font-weight:600;cursor:pointer;"
-              >Saved</button>
+              <button type="button" class="vz-sticker-tab-btn is-active" data-sticker-tab="all" style="padding:5px 10px;border-radius:8px;border:0;background:#f1f2f4;color:#161823;font-size:12px;font-weight:600;cursor:pointer;">All</button>
+              <button type="button" class="vz-sticker-tab-btn" data-sticker-tab="recents" style="padding:5px 10px;border-radius:8px;border:0;background:transparent;color:#73767d;font-size:12px;font-weight:600;cursor:pointer;">Recents</button>
+              <button type="button" class="vz-sticker-tab-btn" data-sticker-tab="saved" style="padding:5px 10px;border-radius:8px;border:0;background:transparent;color:#73767d;font-size:12px;font-weight:600;cursor:pointer;">Saved</button>
             </div>
-            <div class="vz-sticker-drawer-body">
-              ${renderStickerDrawerBody("all")}
-            </div>
+            <div class="vz-sticker-drawer-body">${renderStickerDrawerBody("all")}</div>
           </div>
 
-          <input
-            type="file"
-            class="vz-comment-image-input"
-            accept="image/jpeg,image/png,image/webp,image/gif"
-            style="display:none;"
-          />
-
-          <input
-            type="file"
-            class="vz-custom-sticker-input"
-            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
-            style="display:none;"
-          />
+          <input type="file" class="vz-comment-image-input" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none;" />
+          <input type="file" class="vz-custom-sticker-input" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" style="display:none;" />
         </div>
       </div>
     </div>
@@ -2065,23 +1938,11 @@ function buildPanelMarkup({
 export function renderCommentsPanel(item, kind = "post", { isReel = false } = {}) {
   const itemId = String(item?.id ?? "");
   const ownerUid = String(item?.uid || item?.authorUid || "").trim();
-  const key = `${kind}:${itemId}`;
-  const cached = commentCache.get(key);
-
-  const comments =
-    cached?.comments ??
-    (Array.isArray(item?.commentsList) ? item.commentsList : []);
-
+  const cached = commentCache.get(`${kind}:${itemId}`);
+  const comments = cached?.comments ?? (Array.isArray(item?.commentsList) ? item.commentsList : []);
   const count = getCommentCountForItem(item, kind);
 
-  return buildPanelMarkup({
-    id: itemId,
-    kind,
-    ownerUid,
-    comments,
-    count,
-    isReel
-  });
+  return buildPanelMarkup({ id: itemId, kind, ownerUid, comments, count, isReel });
 }
 
 async function fetchCommentsFromBackend(kind, itemId) {
@@ -2089,23 +1950,13 @@ async function fetchCommentsFromBackend(kind, itemId) {
   if (!base || !itemId) return null;
 
   try {
-    const qs = new URLSearchParams({
-      kind,
-      itemId: String(itemId),
-      limit: "50"
-    });
-
+    const qs = new URLSearchParams({ kind, itemId: String(itemId), limit: "50" });
     const response = await fetch(`${base}/comments?${qs.toString()}`);
     if (!response.ok) return null;
-
     const data = await response.json().catch(() => null);
     if (!data?.ok || !Array.isArray(data.comments)) return null;
-
     const deduped = dedupeCommentsById(data.comments);
-    return {
-      comments: deduped,
-      count: Number(data.count ?? deduped.length)
-    };
+    return { comments: deduped, count: Number(data.count ?? deduped.length) };
   } catch (error) {
     console.error("Vezlivo comments loading error:", error);
     return null;
@@ -2114,7 +1965,6 @@ async function fetchCommentsFromBackend(kind, itemId) {
 
 function lockFeedScroll() {
   if (lockedScrollContainers.length) return;
-
   const selectors = [
     "#app-view",
     ".home-feed",
@@ -2123,14 +1973,9 @@ function lockFeedScroll() {
     ".reels-viewport"
   ].join(",");
 
-  const containers = Array.from(document.querySelectorAll(selectors));
-  lockedScrollContainers = containers.map((element) => {
-    const h = /** @type {HTMLElement} */ (element);
-    const previous = {
-      el: h,
-      overflow: h.style.overflow,
-      scrollSnapType: h.style.scrollSnapType
-    };
+  lockedScrollContainers = Array.from(document.querySelectorAll(selectors)).map((el) => {
+    const h = /** @type {HTMLElement} */ (el);
+    const previous = { el: h, overflow: h.style.overflow, scrollSnapType: h.style.scrollSnapType };
     h.style.overflow = "hidden";
     h.style.scrollSnapType = "none";
     return previous;
@@ -2139,13 +1984,11 @@ function lockFeedScroll() {
 
 function unlockFeedScroll(anchorCard = null) {
   const card = anchorCard || document.querySelector(".vz-active-reel-docked");
-
   for (const entry of lockedScrollContainers) {
     entry.el.style.overflow = entry.overflow;
     entry.el.style.scrollSnapType = entry.scrollSnapType;
   }
   lockedScrollContainers = [];
-
   if (card instanceof HTMLElement) {
     card.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   }
@@ -2163,24 +2006,19 @@ function findReelCardById(itemId) {
 }
 
 function setDockedReelClass(panel, active) {
-  document.querySelectorAll(".vz-active-reel-docked").forEach((el) => {
-    el.classList.remove("vz-active-reel-docked");
-  });
+  document.querySelectorAll(".vz-active-reel-docked").forEach((el) => el.classList.remove("vz-active-reel-docked"));
   if (!active || !panel) return;
   const itemId = resolveItemId(panel, null);
-  const kind = panel.getAttribute("data-kind");
-  if (kind !== "video" || !itemId) return;
+  if (panel.getAttribute("data-kind") !== "video" || !itemId) return;
   const reelCard = findReelCardById(itemId);
-  if (reelCard instanceof HTMLElement) {
-    reelCard.classList.add("vz-active-reel-docked");
-  }
+  if (reelCard instanceof HTMLElement) reelCard.classList.add("vz-active-reel-docked");
 }
 
 function syncSendButtonState(panel) {
   if (!panel) return;
-  const input = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
-  const button = /** @type {HTMLButtonElement | null} */ (panel.querySelector(".comment-send-btn"));
-  if (!input || !button) return;
+  const input = panel.querySelector(".comment-input");
+  const button = panel.querySelector(".comment-send-btn");
+  if (!(input instanceof HTMLInputElement) || !(button instanceof HTMLButtonElement)) return;
 
   const itemId = resolveItemId(panel, button);
   const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
@@ -2198,16 +2036,12 @@ function syncSendButtonState(panel) {
 }
 
 function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
-  if (!panel?.classList.contains("open")) return;
-
-  const panelEl = /** @type {HTMLElement} */ (panel);
-  const list = /** @type {HTMLElement | null} */ (panelEl.querySelector(".comments-list"));
-
+  if (!panel?.classList.contains("open") || !(panel instanceof HTMLElement)) return;
+  const list = panel.querySelector(".comments-list");
   const viewport = window.visualViewport;
   const vvTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
   const vvHeight = viewport ? Math.round(viewport.height) : window.innerHeight;
-  const layoutHeight = window.innerHeight;
-  const keyboardOpen = layoutHeight - vvHeight > 120;
+  const keyboardOpen = window.innerHeight - vvHeight > 120;
 
   const dockHeight = Math.max(130, Math.round(vvHeight * 0.28));
   const sheetTop = vvTop + dockHeight;
@@ -2222,26 +2056,25 @@ function applyDockMetricsImmediately(panel, { scrollToTop = false } = {}) {
     document.documentElement.style.setProperty("--vz-sheet-h", `${sheetHeight}px`);
   }
 
-  panelEl.classList.toggle("vz-keyboard-open", keyboardOpen);
-  panelEl.style.display = "flex";
-  panelEl.style.position = "fixed";
-  panelEl.style.left = "0";
-  panelEl.style.right = "0";
-  panelEl.style.top = `${sheetTop}px`;
-  panelEl.style.bottom = "auto";
-  panelEl.style.height = `${sheetHeight}px`;
-  panelEl.style.zIndex = "99999";
-  panelEl.style.visibility = "visible";
-  panelEl.style.opacity = "1";
-  panelEl.style.pointerEvents = "auto";
+  panel.classList.toggle("vz-keyboard-open", keyboardOpen);
+  panel.style.display = "flex";
+  panel.style.position = "fixed";
+  panel.style.left = "0";
+  panel.style.right = "0";
+  panel.style.top = `${sheetTop}px`;
+  panel.style.bottom = "auto";
+  panel.style.height = `${sheetHeight}px`;
+  panel.style.zIndex = "99999";
+  panel.style.visibility = "visible";
+  panel.style.opacity = "1";
+  panel.style.pointerEvents = "auto";
 
-  if (scrollToTop && list) list.scrollTop = 0;
+  if (scrollToTop && list instanceof HTMLElement) list.scrollTop = 0;
 }
 
 function attachViewportKeyboardSync(panel) {
   activeViewportCleanup?.();
   lastVvSig = "";
-
   const viewport = window.visualViewport;
   applyDockMetricsImmediately(panel);
 
@@ -2269,16 +2102,15 @@ function attachViewportKeyboardSync(panel) {
     viewport.removeEventListener("resize", scheduleMetrics);
     viewport.removeEventListener("scroll", scheduleMetrics);
     lastVvSig = "";
-
-    ["--vz-vv-top", "--vz-video-dock-h", "--vz-sheet-top", "--vz-sheet-h"].forEach((prop) => {
-      document.documentElement.style.removeProperty(prop);
-    });
-
-    const panelEl = /** @type {HTMLElement} */ (panel);
-    panelEl.classList.remove("vz-keyboard-open");
-    panelEl.style.top = "";
-    panelEl.style.height = "";
-    panelEl.style.bottom = "";
+    ["--vz-vv-top", "--vz-video-dock-h", "--vz-sheet-top", "--vz-sheet-h"].forEach((prop) =>
+      document.documentElement.style.removeProperty(prop)
+    );
+    if (panel instanceof HTMLElement) {
+      panel.classList.remove("vz-keyboard-open");
+      panel.style.top = "";
+      panel.style.height = "";
+      panel.style.bottom = "";
+    }
   };
 }
 
@@ -2290,9 +2122,7 @@ function syncBottomNavVisibility(anchorCard = null) {
   document.body.classList.toggle("vz-comments-open", anyOpen);
 
   const nav = document.getElementById("main-nav");
-  if (nav instanceof HTMLElement) {
-    nav.style.display = anyOpen ? "none" : "";
-  }
+  if (nav instanceof HTMLElement) nav.style.display = anyOpen ? "none" : "";
 
   if (anyOpen) {
     lockFeedScroll();
@@ -2305,9 +2135,7 @@ function syncBottomNavVisibility(anchorCard = null) {
 
   if (wasOpen !== anyOpen) {
     try {
-      window.dispatchEvent(
-        new CustomEvent("vezlivo:comments-open-change", { detail: { open: anyOpen } })
-      );
+      window.dispatchEvent(new CustomEvent("vezlivo:comments-open-change", { detail: { open: anyOpen } }));
     } catch (_) {}
   }
 }
@@ -2320,20 +2148,15 @@ function getActiveRootEl() {
 
 function syncPanelAndBadge(kind, id, comments, count) {
   const deduped = dedupeCommentsById(comments);
-  const key = `${kind}:${String(id)}`;
-  commentCache.set(key, { comments: deduped, count });
+  commentCache.set(`${kind}:${String(id)}`, { comments: deduped, count });
 
-  const rootEl = getActiveRootEl();
-  const panel = findCommentPanel(rootEl, kind, id);
-
+  const panel = findCommentPanel(getActiveRootEl(), kind, id);
   if (panel) {
     const title = panel.querySelector(".comments-sheet-title");
     const list = panel.querySelector(".comments-list");
     const ownerUid = panel.getAttribute("data-owner-uid") || "";
-
     if (title) title.textContent = `Comments ${formatCommentCount(count)}`;
     if (list) list.innerHTML = renderCommentRowsHtml(deduped, { ownerUid });
-
     syncReplyBanner(panel);
     syncAttachmentPreview(panel);
     syncSendButtonState(panel);
@@ -2341,8 +2164,7 @@ function syncPanelAndBadge(kind, id, comments, count) {
 
   document
     .querySelectorAll(
-      `.comment-toggle-btn[data-kind="${escapeAttrSelector(kind)}"]` +
-        `[data-id="${escapeAttrSelector(id)}"] .reel-rail-count`
+      `.comment-toggle-btn[data-kind="${escapeAttrSelector(kind)}"][data-id="${escapeAttrSelector(id)}"] .reel-rail-count`
     )
     .forEach((el) => {
       el.textContent = formatCommentCount(count);
@@ -2352,66 +2174,55 @@ function syncPanelAndBadge(kind, id, comments, count) {
 async function loadAndRenderComments(kind, id) {
   const remote = await fetchCommentsFromBackend(kind, id);
   if (!remote) return;
-
   syncPanelAndBadge(kind, id, remote.comments, remote.count);
   emitCommentsCountSync(kind, id, remote.count);
-
-  const mutateItem = latestCommentBinding.mutateItem;
-  if (typeof mutateItem === "function") {
-    mutateItem(kind, id, (item) => ({
-      ...item,
-      commentsCount: remote.count,
-      commentsList: remote.comments
-    }));
-  }
+  latestCommentBinding.mutateItem?.(kind, id, (item) => ({
+    ...item,
+    commentsCount: remote.count,
+    commentsList: remote.comments
+  }));
 }
 
 function openPanel(kind, id, { focusInput = false } = {}) {
   if (!id) return;
   const cleanKind = kind === "post" ? "post" : "video";
   const panel = findCommentPanel(getActiveRootEl(), cleanKind, id);
-  if (!panel) return;
+  if (!(panel instanceof HTMLElement)) return;
 
   document.querySelectorAll(".vz-comments-backdrop.open").forEach((other) => {
-    if (other !== panel) {
+    if (other !== panel && other instanceof HTMLElement) {
       other.classList.remove("open");
       other.setAttribute("aria-hidden", "true");
-      /** @type {HTMLElement} */ (other).style.display = "none";
+      other.style.display = "none";
     }
   });
 
-  const panelEl = /** @type {HTMLElement} */ (panel);
-  panelEl.classList.add("open");
-  panelEl.setAttribute("aria-hidden", "false");
-  panelEl.style.display = "flex";
-  panelEl.style.position = "fixed";
-  panelEl.style.inset = "0";
-  panelEl.style.zIndex = "99999";
-  panelEl.style.visibility = "visible";
-  panelEl.style.opacity = "1";
-  panelEl.style.pointerEvents = "auto";
+  panel.classList.add("open");
+  panel.setAttribute("aria-hidden", "false");
+  panel.style.cssText =
+    "display:flex;position:fixed;inset:0;z-index:99999;visibility:visible;opacity:1;pointer-events:auto;";
 
-  const sheet = /** @type {HTMLElement | null} */ (panelEl.querySelector(".vz-comments-sheet"));
-  if (sheet) {
+  const sheet = panel.querySelector(".vz-comments-sheet");
+  if (sheet instanceof HTMLElement) {
     sheet.style.visibility = "visible";
     sheet.style.opacity = "1";
     sheet.style.pointerEvents = "auto";
   }
 
-  syncReplyBanner(panelEl);
-  syncAttachmentPreview(panelEl);
-  syncSendButtonState(panelEl);
-  setDockedReelClass(panelEl, true);
-  attachViewportKeyboardSync(panelEl);
+  syncReplyBanner(panel);
+  syncAttachmentPreview(panel);
+  syncSendButtonState(panel);
+  setDockedReelClass(panel, true);
+  attachViewportKeyboardSync(panel);
   syncBottomNavVisibility();
 
-  requestAnimationFrame(() => applyDockMetricsImmediately(panelEl));
+  requestAnimationFrame(() => applyDockMetricsImmediately(panel));
   void loadAndRenderComments(cleanKind, id);
-  void hydrateSavedStickers(panelEl);
+  void hydrateSavedStickers(panel);
 
   if (focusInput) {
-    const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
-    if (input) setTimeout(() => input.focus(), 100);
+    const input = panel.querySelector(".comment-input");
+    if (input instanceof HTMLInputElement) setTimeout(() => input.focus(), 100);
   }
 }
 
@@ -2419,27 +2230,25 @@ function closePanel(kind, id) {
   const panel = id
     ? findCommentPanel(getActiveRootEl(), kind, id)
     : document.querySelector(".vz-comments-backdrop.open");
-  if (!panel) return;
+  if (!(panel instanceof HTMLElement)) return;
 
-  const panelEl = /** @type {HTMLElement} */ (panel);
-  const panelId = resolveItemId(panelEl, null);
-  const panelKind = panelEl.getAttribute("data-kind");
+  const panelId = resolveItemId(panel, null);
+  const panelKind = panel.getAttribute("data-kind");
   const anchorCard = panelKind === "video" ? findReelCardById(panelId) : null;
 
-  const input = /** @type {HTMLInputElement | null} */ (panelEl.querySelector(".comment-input"));
-  if (input && document.activeElement === input) input.blur();
+  const input = panel.querySelector(".comment-input");
+  if (input instanceof HTMLInputElement && document.activeElement === input) input.blur();
 
   closeCreateStickerSheet();
-  toggleStickerDrawer(panelEl, false);
-  panelEl.classList.remove("open", "vz-keyboard-open");
-  panelEl.setAttribute("aria-hidden", "true");
-  panelEl.style.display = "none";
-  panelEl.style.visibility = "";
-  panelEl.style.opacity = "";
-  panelEl.style.pointerEvents = "";
+  toggleStickerDrawer(panel, false);
+  panel.classList.remove("open", "vz-keyboard-open");
+  panel.setAttribute("aria-hidden", "true");
+  panel.style.display = "none";
+  panel.style.visibility = "";
+  panel.style.opacity = "";
+  panel.style.pointerEvents = "";
 
   syncBottomNavVisibility(anchorCard);
-
   if (anchorCard instanceof HTMLElement) {
     anchorCard.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   }
@@ -2447,18 +2256,21 @@ function closePanel(kind, id) {
 
 async function submitComment(button) {
   const panel =
-    /** @type {HTMLElement | null} */ (button.closest(".vz-comments-backdrop")) ||
+    button.closest(".vz-comments-backdrop") ||
     findCommentPanel(
       getActiveRootEl(),
       button.getAttribute("data-kind") === "video" ? "video" : "post",
       button.getAttribute("data-id") || ""
     );
-  const kind = (button.getAttribute("data-kind") || panel?.getAttribute("data-kind")) === "video"
-    ? "video"
-    : "post";
+  if (!(panel instanceof HTMLElement)) return;
+
+  const kind =
+    (button.getAttribute("data-kind") || panel.getAttribute("data-kind")) === "video"
+      ? "video"
+      : "post";
   const id = resolveItemId(panel, button);
-  const input = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
-  const text = input?.value.trim() || "";
+  const input = panel.querySelector(".comment-input");
+  const text = input instanceof HTMLInputElement ? input.value.trim() : "";
 
   const submitKey = `${kind}:${id}`;
   const attachment = pendingAttachments.get(submitKey) || null;
@@ -2474,21 +2286,23 @@ async function submitComment(button) {
   if (now - (recentCommentSubmits.get(dedupeKey) || 0) < 2000) return;
 
   const base = apiBase();
-  if (!base) return;
+  if (!base) {
+    showComposerNotice(panel, "Backend URL is not configured.");
+    return;
+  }
 
   inflightCommentSubmits.add(submitKey);
   recentCommentSubmits.set(dedupeKey, now);
   clearComposerNotice(panel);
   toggleStickerDrawer(panel, false);
-  if (input) input.value = "";
+  if (input instanceof HTMLInputElement) input.value = "";
   syncSendButtonState(panel);
 
   const { mutateItem, onAfterComment, options } = latestCommentBinding;
   const actor = resolveActorProfile(options?.currentUser);
   const replyTarget = activeReplyTarget.get(submitKey) || null;
-
   const ownerUid =
-    panel?.getAttribute("data-owner-uid") ||
+    panel.getAttribute("data-owner-uid") ||
     document.querySelector(`[data-id="${escapeAttrSelector(id)}"]`)?.getAttribute("data-owner-uid") ||
     "";
 
@@ -2563,11 +2377,10 @@ async function submitComment(button) {
         }
       }
     } else {
-      let stickerFile = null;
       if (attachment?.type === "sticker" && attachment.stickerUrl?.startsWith("data:image/")) {
         try {
           const blob = await (await fetch(attachment.stickerUrl)).blob();
-          stickerFile = new File([blob], `${attachment.name || "sticker"}.png`, {
+          const stickerFile = new File([blob], `${attachment.name || "sticker"}.png`, {
             type: blob.type || "image/png"
           });
           uploadedR2Url = await uploadMediaToR2(base, stickerFile, {
@@ -2608,7 +2421,7 @@ async function submitComment(button) {
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.ok || !data.comment) {
       recentCommentSubmits.delete(dedupeKey);
-      if (input && !input.value) input.value = text;
+      if (input instanceof HTMLInputElement && !input.value) input.value = text;
       const errMsg =
         data?.code === "COMMENT_MUTED"
           ? data.error || "Your account is temporarily muted from commenting."
@@ -2642,10 +2455,7 @@ async function submitComment(button) {
 
     const fallbackMedia =
       attachment?.type === "image"
-        ? {
-            mediaType: "image",
-            mediaUrl: persistedMediaUrl
-          }
+        ? { mediaType: "image", mediaUrl: persistedMediaUrl }
         : attachment?.type === "sticker"
           ? {
               mediaType: "sticker",
@@ -2662,7 +2472,11 @@ async function submitComment(button) {
       authorName: data.comment.authorName || data.comment.author || actor.name,
       author: data.comment.author || data.comment.authorName || actor.name,
       authorAvatar:
-        data.comment.authorAvatar || data.comment.author_avatar || data.comment.avatarUrl || actor.avatar || "",
+        data.comment.authorAvatar ||
+        data.comment.author_avatar ||
+        data.comment.avatarUrl ||
+        actor.avatar ||
+        "",
       authorUid: data.comment.authorUid || data.comment.uid || actor.uid || ""
     };
 
@@ -2672,35 +2486,25 @@ async function submitComment(button) {
     }
 
     setPendingAttachment(submitKey, null);
-    const fileInput = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".vz-comment-image-input"));
-    if (fileInput) fileInput.value = "";
+    const fileInput = panel.querySelector(".vz-comment-image-input");
+    if (fileInput instanceof HTMLInputElement) fileInput.value = "";
     syncAttachmentPreview(panel);
 
-    const key = `${kind}:${id}`;
-    const previous = commentCache.get(key)?.comments || [];
+    const previous = commentCache.get(`${kind}:${id}`)?.comments || [];
     const nextComments = dedupeCommentsById([
       savedComment,
-      ...previous.filter((comment) => comment.id !== savedComment.id)
+      ...previous.filter((c) => c.id !== savedComment.id)
     ]);
     const nextCount = Number(data.count ?? nextComments.length);
 
     syncPanelAndBadge(kind, id, nextComments, nextCount);
-
-    if (typeof mutateItem === "function") {
-      mutateItem(kind, id, (item) => ({
-        ...item,
-        commentsCount: nextCount,
-        commentsList: nextComments
-      }));
-    }
-
+    mutateItem?.(kind, id, (item) => ({ ...item, commentsCount: nextCount, commentsList: nextComments }));
     emitCommentsCountSync(kind, id, nextCount);
 
-    const list = panel?.querySelector(".comments-list");
-    if (list) list.scrollTop = 0;
+    const list = panel.querySelector(".comments-list");
+    if (list instanceof HTMLElement) list.scrollTop = 0;
 
-    if (typeof onAfterComment === "function") onAfterComment(kind, id);
-
+    onAfterComment?.(kind, id);
     window.dispatchEvent(
       new CustomEvent("vezlivo:comments-changed", {
         detail: {
@@ -2714,7 +2518,7 @@ async function submitComment(button) {
     );
   } catch (error) {
     recentCommentSubmits.delete(dedupeKey);
-    if (input && !input.value) input.value = text;
+    if (input instanceof HTMLInputElement && !input.value) input.value = text;
     const detail = error instanceof Error && error.message ? ` (${error.message})` : "";
     showComposerNotice(panel, `Network error — please try again.${detail}`);
     console.error("Vezlivo comment submission error:", error);
@@ -2730,8 +2534,10 @@ async function submitComment(button) {
 }
 
 async function handleSaveCommentStickerClick(btn, panel) {
-  const stickerUrl = resolveMediaUrl(btn.getAttribute("data-save-sticker-url") || "");
-  if (!stickerUrl || /^data:/i.test(stickerUrl)) return;
+  const stickerUrl = resolveMediaUrl(btn.getAttribute("data-save-sticker-url") || "", {
+    allowData: false
+  });
+  if (!stickerUrl) return;
 
   const stickerId = String(btn.getAttribute("data-save-sticker-id") || `vz-saved-${Date.now()}`);
   const label = String(btn.getAttribute("data-save-sticker-label") || "Sticker");
@@ -2756,8 +2562,8 @@ async function handleSaveCommentStickerClick(btn, panel) {
     btn.textContent = "Saved";
     if (panel) {
       showComposerNotice(panel, "Sticker saved to your collection.", { tone: "success" });
-      const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
-      if (drawer?.style.display === "block") {
+      const drawer = panel.querySelector(".vz-sticker-drawer");
+      if (drawer instanceof HTMLElement && drawer.style.display === "block") {
         setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "all", {
           skipHydrate: true
         });
@@ -2766,9 +2572,7 @@ async function handleSaveCommentStickerClick(btn, panel) {
   } catch (err) {
     btn.removeAttribute("disabled");
     btn.textContent = prevText;
-    if (panel) {
-      showComposerNotice(panel, err?.message || "Could not save sticker.");
-    }
+    if (panel) showComposerNotice(panel, err?.message || "Could not save sticker.");
   }
 }
 
@@ -2776,13 +2580,13 @@ function handleGlobalCommentClick(event) {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
 
-  const deleteStickerBtn = /** @type {HTMLButtonElement | null} */ (target.closest(".vz-sticker-delete-btn"));
-  if (deleteStickerBtn) {
+  const deleteStickerBtn = target.closest(".vz-sticker-delete-btn");
+  if (deleteStickerBtn instanceof HTMLButtonElement) {
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
     const stickerId = String(deleteStickerBtn.getAttribute("data-sticker-id") || "").trim();
-    const panel = /** @type {HTMLElement | null} */ (deleteStickerBtn.closest(".vz-comments-backdrop"));
+    const panel = deleteStickerBtn.closest(".vz-comments-backdrop");
     if (!stickerId) return;
 
     deleteStickerBtn.setAttribute("disabled", "true");
@@ -2790,9 +2594,9 @@ function handleGlobalCommentClick(event) {
       try {
         await deleteSavedSticker(stickerId);
         stickerHydrationState.set(getViewerUid() || "guest", { loaded: true, inflight: null });
-        if (panel) {
-          const drawer = /** @type {HTMLElement | null} */ (panel.querySelector(".vz-sticker-drawer"));
-          if (drawer) {
+        if (panel instanceof HTMLElement) {
+          const drawer = panel.querySelector(".vz-sticker-drawer");
+          if (drawer instanceof HTMLElement) {
             setStickerDrawerTab(panel, drawer.getAttribute("data-active-tab") || "saved", {
               skipHydrate: true
             });
@@ -2801,7 +2605,7 @@ function handleGlobalCommentClick(event) {
         }
       } catch (err) {
         deleteStickerBtn.removeAttribute("disabled");
-        if (panel) {
+        if (panel instanceof HTMLElement) {
           showComposerNotice(panel, err?.message || "Could not delete sticker.");
         }
       }
@@ -2809,12 +2613,11 @@ function handleGlobalCommentClick(event) {
     return;
   }
 
-  const saveStickerBtn = /** @type {HTMLButtonElement | null} */ (target.closest(".vz-save-sticker-btn"));
-  if (saveStickerBtn) {
+  const saveStickerBtn = target.closest(".vz-save-sticker-btn");
+  if (saveStickerBtn instanceof HTMLButtonElement) {
     event.preventDefault();
     event.stopPropagation();
-    const panel = /** @type {HTMLElement | null} */ (saveStickerBtn.closest(".vz-comments-backdrop"));
-    void handleSaveCommentStickerClick(saveStickerBtn, panel);
+    void handleSaveCommentStickerClick(saveStickerBtn, saveStickerBtn.closest(".vz-comments-backdrop"));
     return;
   }
 
@@ -2822,8 +2625,10 @@ function handleGlobalCommentClick(event) {
   if (lightboxImg) {
     event.preventDefault();
     event.stopPropagation();
-    const url = lightboxImg.getAttribute("data-lightbox-url") || "";
-    openCommentImageLightbox(url, lightboxImg.getAttribute("alt") || "Comment image");
+    openCommentImageLightbox(
+      lightboxImg.getAttribute("data-lightbox-url") || "",
+      lightboxImg.getAttribute("alt") || "Comment image"
+    );
     return;
   }
 
@@ -2831,9 +2636,9 @@ function handleGlobalCommentClick(event) {
   if (mentionBtn) {
     event.preventDefault();
     event.stopPropagation();
-    const panel = /** @type {HTMLElement | null} */ (mentionBtn.closest(".vz-comments-backdrop"));
-    const input = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
-    if (input) {
+    const panel = mentionBtn.closest(".vz-comments-backdrop");
+    const input = panel?.querySelector(".comment-input");
+    if (input instanceof HTMLInputElement) {
       input.value = `${input.value}${input.value && !input.value.endsWith(" ") ? " " : ""}@`;
       input.focus();
       syncSendButtonState(panel);
@@ -2846,9 +2651,8 @@ function handleGlobalCommentClick(event) {
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
-    const panel = /** @type {HTMLElement | null} */ (mediaBtn.closest(".vz-comments-backdrop"));
-    const fileInput = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".vz-comment-image-input"));
-    fileInput?.click();
+    const fileInput = mediaBtn.closest(".vz-comments-backdrop")?.querySelector(".vz-comment-image-input");
+    if (fileInput instanceof HTMLInputElement) fileInput.click();
     return;
   }
 
@@ -2857,8 +2661,7 @@ function handleGlobalCommentClick(event) {
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
-    const panel = /** @type {HTMLElement | null} */ (stickerToggle.closest(".vz-comments-backdrop"));
-    toggleStickerDrawer(panel);
+    toggleStickerDrawer(stickerToggle.closest(".vz-comments-backdrop"));
     return;
   }
 
@@ -2866,9 +2669,10 @@ function handleGlobalCommentClick(event) {
   if (stickerTabBtn) {
     event.preventDefault();
     event.stopPropagation();
-    const panel = /** @type {HTMLElement | null} */ (stickerTabBtn.closest(".vz-comments-backdrop"));
-    const tab = stickerTabBtn.getAttribute("data-sticker-tab") || "all";
-    setStickerDrawerTab(panel, tab);
+    setStickerDrawerTab(
+      stickerTabBtn.closest(".vz-comments-backdrop"),
+      stickerTabBtn.getAttribute("data-sticker-tab") || "all"
+    );
     return;
   }
 
@@ -2876,8 +2680,7 @@ function handleGlobalCommentClick(event) {
   if (stickerAddBtn) {
     event.preventDefault();
     event.stopPropagation();
-    const panel = /** @type {HTMLElement | null} */ (stickerAddBtn.closest(".vz-comments-backdrop"));
-    openCreateStickerSheet(panel);
+    openCreateStickerSheet(stickerAddBtn.closest(".vz-comments-backdrop"));
     return;
   }
 
@@ -2886,22 +2689,19 @@ function handleGlobalCommentClick(event) {
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
-    const panel = /** @type {HTMLElement | null} */ (stickerBtn.closest(".vz-comments-backdrop"));
-    if (!panel) return;
+    const panel = stickerBtn.closest(".vz-comments-backdrop");
+    if (!(panel instanceof HTMLElement)) return;
     const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
     const id = resolveItemId(panel, null);
-    const key = `${kind}:${id}`;
-
     const stickerPayload = {
       id: stickerBtn.getAttribute("data-sticker-id") || "vz-sticker",
       emoji: stickerBtn.getAttribute("data-sticker-emoji") || "",
       url: stickerBtn.getAttribute("data-sticker-url") || "",
       label: stickerBtn.getAttribute("data-sticker-label") || "Sticker"
     };
-
     recordRecentSticker(stickerPayload);
     clearComposerNotice(panel);
-    setPendingAttachment(key, {
+    setPendingAttachment(`${kind}:${id}`, {
       type: "sticker",
       stickerId: stickerPayload.id,
       emoji: stickerPayload.emoji,
@@ -2917,13 +2717,13 @@ function handleGlobalCommentClick(event) {
   if (clearAttachmentBtn) {
     event.preventDefault();
     event.stopPropagation();
-    const panel = /** @type {HTMLElement | null} */ (clearAttachmentBtn.closest(".vz-comments-backdrop"));
-    if (!panel) return;
+    const panel = clearAttachmentBtn.closest(".vz-comments-backdrop");
+    if (!(panel instanceof HTMLElement)) return;
     const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
     const id = resolveItemId(panel, null);
     setPendingAttachment(`${kind}:${id}`, null);
-    const fileInput = /** @type {HTMLInputElement | null} */ (panel.querySelector(".vz-comment-image-input"));
-    if (fileInput) fileInput.value = "";
+    const fileInput = panel.querySelector(".vz-comment-image-input");
+    if (fileInput instanceof HTMLInputElement) fileInput.value = "";
     syncAttachmentPreview(panel);
     syncSendButtonState(panel);
     return;
@@ -2958,9 +2758,8 @@ function handleGlobalCommentClick(event) {
     const parentId = String(repliesToggle.getAttribute("data-parent-id") || "");
     if (expandedReplies.has(parentId)) expandedReplies.delete(parentId);
     else expandedReplies.add(parentId);
-
-    const panel = /** @type {HTMLElement | null} */ (repliesToggle.closest(".vz-comments-backdrop"));
-    if (panel) {
+    const panel = repliesToggle.closest(".vz-comments-backdrop");
+    if (panel instanceof HTMLElement) {
       const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
       const id = resolveItemId(panel, null);
       const cached = commentCache.get(`${kind}:${id}`);
@@ -2973,8 +2772,8 @@ function handleGlobalCommentClick(event) {
   if (replyBtn) {
     event.preventDefault();
     event.stopPropagation();
-    const panel = /** @type {HTMLElement | null} */ (replyBtn.closest(".vz-comments-backdrop"));
-    if (!panel) return;
+    const panel = replyBtn.closest(".vz-comments-backdrop");
+    if (!(panel instanceof HTMLElement)) return;
     const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
     const id = resolveItemId(panel, null);
     activeReplyTarget.set(`${kind}:${id}`, {
@@ -2983,8 +2782,8 @@ function handleGlobalCommentClick(event) {
       authorUid: String(replyBtn.getAttribute("data-author-uid") || "")
     });
     syncReplyBanner(panel);
-    const input = /** @type {HTMLInputElement | null} */ (panel.querySelector(".comment-input"));
-    input?.focus();
+    const input = panel.querySelector(".comment-input");
+    if (input instanceof HTMLInputElement) input.focus();
     return;
   }
 
@@ -2992,8 +2791,8 @@ function handleGlobalCommentClick(event) {
   if (replyCancel) {
     event.preventDefault();
     event.stopPropagation();
-    const panel = /** @type {HTMLElement | null} */ (replyCancel.closest(".vz-comments-backdrop"));
-    if (!panel) return;
+    const panel = replyCancel.closest(".vz-comments-backdrop");
+    if (!(panel instanceof HTMLElement)) return;
     const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
     const id = resolveItemId(panel, null);
     activeReplyTarget.delete(`${kind}:${id}`);
@@ -3008,8 +2807,7 @@ function handleGlobalCommentClick(event) {
     const commentId = String(voteBtn.getAttribute("data-comment-id") || "");
     const vote = String(voteBtn.getAttribute("data-vote") || "");
     if (!commentId || !vote) return;
-    const current = commentReactions.get(commentId);
-    const nextReaction = current === vote ? "" : vote;
+    const nextReaction = commentReactions.get(commentId) === vote ? "" : vote;
     if (nextReaction) commentReactions.set(commentId, nextReaction);
     else commentReactions.delete(commentId);
 
@@ -3022,15 +2820,12 @@ function handleGlobalCommentClick(event) {
     });
 
     if (vote === "up") {
-      const panel = /** @type {HTMLElement | null} */ (voteBtn.closest(".vz-comments-backdrop"));
+      const panel = voteBtn.closest(".vz-comments-backdrop");
       const kind = panel?.getAttribute("data-kind") === "post" ? "post" : "video";
       const itemId = resolveItemId(panel, null);
       const commentAuthorUid = String(
-        voteBtn.getAttribute("data-author-uid") ||
-          row?.getAttribute("data-author-uid") ||
-          ""
+        voteBtn.getAttribute("data-author-uid") || row?.getAttribute("data-author-uid") || ""
       ).trim();
-
       void notifyCommentLike({
         kind,
         itemId,
@@ -3049,8 +2844,8 @@ function handleGlobalCommentClick(event) {
     event.stopImmediatePropagation();
     const emoji = emojiButton.getAttribute("data-emoji") || "";
     const panel = emojiButton.closest(".vz-comments-backdrop");
-    const input = /** @type {HTMLInputElement | null} */ (panel?.querySelector(".comment-input"));
-    if (input && emoji) {
+    const input = panel?.querySelector(".comment-input");
+    if (input instanceof HTMLInputElement && emoji) {
       input.value += emoji;
       input.focus();
       syncSendButtonState(panel);
@@ -3059,7 +2854,7 @@ function handleGlobalCommentClick(event) {
   }
 
   const sendButton = target.closest(".comment-send-btn");
-  if (sendButton) {
+  if (sendButton instanceof HTMLButtonElement) {
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
@@ -3110,9 +2905,9 @@ function bindCommentLongPress() {
         return;
       }
 
-      const row = /** @type {HTMLElement | null} */ (target.closest(".vz-comment-row"));
-      const panel = /** @type {HTMLElement | null} */ (row?.closest(".vz-comments-backdrop"));
-      if (!row || !panel) return;
+      const row = target.closest(".vz-comment-row");
+      const panel = row?.closest(".vz-comments-backdrop");
+      if (!(row instanceof HTMLElement) || !(panel instanceof HTMLElement)) return;
 
       clearPress();
       startX = event.clientX;
@@ -3137,9 +2932,7 @@ function bindCommentLongPress() {
     "pointermove",
     (event) => {
       if (!pressTimer) return;
-      if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) {
-        clearPress();
-      }
+      if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) clearPress();
     },
     true
   );
@@ -3168,9 +2961,7 @@ function ensureHomeCommentsCleanupBound() {
     stickerHydrationState.clear();
     activeReplyTarget.clear();
     closeCreateStickerSheet();
-    for (const key of Array.from(pendingAttachments.keys())) {
-      setPendingAttachment(key, null);
-    }
+    for (const key of Array.from(pendingAttachments.keys())) setPendingAttachment(key, null);
     document.querySelectorAll(".vz-comments-backdrop.open").forEach((el) => {
       el.classList.remove("open", "vz-keyboard-open");
       el.setAttribute("aria-hidden", "true");
@@ -3181,10 +2972,8 @@ function ensureHomeCommentsCleanupBound() {
 
   window.addEventListener("vezlivo:session-updated", () => {
     stickerHydrationState.clear();
-    const openPanelEl = /** @type {HTMLElement | null} */ (
-      document.querySelector(".vz-comments-backdrop.open")
-    );
-    if (openPanelEl) {
+    const openPanelEl = document.querySelector(".vz-comments-backdrop.open");
+    if (openPanelEl instanceof HTMLElement) {
       void hydrateSavedStickers(openPanelEl, { force: true });
     }
   });
@@ -3209,9 +2998,9 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
         if (!input) return;
 
         if (input.matches(".vz-custom-sticker-input")) {
-          const panel = /** @type {HTMLElement | null} */ (input.closest(".vz-comments-backdrop"));
+          const panel = input.closest(".vz-comments-backdrop");
           const file = input.files?.[0] || null;
-          if (!panel || !file) return;
+          if (!(panel instanceof HTMLElement) || !file) return;
 
           const isVideo =
             (file.type && file.type.startsWith("video/")) ||
@@ -3238,10 +3027,10 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
           const id = resolveItemId(panel, null);
           const key = `${kind}:${id}`;
 
-          let cropSheet = /** @type {any} */ (document.getElementById("vz-create-sticker-sheet"));
+          let cropSheet = document.getElementById("vz-create-sticker-sheet");
           if (!cropSheet || typeof cropSheet._loadCropFile !== "function") {
             openCreateStickerSheet(panel);
-            cropSheet = /** @type {any} */ (document.getElementById("vz-create-sticker-sheet"));
+            cropSheet = document.getElementById("vz-create-sticker-sheet");
           }
           if (cropSheet && typeof cropSheet._loadCropFile === "function") {
             cropSheet._loadCropFile(file);
@@ -3268,15 +3057,12 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
         }
 
         if (!input.matches(".vz-comment-image-input")) return;
-        const panel = /** @type {HTMLElement | null} */ (input.closest(".vz-comments-backdrop"));
-        if (!panel) return;
-
+        const panel = input.closest(".vz-comments-backdrop");
         const file = input.files?.[0] || null;
-        if (!file) return;
+        if (!(panel instanceof HTMLElement) || !file) return;
 
         const kind = panel.getAttribute("data-kind") === "post" ? "post" : "video";
         const id = resolveItemId(panel, null);
-        const key = `${kind}:${id}`;
 
         if (!ALLOWED_COMMENT_IMAGE_TYPES.has(file.type)) {
           input.value = "";
@@ -3291,7 +3077,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
 
         clearComposerNotice(panel);
         const previewUrl = URL.createObjectURL(file);
-        setPendingAttachment(key, {
+        setPendingAttachment(`${kind}:${id}`, {
           type: "image",
           file,
           previewUrl,
@@ -3316,7 +3102,7 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
       const target = event.target instanceof Element ? event.target : null;
       if (!target?.matches(".comment-input")) return;
       const panel = target.closest(".vz-comments-backdrop");
-      if (!panel) return;
+      if (!(panel instanceof HTMLElement)) return;
       toggleStickerDrawer(panel, false);
       applyDockMetricsImmediately(panel);
       setTimeout(() => {
@@ -3336,10 +3122,8 @@ export function bindComments(rootEl, mutateItem, onAfterComment, options = {}) {
         event.stopImmediatePropagation();
         if (event.repeat) return;
 
-        const button = /** @type {HTMLButtonElement | null} */ (
-          target.closest(".vz-comments-sheet")?.querySelector(".comment-send-btn")
-        );
-        if (button && !button.disabled) void submitComment(button);
+        const button = target.closest(".vz-comments-sheet")?.querySelector(".comment-send-btn");
+        if (button instanceof HTMLButtonElement && !button.disabled) void submitComment(button);
       },
       true
     );
@@ -3384,7 +3168,10 @@ export function isCommentAllowed(text, blockedWords = DEFAULT_BLOCKED_WORDS) {
   return !blockedWords.some((word) => matchesBlockedTerm(clean, word));
 }
 
-export function filterComments(comments, { query = "", author = "", blockedWords = DEFAULT_BLOCKED_WORDS } = {}) {
+export function filterComments(
+  comments,
+  { query = "", author = "", blockedWords = DEFAULT_BLOCKED_WORDS } = {}
+) {
   if (!Array.isArray(comments)) return [];
   const q = String(query || "").trim().toLowerCase();
   const a = String(author || "").trim().toLowerCase();
