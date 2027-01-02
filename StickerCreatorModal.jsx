@@ -8,7 +8,7 @@ import { deleteSavedSticker } from "./comments.js";
  *  - From Image (file input -> square crop)
  *  - From Video (captures current frame from active <video> -> square crop)
  *  - Use in Comment (attaches pending sticker without polluting Saved)
- *  - Save & Use (uploads via platform.js to Worker/R2, saves to Saved stickers, attaches to comment)
+ *  - Save & Use (saves via platform.js to backend, saves to Saved stickers, attaches to comment)
  */
 export function createStickerModal({
   panel,
@@ -16,7 +16,6 @@ export function createStickerModal({
   itemId = "",
   videoEl = null,
   prepareImageForUpload,
-  uploadMediaToR2,
   addSavedSticker,
   recordRecentSticker,
   setPendingAttachment,
@@ -178,7 +177,7 @@ export function createStickerModal({
     if (!hasSource) return;
     useBtn.disabled = true;
     saveBtn.disabled = true;
-    statusEl.textContent = saveToPack ? "Saving to R2..." : "Attaching...";
+    statusEl.textContent = saveToPack ? "Saving..." : "Attaching...";
 
     try {
       const file = await exportStickerFile();
@@ -196,19 +195,12 @@ export function createStickerModal({
           source: "sticker_modal"
         });
 
-        const r2Url =
-          persisted?.url ||
-          persisted?.stickerUrl ||
-          persisted?.sticker_url ||
-          (uploadMediaToR2
-            ? await uploadMediaToR2(uploaded, { kind, itemId, scope: "sticker" })
-            : "");
+        const mediaUrl = persisted?.url || persisted?.stickerUrl || persisted?.sticker_url || "";
+        if (!mediaUrl) throw new Error("Save failed — sticker was not saved.");
 
-        if (!r2Url) throw new Error("Upload failed — sticker was not saved.");
-
-        finalUrl = r2Url;
+        finalUrl = mediaUrl;
         finalId = persisted?.id || persisted?.stickerId || finalId;
-        const savedSticker = { id: finalId, label: persisted?.label || label, emoji: "", url: r2Url };
+        const savedSticker = { id: finalId, label: persisted?.label || label, emoji: "", url: mediaUrl };
         addSavedSticker?.(savedSticker);
         recordRecentSticker?.(savedSticker);
       }
