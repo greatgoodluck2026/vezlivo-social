@@ -87,17 +87,32 @@ function escapeAttrSelector(val) {
   return str.replace(/["\\]/g, "\\$&");
 }
 
+function getCommentId(comment) {
+  if (!comment || typeof comment !== "object") return "";
+  return String(comment.id ?? comment.commentId ?? comment.comment_id ?? "").trim();
+}
+
+function getCommentParentId(comment) {
+  if (!comment || typeof comment !== "object") return null;
+  const raw = comment.parentId ?? comment.parent_id ?? comment.replyToId ?? comment.reply_to_id ?? "";
+  return String(raw || "").trim() || null;
+}
+
 function dedupeCommentsById(comments = []) {
   const seen = new Set();
   const out = [];
   for (const c of Array.isArray(comments) ? comments : []) {
     if (!c || typeof c !== "object") continue;
-    const normalizedParent = String(c.parentId ?? c.parent_id ?? "").trim() || null;
-    const normalized = { ...c, parentId: normalizedParent };
-    const key = String(
-      normalized.id ||
-        `${normalized.authorUid || ""}:${normalized.createdAt || ""}:${normalized.text || ""}:${normalized.mediaUrl || normalized.stickerId || ""}`
-    );
+    const id = getCommentId(c);
+    const parentId = getCommentParentId(c);
+    const normalized = {
+      ...c,
+      ...(id ? { id } : {}),
+      parentId
+    };
+    const key =
+      id ||
+      `${normalized.authorUid || ""}:${normalized.createdAt || ""}:${normalized.text || ""}:${normalized.mediaUrl || normalized.stickerId || ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(normalized);
@@ -1332,8 +1347,8 @@ function removeCommentTree(comments = [], targetId) {
   while (added) {
     added = false;
     for (const c of comments) {
-      const id = String(c?.id || "");
-      const parentId = String(c?.parentId ?? c?.parent_id ?? "");
+      const id = getCommentId(c);
+      const parentId = getCommentParentId(c);
       if (id && parentId && toRemove.has(parentId) && !toRemove.has(id)) {
         toRemove.add(id);
         added = true;
@@ -1341,7 +1356,7 @@ function removeCommentTree(comments = [], targetId) {
     }
   }
 
-  const next = comments.filter((c) => !toRemove.has(String(c?.id || "")));
+  const next = comments.filter((c) => !toRemove.has(getCommentId(c)));
   return { next, removed: comments.length - next.length };
 }
 
@@ -1676,7 +1691,7 @@ function renderCommentMediaHtml(comment) {
 }
 
 function renderSingleCommentCard(comment, { ownerUid = "", isReply = false } = {}) {
-  const commentId = String(comment.id || "");
+  const commentId = getCommentId(comment);
   const author = String(comment.authorName || comment.author || "").trim() || "Member";
   const authorUid = String(comment.authorUid || comment.uid || "").trim();
   const isAuthor = Boolean(ownerUid && authorUid && ownerUid === authorUid);
@@ -1743,12 +1758,13 @@ function renderCommentRowsHtml(comments = [], { ownerUid = "" } = {}) {
     return `<div class="vz-comments-empty post-meta">No comments yet.</div>`;
   }
 
+  const knownIds = new Set(deduped.map((c) => getCommentId(c)).filter(Boolean));
   const topLevel = [];
   const repliesByParent = new Map();
 
   for (const comment of deduped) {
-    const parentId = String(comment.parentId ?? comment.parent_id ?? "").trim();
-    if (parentId) {
+    const parentId = getCommentParentId(comment);
+    if (parentId && knownIds.has(parentId)) {
       const bucket = repliesByParent.get(parentId) || [];
       bucket.push(comment);
       repliesByParent.set(parentId, bucket);
@@ -1759,7 +1775,7 @@ function renderCommentRowsHtml(comments = [], { ownerUid = "" } = {}) {
 
   return topLevel
     .map((comment) => {
-      const commentId = String(comment.id || "");
+      const commentId = getCommentId(comment);
       const replies = repliesByParent.get(commentId) || [];
       const isExpanded = expandedReplies.has(commentId);
 
@@ -2301,6 +2317,7 @@ async function submitComment(button) {
   const { mutateItem, onAfterComment, options } = latestCommentBinding;
   const actor = resolveActorProfile(options?.currentUser);
   const replyTarget = activeReplyTarget.get(submitKey) || null;
+  const parentId = replyTarget?.id || null;
   const ownerUid =
     panel.getAttribute("data-owner-uid") ||
     document.querySelector(`[data-id="${escapeAttrSelector(id)}"]`)?.getAttribute("data-owner-uid") ||
@@ -2316,7 +2333,10 @@ async function submitComment(button) {
       fd.append("kind", kind);
       fd.append("itemId", id);
       fd.append("item_id", id);
-      fd.append("parentId", replyTarget?.id || "");
+      if (parentId) {
+        fd.append("parentId", parentId);
+        fd.append("parent_id", parentId);
+      }
       fd.append("parentAuthorUid", replyTarget?.authorUid || "");
       fd.append("text", text);
       fd.append("mediaType", "image");
@@ -2362,7 +2382,8 @@ async function submitComment(button) {
               kind,
               itemId: id,
               item_id: id,
-              parentId: replyTarget?.id || null,
+              parentId,
+              parent_id: parentId,
               parentAuthorUid: replyTarget?.authorUid || "",
               text,
               mediaType: "image",
@@ -2399,7 +2420,8 @@ async function submitComment(button) {
           kind,
           itemId: id,
           item_id: id,
-          parentId: replyTarget?.id || null,
+          parentId,
+          parent_id: parentId,
           parentAuthorUid: replyTarget?.authorUid || "",
           text,
           mediaType: attachment?.type === "sticker" ? "sticker" : null,
@@ -2465,10 +2487,14 @@ async function submitComment(button) {
             }
           : {};
 
+    const resolvedCommentId = getCommentId(data.comment) || `vz-c-${Date.now()}`;
+    const resolvedParentId = getCommentParentId(data.comment) || parentId;
+
     const savedComment = {
       ...data.comment,
       ...fallbackMedia,
-      parentId: data.comment.parentId ?? data.comment.parent_id ?? replyTarget?.id ?? null,
+      id: resolvedCommentId,
+      parentId: resolvedParentId,
       authorName: data.comment.authorName || data.comment.author || actor.name,
       author: data.comment.author || data.comment.authorName || actor.name,
       authorAvatar:
@@ -2480,8 +2506,8 @@ async function submitComment(button) {
       authorUid: data.comment.authorUid || data.comment.uid || actor.uid || ""
     };
 
-    if (replyTarget?.id) {
-      expandedReplies.add(String(replyTarget.id));
+    if (parentId) {
+      expandedReplies.add(String(parentId));
       activeReplyTarget.delete(submitKey);
     }
 
@@ -2492,8 +2518,8 @@ async function submitComment(button) {
 
     const previous = commentCache.get(`${kind}:${id}`)?.comments || [];
     const nextComments = dedupeCommentsById([
-      savedComment,
-      ...previous.filter((c) => c.id !== savedComment.id)
+      ...previous.filter((c) => getCommentId(c) !== resolvedCommentId),
+      savedComment
     ]);
     const nextCount = Number(data.count ?? nextComments.length);
 
@@ -2502,7 +2528,16 @@ async function submitComment(button) {
     emitCommentsCountSync(kind, id, nextCount);
 
     const list = panel.querySelector(".comments-list");
-    if (list instanceof HTMLElement) list.scrollTop = 0;
+    if (list instanceof HTMLElement) {
+      if (parentId) {
+        const parentRow = list.querySelector(
+          `.vz-comment-row[data-comment-id="${escapeAttrSelector(parentId)}"]`
+        );
+        parentRow?.scrollIntoView({ block: "nearest" });
+      } else {
+        list.scrollTop = list.scrollHeight;
+      }
+    }
 
     onAfterComment?.(kind, id);
     window.dispatchEvent(
